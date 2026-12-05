@@ -1,0 +1,662 @@
+#include <AgentLink/Cbor.h>
+#include <AgentLink/Frame.h>
+#include <AgentLink/Link.h>
+#include <AgentLink/Model.h>
+#include <gtest/gtest.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace agentlink;
+
+namespace {
+
+struct Vector {
+  const char* group;
+  const char* path;
+  const char* type;
+  const char* hex;
+};
+
+const Vector VECTORS[] = {
+#include "vectors.inc"
+};
+
+std::vector<uint8_t> unhex(const char* hex) {
+  std::vector<uint8_t> out;
+  for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+    out.push_back(static_cast<uint8_t>(std::stoi(std::string(hex + i, 2), nullptr, 16)));
+  }
+  return out;
+}
+
+const Vector& vec(const char* path) {
+  for (const auto& v : VECTORS) {
+    if (strcmp(v.path, path) == 0) return v;
+  }
+  ADD_FAILURE() << "no vector " << path;
+  return VECTORS[0];
+}
+
+std::vector<uint8_t> frameOf(const std::vector<uint8_t>& payload) {
+  std::vector<uint8_t> out(MAX_CHUNK + 2);
+  out.resize(encodeFrame(payload.data(), payload.size(), out.data(), out.size()));
+  return out;
+}
+
+// The body bytes (key 3) of an envelope.
+std::vector<uint8_t> bodyOf(const std::vector<uint8_t>& env, uint64_t* type = nullptr) {
+  CborReader r(env.data(), env.size());
+  size_t n = 0;
+  EXPECT_TRUE(r.readMap(n));
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t k = 0;
+    EXPECT_TRUE(r.readUint(k));
+    if (k == 0 && type) {
+      EXPECT_TRUE(r.readUint(*type));
+      continue;
+    }
+    const size_t start = r.offset(env.data());
+    EXPECT_TRUE(r.skip());
+    if (k == 3) return {env.begin() + start, env.begin() + r.offset(env.data())};
+  }
+  return {};
+}
+
+class FakePort : public LinkPort {
+ public:
+  std::vector<uint8_t> rx;
+  std::vector<uint8_t> tx;
+  size_t read(uint8_t* buf, size_t cap) override {
+    const size_t n = std::min(cap, rx.size());
+    memcpy(buf, rx.data(), n);
+    rx.erase(rx.begin(), rx.begin() + n);
+    return n;
+  }
+  void write(const uint8_t* data, size_t len) override { tx.insert(tx.end(), data, data + len); }
+
+  // Frames the device sent since the last call, as payloads.
+  std::vector<std::vector<uint8_t>> sent() {
+    std::vector<std::vector<uint8_t>> out;
+    uint8_t chunk[MAX_CHUNK];
+    char line[64];
+    Demux d(chunk, sizeof(chunk), line, sizeof(line));
+    d.setHandlers([](const uint8_t* p, size_t n,
+                     void* ctx) { static_cast<std::vector<std::vector<uint8_t>>*>(ctx)->emplace_back(p, p + n); },
+                  nullptr, nullptr, &out);
+    d.feed(tx.data(), tx.size());
+    tx.clear();
+    return out;
+  }
+};
+
+LinkConfig testConfig() {
+  LinkConfig c;
+  c.board = "xteink-x4";
+  c.fw = "1.0.0";
+  const uint8_t uid[8] = {0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0, 0};
+  memcpy(c.uid, uid, 8);
+  c.dispW = 480;
+  c.dispH = 800;
+  c.nbtn = 7;
+  return c;
+}
+
+struct Fixture {
+  FakePort port;
+  LinkConfig cfg = testConfig();
+  std::unique_ptr<Link> link = std::make_unique<Link>(port, cfg);
+  uint32_t now = 1000;
+
+  void deliver(const char* path) {
+    const auto f = frameOf(unhex(vec(path).hex));
+    link->feed(f.data(), f.size(), now);
+  }
+  void linkUp() {
+    link->tick(now);
+    port.sent();
+    deliver("base/welcome");
+    ASSERT_EQ(link->state(), LinkState::Linked);
+  }
+};
+
+}  // namespace
+
+// ---- framing ------------------------------------------------------------------------------------
+
+TEST(Frame, CrcCheckValue) {
+  const char* s = "123456789";
+  EXPECT_EQ(crc16(reinterpret_cast<const uint8_t*>(s), 9), 0x29B1);
+}
+
+TEST(Frame, PingFrameMatchesTransportDoc) {
+  const auto payload = unhex(vec("base/ping").hex);
+  EXPECT_EQ(crc16(payload.data(), payload.size()), 0xC5A5);
+  EXPECT_EQ(frameOf(payload), unhex("0002a3080d010903a0c5a500"));
+}
+
+TEST(Frame, CobsRoundTripsEdgeLengths) {
+  for (size_t len : {1u, 2u, 253u, 254u, 255u, 508u, 1000u, 4096u}) {
+    for (int fill : {0, 1, 0x55}) {
+      std::vector<uint8_t> data(len);
+      for (size_t i = 0; i < len; ++i) data[i] = fill == 0x55 ? static_cast<uint8_t>(i % 7) : fill;
+      std::vector<uint8_t> enc(cobsMaxEncoded(len) + 4);
+      const size_t n = cobsEncode(data.data(), len, enc.data(), enc.size());
+      ASSERT_GT(n, 0u);
+      for (size_t i = 0; i < n; ++i) ASSERT_NE(enc[i], 0) << "len " << len;
+      const int dec = cobsDecode(enc.data(), n);
+      ASSERT_EQ(dec, static_cast<int>(len));
+      EXPECT_EQ(std::vector<uint8_t>(enc.begin(), enc.begin() + dec), data);
+    }
+  }
+}
+
+TEST(Frame, CobsRejectsZeroAndOverrun) {
+  uint8_t bad1[] = {0x03, 0x01, 0x00};
+  EXPECT_EQ(cobsDecode(bad1, sizeof(bad1)), -1);
+  uint8_t bad2[] = {0x05, 0x01};
+  EXPECT_EQ(cobsDecode(bad2, sizeof(bad2)), -1);
+}
+
+TEST(Frame, LargestPayloadFits) {
+  std::vector<uint8_t> payload(MAX_PAYLOAD, 0xAB);
+  std::vector<uint8_t> out(MAX_CHUNK + 2);
+  EXPECT_EQ(encodeFrame(payload.data(), payload.size(), out.data(), out.size()), out.size());
+  payload.push_back(1);
+  EXPECT_EQ(encodeFrame(payload.data(), payload.size(), out.data(), out.size()), 0u);
+}
+
+struct DemuxLog {
+  std::vector<std::vector<uint8_t>> frames;
+  std::vector<std::string> lines;
+  int bad = 0;
+};
+
+static void demuxAll(const std::vector<uint8_t>& stream, DemuxLog& log, size_t chunkCap = MAX_CHUNK) {
+  std::vector<uint8_t> chunk(chunkCap);
+  char line[64];
+  Demux d(chunk.data(), chunk.size(), line, sizeof(line));
+  d.setHandlers([](const uint8_t* p, size_t n, void* c) { static_cast<DemuxLog*>(c)->frames.emplace_back(p, p + n); },
+                [](const char* s, size_t n, void* c) { static_cast<DemuxLog*>(c)->lines.emplace_back(s, n); },
+                [](void* c) { ++static_cast<DemuxLog*>(c)->bad; }, &log);
+  // Byte by byte, as a slow serial port delivers it.
+  for (uint8_t b : stream) d.feed(&b, 1);
+}
+
+TEST(Demux, SeparatesFramesFromTextAndCommands) {
+  std::vector<uint8_t> s;
+  const std::string cmd1 = "CMD:SCREENSHOT\n";
+  s.insert(s.end(), cmd1.begin(), cmd1.end());
+  const auto ping = frameOf(unhex(vec("base/ping").hex));
+  s.insert(s.end(), ping.begin(), ping.end());
+  const std::string cmd2 = "CMD:KEY CONFIRM\n";
+  s.insert(s.end(), cmd2.begin(), cmd2.end());
+  const auto snap = frameOf(unhex(vec("base/snapshot_two").hex));
+  s.insert(s.end(), snap.begin(), snap.end());
+  DemuxLog log;
+  demuxAll(s, log);
+  ASSERT_EQ(log.lines.size(), 2u);
+  EXPECT_EQ(log.lines[0], "CMD:SCREENSHOT");
+  EXPECT_EQ(log.lines[1], "CMD:KEY CONFIRM");
+  ASSERT_EQ(log.frames.size(), 2u);
+  EXPECT_EQ(log.frames[0], unhex(vec("base/ping").hex));
+  EXPECT_EQ(log.frames[1], unhex(vec("base/snapshot_two").hex));
+  EXPECT_EQ(log.bad, 0);
+}
+
+TEST(Demux, CorruptFrameIsReportedNotDelivered) {
+  auto f = frameOf(unhex(vec("base/snapshot_two").hex));
+  f[10] ^= 0x01;
+  DemuxLog log;
+  demuxAll(f, log);
+  EXPECT_TRUE(log.frames.empty());
+  EXPECT_EQ(log.bad, 1);
+}
+
+TEST(Demux, OverlongChunkIsDropped) {
+  std::vector<uint8_t> s{0};
+  s.insert(s.end(), 300, 0x81);
+  s.push_back(0);
+  const auto ping = frameOf(unhex(vec("base/ping").hex));
+  s.insert(s.end(), ping.begin(), ping.end());
+  DemuxLog log;
+  demuxAll(s, log, 64);
+  EXPECT_EQ(log.bad, 1);
+  ASSERT_EQ(log.frames.size(), 1u);  // the next frame still decodes
+}
+
+// ---- CBOR ---------------------------------------------------------------------------------------
+
+TEST(Cbor, EveryVectorParsesAndSkipsExactly) {
+  for (const auto& v : VECTORS) {
+    const auto bytes = unhex(v.hex);
+    CborReader r(bytes.data(), bytes.size());
+    EXPECT_TRUE(r.skip()) << v.path;
+    EXPECT_TRUE(r.atEnd()) << v.path;
+  }
+}
+
+TEST(Cbor, WriterEncodesShortestHeads) {
+  uint8_t buf[64];
+  CborWriter w(buf, sizeof(buf));
+  w.uint(23);
+  w.uint(24);
+  w.uint(1250);
+  w.uint(0x516A52ED);
+  w.sint(-480);
+  w.text("ab");
+  w.boolean(true);
+  ASSERT_TRUE(w.ok());
+  EXPECT_EQ(std::vector<uint8_t>(buf, buf + w.size()), unhex("17181819"
+                                                             "04e2"
+                                                             "1a516a52ed"
+                                                             "3901df"
+                                                             "626162"
+                                                             "f5"));
+}
+
+TEST(Cbor, WriterReportsOverflow) {
+  uint8_t buf[2];
+  CborWriter w(buf, sizeof(buf));
+  w.text("abc");
+  EXPECT_FALSE(w.ok());
+}
+
+TEST(Cbor, ReaderRejectsTruncationAndIndefinite) {
+  const auto bytes = unhex("a3000d0109");  // map of 3, cut short
+  CborReader r(bytes.data(), bytes.size());
+  EXPECT_FALSE(r.skip());
+  const auto indef = unhex("9f01ff");
+  CborReader r2(indef.data(), indef.size());
+  EXPECT_FALSE(r2.skip());
+}
+
+// ---- model --------------------------------------------------------------------------------------
+
+TEST(Model, CopyTextCutsOnCharacterBoundary) {
+  char dst[5];
+  EXPECT_FALSE(copyText(dst, sizeof(dst), "ab\xE2\x80\xA6z", 6));  // "ab…z"
+  EXPECT_STREQ(dst, "ab");
+  EXPECT_TRUE(copyText(dst, sizeof(dst), "abcd", 4));
+  EXPECT_STREQ(dst, "abcd");
+}
+
+TEST(Model, FullModelKeepsHigherRankedSessions) {
+  Model m;
+  for (uint32_t sid = 1; sid <= MAX_SESSIONS; ++sid) {
+    Session* s = m.sessionFor(sid, true, 1);
+    ASSERT_NE(s, nullptr);
+    s->state = AL_SESS_STATE_IDLE;
+    s->tst = sid;
+  }
+  EXPECT_EQ(m.sessionFor(100, true, sessionRank(Session{})), nullptr);  // another idle one: dropped
+  Session waiting;
+  waiting.state = AL_SESS_STATE_INPUT;
+  Session* s = m.sessionFor(101, true, sessionRank(waiting));
+  ASSERT_NE(s, nullptr);  // displaced the oldest idle one (sid 1)
+  EXPECT_EQ(m.sessionCount(), MAX_SESSIONS);
+  EXPECT_EQ(m.sessionFor(1, false, 0), nullptr);
+}
+
+TEST(Model, AttentionsAreBounded) {
+  Model m;
+  ASSERT_NE(m.addAttention(1), nullptr);
+  ASSERT_NE(m.addAttention(2), nullptr);
+  EXPECT_EQ(m.addAttention(3), nullptr);
+  EXPECT_TRUE(m.attentionOverflow());
+  m.clearAttention(1);
+  EXPECT_EQ(m.attentionCount(), 1u);
+  EXPECT_EQ(m.attention(0).rid, 2u);
+}
+
+TEST(Model, SizeStaysWithinBudget) {
+  // The whole link (buffers, model, detail) is allocated once while USB is up.
+  EXPECT_LT(sizeof(Link), 24u * 1024u);
+  printf("sizeof(Link) = %zu, Model = %zu, Attention = %zu, Session = %zu\n", sizeof(Link), sizeof(Model),
+         sizeof(Attention), sizeof(Session));
+}
+
+// ---- link: decoding every vector ------------------------------------------------------------------
+
+TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
+  Fixture fx;
+  fx.link->tick(fx.now);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  const auto body = bodyOf(sent[0], &type);
+  EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
+  // proto [0, 26], dev {class desk, board, fw, uid as an 8-byte bstr}
+  const std::string want =
+      "a300820018"
+      "1a"
+      "01a4000101"
+      "69"
+      "787465696e6b2d7834"
+      "02"
+      "65312e302e30"
+      "0348a1b2c3d4e5f60000";
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + want.size() / 2), unhex(want.c_str()));
+  // caps feats [focus, ack, approve, reply] close the body
+  const auto tail = unhex(
+      "0884"
+      "00010203");
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+}
+
+TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
+  Fixture fx;
+  fx.link->tick(fx.now);
+  EXPECT_EQ(fx.port.sent().size(), 1u);
+  fx.now += HELLO_RETRY_MS - 1;
+  fx.link->tick(fx.now);
+  EXPECT_TRUE(fx.port.sent().empty());
+  fx.now += 1;
+  fx.link->tick(fx.now);
+  EXPECT_EQ(fx.port.sent().size(), 1u);
+  fx.deliver("base/welcome");
+  EXPECT_EQ(fx.link->state(), LinkState::Linked);
+  EXPECT_STREQ(fx.link->hostName(), "dev-mac");
+  fx.now += SILENCE_REHELLO_MS - 1;
+  fx.link->tick(fx.now);
+  EXPECT_TRUE(fx.port.sent().empty());
+  fx.now += 1;
+  fx.link->tick(fx.now);
+  EXPECT_EQ(fx.link->state(), LinkState::Searching);
+  EXPECT_EQ(fx.port.sent().size(), 1u);
+}
+
+TEST(Link, PingIsAnsweredWithPong) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/ping");
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  // pong {t 14, id, re 9, body {}}: the vector's shape with our own id
+  const auto& p = sent[0];
+  ASSERT_EQ(p.size(), 9u);
+  EXPECT_EQ(p[0], 0xA4);
+  EXPECT_EQ(p[2], 0x0E);
+  EXPECT_EQ(std::vector<uint8_t>(p.end() - 4, p.end()), unhex("020903a0"));
+}
+
+TEST(Link, WelcomesWithExtensionKeysStillLink) {
+  for (const char* path : {"base/welcome_replies", "base/welcome_done_buzz", "ext/keys/welcome_keys",
+                           "ext/pointer/welcome_pointer", "ext/voice/welcome_voice"}) {
+    Fixture fx;
+    fx.link->tick(fx.now);
+    fx.deliver(path);
+    EXPECT_EQ(fx.link->state(), LinkState::Linked) << path;
+  }
+}
+
+TEST(Link, SnapshotDeltasAndGone) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");
+  const Model& m = fx.link->model();
+  ASSERT_EQ(m.sessionCount(), 2u);
+  EXPECT_EQ(m.session(0).sid, 1u);
+  EXPECT_EQ(m.session(0).agent, AL_AGENT_COPILOT);
+  EXPECT_EQ(m.session(0).state, AL_SESS_STATE_WORK);
+  EXPECT_STREQ(m.session(0).repo, "m5-agent-link");
+  EXPECT_STREQ(m.session(0).tool, "bash");
+  EXPECT_STREQ(m.session(0).sum, "Running tests");
+  EXPECT_EQ(m.session(1).state, AL_SESS_STATE_INPUT);
+  EXPECT_EQ(m.session(1).sub, AL_INPUT_SUB_APPROVAL);
+  EXPECT_STREQ(m.session(1).repo, "webapp");
+
+  fx.deliver("base/session_delta_done");
+  EXPECT_EQ(m.session(0).state, AL_SESS_STATE_DONE);
+  EXPECT_EQ(m.session(0).tst, 1793995300u);
+  EXPECT_STREQ(m.session(0).repo, "m5-agent-link");  // untouched by the delta
+
+  fx.deliver("base/session_ask");
+  EXPECT_STREQ(m.session(0).q, "Should I flash it now?");
+
+  fx.deliver("base/gone");  // sid 2
+  ASSERT_EQ(m.sessionCount(), 1u);
+  EXPECT_EQ(m.session(0).sid, 1u);
+
+  // A new snapshot replaces the set.
+  fx.deliver("base/snapshot_two");
+  EXPECT_EQ(m.sessionCount(), 2u);
+}
+
+TEST(Link, ApprovalAttentionAndClear) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/attention_approval");
+  const Model& m = fx.link->model();
+  ASSERT_EQ(m.attentionCount(), 1u);
+  const Attention& a = m.attention(0);
+  EXPECT_EQ(a.rid, 7u);
+  EXPECT_EQ(a.sid, 2u);
+  EXPECT_EQ(a.kind, AL_ATT_KIND_APPROVAL);
+  EXPECT_STREQ(a.title, "Run shell command");
+  EXPECT_STREQ(a.text, "npm test -- --watch=false");
+  EXPECT_TRUE(a.offers(AL_ACTION_APPROVE));
+  EXPECT_TRUE(a.offers(AL_ACTION_DENY));
+  EXPECT_TRUE(a.offers(AL_ACTION_FOCUS));
+  EXPECT_FALSE(a.offers(AL_ACTION_REPLY));
+  EXPECT_EQ(a.expUnix, 1793995450u);
+
+  fx.deliver("base/clear_answered_pc");  // rid 7
+  EXPECT_EQ(m.attentionCount(), 0u);
+}
+
+TEST(Link, GrantsRulesAndQuestions) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/attention_permission_grants");
+  const Attention* g = fx.link->model().attentionFor(9);
+  ASSERT_NE(g, nullptr);
+  EXPECT_EQ(g->optCount, 3);
+  EXPECT_STREQ(g->opts[1], "Yes, don't ask again");
+  EXPECT_EQ(g->grantMask, 3);
+
+  fx.deliver("base/attention_standing_rule");
+  const Attention* s = fx.link->model().attentionFor(12);
+  ASSERT_NE(s, nullptr);
+  EXPECT_TRUE(s->hasRule);
+  EXPECT_STREQ(s->rule, "Bash(npm test:*)");
+  EXPECT_EQ(s->ruleScope, AL_RULE_SCOPE_PROJECT);
+  EXPECT_TRUE(s->ruleWide);
+  EXPECT_EQ(s->leftMs, 60000u);
+  EXPECT_EQ(Link::ruleHash(s->rule, s->ruleScope, s->ruleWide), 0x516A52EDu);
+  EXPECT_EQ(Link::ruleHash("", AL_RULE_SCOPE_SESSION, false), 0x4AB0F7B7u);
+
+  fx.deliver("base/clear_expired");  // rid 10: not held, no change
+  EXPECT_EQ(fx.link->model().attentionCount(), 2u);
+  fx.deliver("base/attention_ask_questions");  // a third: does not fit
+  EXPECT_TRUE(fx.link->model().attentionOverflow());
+
+  Fixture q;
+  q.linkUp();
+  q.deliver("base/attention_ask_questions");
+  const Attention* a = q.link->model().attentionFor(21);
+  ASSERT_NE(a, nullptr);
+  ASSERT_EQ(a->questionCount, 2);
+  EXPECT_STREQ(a->questions[0].header, "Framework");
+  EXPECT_STREQ(a->questions[0].opts[0], "React");
+  EXPECT_EQ(a->questions[0].optCount, 2);
+  EXPECT_FALSE(a->questions[0].multi);
+  EXPECT_TRUE(a->questions[1].multi);
+  EXPECT_STREQ(a->questions[1].opts[1], "Tests");
+}
+
+TEST(Link, OverflowedRequestIsFetchedAgainAfterAClear) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/attention_approval");           // rid 7
+  fx.deliver("base/attention_permission_grants");  // rid 9
+  fx.deliver("base/attention_standing_rule");      // rid 12: overflow
+  fx.port.sent();
+  fx.deliver("base/clear_answered_pc");  // rid 7
+  fx.now += MIN_RESYNC_GAP_MS;
+  fx.link->tick(fx.now);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  bodyOf(sent[0], &type);
+  EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
+}
+
+TEST(Link, CorruptFrameWhileLinkedAsksForResync) {
+  Fixture fx;
+  fx.linkUp();
+  auto f = frameOf(unhex(vec("base/snapshot_two").hex));
+  f[12] ^= 0x40;
+  fx.link->feed(f.data(), f.size(), fx.now);
+  EXPECT_EQ(fx.link->badFrames(), 1u);
+  fx.now += MIN_RESYNC_GAP_MS;
+  fx.link->tick(fx.now);
+  EXPECT_EQ(fx.port.sent().size(), 1u);  // a hello
+}
+
+TEST(Link, DetailChunksAndResults) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/attention_approval");  // rid 7
+  ASSERT_NE(fx.link->fetchDetail(7), 0u);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  // {op detail, sid 2, rid 7, arg 0}
+  EXPECT_EQ(bodyOf(sent[0]), unhex("a400070102020703"
+                                   "00"));
+  // The vector's chunk is for rid 10 at offset 512: not ours, ignored.
+  fx.deliver("base/detail_chunk");
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  fx.deliver("base/detail_last_message");  // no rid: a last-message chunk, ignored
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  // Our own two chunks.
+  const auto chunk = [&](const char* text, uint32_t off, uint32_t total) {
+    uint8_t buf[256];
+    CborWriter w(buf, sizeof(buf));
+    w.map(3);
+    w.uint(0);
+    w.uint(AL_MT_DETAIL);
+    w.uint(1);
+    w.uint(50);
+    w.uint(3);
+    w.map(5);
+    w.uint(0);
+    w.uint(7);
+    w.uint(1);
+    w.uint(2);
+    w.uint(2);
+    w.text(text);
+    w.uint(3);
+    w.uint(off);
+    w.uint(4);
+    w.uint(total);
+    const auto f = frameOf(std::vector<uint8_t>(buf, buf + w.size()));
+    fx.link->feed(f.data(), f.size(), fx.now);
+  };
+  chunk("hello ", 0, 11);
+  EXPECT_FALSE(fx.link->detail().done);
+  chunk("world", 6, 11);
+  EXPECT_TRUE(fx.link->detail().done);
+  EXPECT_STREQ(fx.link->detail().text, "hello world");
+
+  fx.deliver("base/result_stale");  // re 6: an outcome for some command
+  EXPECT_EQ(fx.link->lastOutcome().id, 6u);
+  EXPECT_FALSE(fx.link->lastOutcome().ok);
+  EXPECT_EQ(fx.link->lastOutcome().err, AL_RESULT_ERR_STALE);
+}
+
+TEST(Link, EveryBaseVectorDecodesWithoutHarm) {
+  for (const auto& v : VECTORS) {
+    if (strcmp(v.group, "base") != 0) continue;
+    Fixture fx;
+    fx.linkUp();
+    fx.deliver("base/snapshot_two");
+    fx.deliver(v.path);
+    // Device-to-daemon types (hello, cmd, pong, batt, log) are not for us: no model change.
+    EXPECT_EQ(fx.link->state(), LinkState::Linked) << v.path;
+    EXPECT_LE(fx.link->model().sessionCount(), MAX_SESSIONS) << v.path;
+  }
+}
+
+TEST(Link, ExtensionMessagesAreIgnored) {
+  for (const auto& v : VECTORS) {
+    if (strcmp(v.group, "ext") != 0) continue;
+    Fixture fx;
+    fx.linkUp();
+    fx.deliver("base/snapshot_two");
+    const uint32_t before = fx.link->version();
+    fx.port.sent();
+    fx.deliver(v.path);
+    EXPECT_EQ(fx.link->model().sessionCount(), 2u) << v.path;
+    EXPECT_TRUE(fx.port.sent().empty()) << v.path;  // never answered
+    if (strncmp(v.type, "welcome", 7) != 0) {
+      EXPECT_EQ(fx.link->version(), before) << v.path;
+    }
+  }
+}
+
+// ---- link: encoding commands against the vectors --------------------------------------------------
+
+TEST(Link, CommandsEncodeLikeTheVectors) {
+  Fixture fx;
+  fx.linkUp();
+  // A request matching the cmd vectors: rid 7 / 9 / 10 / 12 / 21, sid 2 (21: sid 3).
+  fx.deliver("base/attention_approval");  // rid 7, sid 2
+  ASSERT_NE(fx.link->approve(7, 1250), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("base/cmd_approve").hex)));
+
+  EXPECT_EQ(fx.link->approve(7, 999), 0u);  // under the floor: never sent
+  EXPECT_TRUE(fx.port.sent().empty());
+
+  ASSERT_NE(fx.link->focus(2, 0), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("base/cmd_focus").hex)));
+
+  fx.deliver("base/clear_answered_pc");
+  fx.deliver("base/attention_permission_grants");  // rid 9, sid 2
+  ASSERT_NE(fx.link->reply(9, 2, 0), 0u);          // "No": not a grant, no hold needed
+  auto r = bodyOf(fx.port.sent()[0]);
+  EXPECT_EQ(r, unhex("a40005010202090302"));
+  EXPECT_EQ(fx.link->reply(9, 1, 1000), 0u);  // a granting option needs the grant hold
+  ASSERT_NE(fx.link->reply(9, 1, 1600), 0u);
+  fx.port.sent();
+
+  fx.deliver("base/attention_standing_rule");  // rid 12
+  ASSERT_NE(fx.link->approveRule(12, 1600), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("base/cmd_approve_rule").hex)));
+  EXPECT_EQ(fx.link->approveRule(12, 1499), 0u);
+
+  ASSERT_NE(fx.link->deny(12), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a300040102020c"));
+
+  Fixture q;
+  q.linkUp();
+  q.deliver("base/attention_ask_questions");  // rid 21, sid 3
+  const uint8_t picks[2] = {1, 3};
+  ASSERT_NE(q.link->answer(21, picks, 2, 1250), 0u);
+  EXPECT_EQ(bodyOf(q.port.sent()[0]), bodyOf(unhex(vec("base/cmd_answer").hex)));
+  EXPECT_EQ(q.link->answer(21, picks, 1, 1250), 0u);  // one pick per question
+
+  // The vectors' own reply / detail / handback bodies, for a request of the same ids.
+  EXPECT_EQ(bodyOf(unhex(vec("base/cmd_reply").hex)), unhex("a40005010202090301"));
+  EXPECT_EQ(bodyOf(unhex(vec("base/cmd_focus_handback").hex)), unhex("a300000102020a"));
+}
+
+TEST(Link, CommandsNeedALink) {
+  Fixture fx;
+  EXPECT_EQ(fx.link->ack(1), 0u);
+  fx.linkUp();
+  EXPECT_NE(fx.link->ack(1), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a200010101"));
+}
+
+TEST(Link, TextLinesReachTheHandler) {
+  Fixture fx;
+  std::string got;
+  fx.link->setLineHandler([](const char* s, size_t n, void* ctx) { static_cast<std::string*>(ctx)->assign(s, n); },
+                          &got);
+  fx.linkUp();
+  const std::string line = "CMD:KEY NEXT\n";
+  fx.link->feed(reinterpret_cast<const uint8_t*>(line.data()), line.size(), fx.now);
+  EXPECT_EQ(got, "CMD:KEY NEXT");
+}
