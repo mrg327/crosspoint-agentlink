@@ -13,6 +13,45 @@ pio run -e agentlink -t upload     # the default X4/X3 build plus -DCROSSPOINT_A
 `platformio.agentlink.ini` defines the env; `platformio.ini` only gains it in `extra_configs`.
 Without the flag (`pio run -e default` and every upstream env) no AgentLink code is compiled in.
 
+## Xteink X4 Pro
+
+```sh
+pio run -e agentlink-x4pro -t upload   # env:x4pro (ESP32-S3, 16 MB flash, 8 MB PSRAM) plus AgentLink
+```
+
+It keeps every `x4pro` flag (serial log, `CROSSPOINT_WAIT_FOR_USB_SERIAL`, the `CMD:` test hooks)
+and adds `-DCROSSPOINT_AGENTLINK=1` and the `-agentlink` version suffix. To flash with esptool
+directly (download mode, chip `esp32s3`, DIO, 16 MB), from `.pio/build/agentlink-x4pro/`:
+
+| Offset    | File                                                   |
+| --------- | ------------------------------------------------------ |
+| `0x0`     | `bootloader.bin`                                       |
+| `0x8000`  | `partitions.bin`                                       |
+| `0xe000`  | `boot_app0.bin` (resets otadata so app0 boots)         |
+| `0x10000` | `firmware.bin`                                         |
+
+or `firmware.factory.bin` alone at `0x0`; that one also fills `0x9000`-`0xdfff` with `0xFF`, which
+erases NVS. `boot_app0.bin` is copied from the Arduino framework
+(`tools/partitions/boot_app0.bin`); the build does not put it there.
+
+What differs from the X4/X3:
+
+- **Same serial class.** `Serial` is the USB Serial/JTAG (`HWCDC`, `303A:1001`) on both chips
+  (`ARDUINO_USB_MODE=1`, `ARDUINO_USB_CDC_ON_BOOT=1` in `[base]`); the 6 KB RX queue is set before
+  `Serial.begin` the same way. TinyUSB is only started by USB Drive.
+- **USB detection.** The X4 Pro has no USB detect line: `isUsbConnected()` falls back to the
+  charger, which reads "unplugged" once the battery is full. On S3 the link follows the USB host
+  instead (`HWCDC::isPlugged()`, the SOF watchdog), and treats it as gone only after 2 s without
+  SOF, so the watchdog's short flaps do not drop the link.
+- **USB Drive.** USB Drive hands the USB PHY to TinyUSB MSC. The main loop's exclusive-storage branch
+  calls `agentlinksvc::stop()`: the link is freed and stays off until the reboot that always ends
+  USB Drive; nothing writes or reads serial meanwhile.
+- **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
+  USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
+  right corner. Left/Right and touch reach it like the other tabs.
+- **Memory.** The 15.6 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
+  (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
+
 ## Run the daemon
 
 Core agentlink with the generic USB transport (core commit `ec2e50f` or later; until it reaches
@@ -57,7 +96,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   - The screen closes when the request is answered or cleared; a refused command shows "Not
     accepted: <daemon message>" in the header.
 - **Reading is not disturbed.** No popups, no refresh of its own while a book is open: when a request
-  waits, a small dot is drawn in the top right corner of the next page the reader paints anyway.
+  waits, a small dot is drawn in the top right corner of the next page the reader paints anyway
+  (EPUB, TXT and XTC).
   The home menu row reads `Agents  ! <n>`. Agents from the reader menu is pushed over the book;
   Back returns to the same page.
 - **Memory.** The link is one allocation of `sizeof(Link)` = 15.6 KB (4.1 KB frame buffer, 4.1 KB
@@ -74,19 +114,21 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
 | `default`, before    | 67 920 B   | 5 456 319 B (83.3%) |
 | `default`, after     | 67 920 B   | 5 457 487 B (+1 168, the new strings) |
 | `agentlink`          | 67 936 B   | 5 480 599 B (83.6%, +24 280) |
+| `agentlink`, with the X4 Pro work | 67 936 B | 5 481 581 B (83.6%) |
+| `x4pro`              | 113 140 B  | 5 363 866 B (81.8%) |
+| `agentlink-x4pro`    | 113 164 B  | 5 385 034 B (82.2%, +21 168) |
 
 The link itself is heap (above), so static RAM barely moves. Heap free with the link allocated has
 not yet been measured on a device; the service logs it (`ALINK`) each time it allocates.
 
 ## Deferred
 
-- BLE (phase 3), the text capability (core issue `20261205-7dce`), S3/C61 boards and touch.
-- The cover-grid home (PSRAM boards) has no Agents tab; the list home has the row.
-- The XTC reader draws no request dot (EPUB and TXT do).
+- BLE (phase 3), the text capability (core issue `20261205-7dce`), C61 boards and touch-first
+  layouts. S3 builds only as `agentlink-x4pro`; other S3 boards need their own env.
 - Session `q`/`rp` replies, quick replies (`welcome.replies`), dictation, answer-window countdown.
 - More than 2 waiting requests: the third is not held; when one clears the device re-handshakes and
   the daemon re-sends what is still open.
-- Hardware runs on X4 and X3 (all four orientations, button remapping) and heap numbers on the
+- Hardware runs on X4, X3 and X4 Pro (all four orientations, button remapping) and heap numbers on the
   device: owner's step, not done here.
 
 ## Tests
