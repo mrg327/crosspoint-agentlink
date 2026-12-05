@@ -108,7 +108,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
 
 ## Panel updates
 
-The Agents screens repaint only when what they draw changes, and the reader still sleeps:
+Panel health comes first: the Agents screens update the panel as rarely as they can, and the reader
+still sleeps:
 
 - **Model.** `Link::version()` bumps only when something a screen can show changed
   (`Model::shownHash()`: sessions in display order with agent, state, repo, summary, question and
@@ -116,13 +117,13 @@ The Agents screens repaint only when what they draw changes, and the reader stil
   tool, `tst`, `sub` or `ctx`, or a request re-sent unchanged, costs nothing.
 - **Screens.** Each screen hashes what it would draw (FNV-1a, `agentlink::Fnv`) in two parts and
   `agentlink::RepaintGate` decides:
-  - at once (at most one repaint a second in a burst): a request appearing or clearing, the link
+  - on their own, at once (at most one repaint every 3 s in a burst): a request appearing or clearing, the link
     state (unplugged, waiting for agentlinkd, linked: the header), and on a session screen its
     request, its full text arriving and the reply to a command;
-  - at most every 30 s after the last repaint: everything else (state glyphs, summaries,
-    questions, row order).
+  - never on their own: everything else (state glyphs, summaries, questions, row order). It shows
+    with the next repaint from the line above or a button press.
   - any button press repaints at once (selection, paging, the hold bar), as before.
-- **List.** Until a cosmetic change is due, the list keeps the rows on the panel, so Confirm and taps
+- **List.** Until the next repaint, the list keeps the rows on the panel, so Confirm and taps
   act on the row the user sees.
 - **Ghosting.** Fast refreshes, with a half refresh every N paints, N being the reader's "Refresh
   frequency" setting (default 15), as page turns do. Both screens open with a half refresh.

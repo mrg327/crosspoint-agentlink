@@ -32,10 +32,12 @@ class Fnv {
   uint32_t h = 0x811C9DC5u;
 };
 
-// Urgent content (requests, link state) repaints at once, the rest at most every COSMETIC_REPAINT_MS.
-constexpr uint32_t COSMETIC_REPAINT_MS = 30000;
-// Floor between two repaints even for urgent content, so a burst costs one refresh.
-constexpr uint32_t URGENT_REPAINT_MS = 1000;
+// Panel health first: only urgent content (requests, link state) repaints on its own. Cosmetic
+// changes (state glyphs, summaries, order) never do; they show with the next urgent or
+// button-driven repaint.
+// Floor between two repaints even for urgent content, so a burst (or a link that flaps while the
+// daemon restarts) costs one refresh.
+constexpr uint32_t URGENT_REPAINT_MS = 3000;
 
 // Decides when a screen repaints from two hashes of what it would draw now: `urgent` covers the
 // content that must show at once, `all` everything drawn (urgent included).
@@ -44,8 +46,8 @@ class RepaintGate {
   bool due(const uint32_t urgent, const uint32_t all, const uint32_t nowMs) const {
     if (!shown) return true;
     const uint32_t since = nowMs - shownAt;
-    if (urgent != shownUrgent) return since >= URGENT_REPAINT_MS;
-    return all != shownAll && since >= COSMETIC_REPAINT_MS;
+    (void)all;  // cosmetic-only changes wait for the next urgent or button repaint
+    return urgent != shownUrgent && since >= URGENT_REPAINT_MS;
   }
   // The screen now draws this content (a repaint was requested for it).
   void show(const uint32_t urgent, const uint32_t all, const uint32_t nowMs) {

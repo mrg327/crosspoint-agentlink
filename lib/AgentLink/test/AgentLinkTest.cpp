@@ -747,32 +747,26 @@ TEST(Link, RequestResentUnchangedDoesNotBumpTheVersion) {
   EXPECT_EQ(fx.link->version(), v);
 }
 
-TEST(Repaint, UrgentShowsAtOnceCosmeticAtMostEvery30s) {
+TEST(Repaint, OnlyUrgentContentRepaintsOnItsOwn) {
   RepaintGate g;
   EXPECT_TRUE(g.due(1, 10, 0));  // nothing shown yet
   g.show(1, 10, 0);
   EXPECT_FALSE(g.due(1, 10, 100000));  // the same content never repaints
 
-  // Cosmetic: waits until 30 s after the last repaint.
+  // Cosmetic only: never repaints on its own, however long it waits.
   EXPECT_FALSE(g.due(1, 11, 1000));
-  EXPECT_FALSE(g.due(1, 11, COSMETIC_REPAINT_MS - 1));
-  EXPECT_TRUE(g.due(1, 11, COSMETIC_REPAINT_MS));
-  g.show(1, 11, COSMETIC_REPAINT_MS);
+  EXPECT_FALSE(g.due(1, 11, 3600000));
 
-  // Urgent: at once, but not twice within the burst floor.
-  const uint32_t t = COSMETIC_REPAINT_MS + 5000;
+  // Urgent: at once (cosmetic changes ride along), but not twice within the burst floor.
+  const uint32_t t = 3600000;
   EXPECT_TRUE(g.due(2, 12, t));
   g.show(2, 12, t);
   EXPECT_FALSE(g.due(1, 13, t + URGENT_REPAINT_MS - 1));
   EXPECT_TRUE(g.due(1, 13, t + URGENT_REPAINT_MS));
 
-  // A button-driven repaint shows everything and restarts the cosmetic wait.
-  g.show(1, 13, t + 2000);
-  EXPECT_FALSE(g.due(1, 14, t + 2000 + COSMETIC_REPAINT_MS - 1));
-
   // millis() wraps.
   RepaintGate w;
   w.show(1, 1, 0xFFFFFF00u);
-  EXPECT_TRUE(w.due(1, 2, 0xFFFFFF00u + COSMETIC_REPAINT_MS));
-  EXPECT_FALSE(w.due(1, 2, 0x100u));
+  EXPECT_TRUE(w.due(2, 2, 0xFFFFFF00u + URGENT_REPAINT_MS));
+  EXPECT_FALSE(w.due(2, 2, 0x100u));
 }

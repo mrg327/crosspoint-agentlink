@@ -14,7 +14,7 @@
 // buttons. Approve-class rows commit on a Confirm hold of at least 1 s (1.5 s for a lasting grant);
 // the measured hold goes to the daemon. Closes itself when the request is answered or cleared.
 // Buttons repaint at once; so does a change to the request (or its full text arriving). The session's
-// state and summary repaint at most every 30 s (agentlink::RepaintGate).
+// state and summary never repaint on their own (agentlink::RepaintGate).
 class AgentDetailActivity final : public Activity {
  public:
   AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);

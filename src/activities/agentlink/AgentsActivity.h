@@ -8,8 +8,8 @@
 
 // The Agents screen: one row per agent session on the PC, waiting ones first, with a state glyph.
 // The header's subtitle is the link status. Confirm opens a session (and its waiting request).
-// Repaints only when what it draws changes: at once for requests and the link state, at most every
-// 30 s for the rest (agentlink::RepaintGate).
+// Repaints on its own only for requests and the link state; other changes wait for the next such
+// repaint or a button press (agentlink::RepaintGate).
 class AgentsActivity final : public UiListActivity {
  public:
   AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
