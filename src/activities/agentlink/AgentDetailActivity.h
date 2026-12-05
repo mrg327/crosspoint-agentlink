@@ -74,5 +74,17 @@ class AgentDetailActivity final : public Activity {
   bool holding = false;
   bool armed = false;
   unsigned long holdStart = 0;
+  // Touch (X4 Pro): the answer rows as last drawn, for hit-testing; a finger on a row acts like
+  // Confirm on it (a tap runs it, a hold row needs the finger held as long as Confirm).
+  int rowsTopPx = 0;
+  int rowHPx = 0;
+  int rowLeftPx = 0;
+  int rowWidthPx = 0;
+  int firstRowShown = 0;
+  int shownRowsN = 0;
+  bool touchHolding = false;
+  bool touchOnRow = false;
+  int rowAt(int x, int y) const;
+  bool handleTouch();
 };
 #endif

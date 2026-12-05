@@ -4,6 +4,7 @@
 #include <AgentLink/Link.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Logging.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -271,6 +272,8 @@ void AgentDetailActivity::activate(const Row& row, const uint32_t heldMs) {
       break;
   }
   pendingCmd = id;
+  LOG_INF("ALINK", "cmd %u sent: row %d sid %u rid %u", static_cast<unsigned>(id), static_cast<int>(row.kind),
+          static_cast<unsigned>(sid), static_cast<unsigned>(rid));
   feedback = id ? tr(STR_AGENTS_SENT) : tr(STR_AGENTS_REFUSED);
   feedbackMsg[0] = '\0';
   RenderLock lock(*this);
@@ -291,11 +294,15 @@ void AgentDetailActivity::loop() {
   const agentlink::CmdOutcome& out = link->lastOutcome();
   if (pendingCmd && out.id == pendingCmd) {
     pendingCmd = 0;
-    if (!out.ok) {
-      feedback = tr(STR_AGENTS_REFUSED);
+    LOG_INF("ALINK", "cmd %u %s: %s", static_cast<unsigned>(out.id), out.ok ? "ok" : "refused", out.msg);
+    // Done or refused: either way the user sees how the command ended (one repaint).
+    feedback = out.ok ? tr(STR_AGENTS_DONE) : tr(STR_AGENTS_REFUSED);
+    if (out.ok) {
+      feedbackMsg[0] = '\0';
+    } else {
       snprintf(feedbackMsg, sizeof(feedbackMsg), "%s", out.msg);
-      scannedVersion = 0;  // rebuild below
     }
+    scannedVersion = 0;  // rebuild below
   }
   if (link->version() != scannedVersion) {
     {
@@ -311,6 +318,8 @@ void AgentDetailActivity::loop() {
     finish();
     return;
   }
+
+  if (handleTouch()) return;
 
   const Row* row = selectedRow();
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
@@ -350,6 +359,45 @@ void AgentDetailActivity::loop() {
   }
 }
 
+int AgentDetailActivity::rowAt(const int x, const int y) const {
+  if (rowHPx <= 0 || x < rowLeftPx || x >= rowLeftPx + rowWidthPx || y < rowsTopPx) return -1;
+  const int i = (y - rowsTopPx) / rowHPx;
+  if (i >= shownRowsN) return -1;
+  const int idx = firstRowShown + i;
+  return idx < rowCount ? idx : -1;
+}
+
+// Returns true while a touch owns the screen (a finger is down on a row, or it just acted).
+bool AgentDetailActivity::handleTouch() {
+  if (!mappedInput.hasTouch() || holding) return false;
+  int tx = 0, ty = 0;
+  if (!touchHolding && mappedInput.wasScreenTouchPressed(tx, ty)) {
+    const int idx = rowAt(tx, ty);
+    if (idx < 0) return false;
+    selected = idx;  // no repaint yet: a tap repaints once, when it acts
+    touchHolding = true;
+    touchOnRow = true;
+    armed = false;
+    holdStart = millis();
+  }
+  if (!touchHolding) return false;
+  if (mappedInput.isScreenTouchHeld(tx, ty)) touchOnRow = rowAt(tx, ty) == selected;
+  const Row* row = selectedRow();
+  if (row && row->holdMs && !armed && touchOnRow && millis() - holdStart >= row->holdMs) {
+    armed = true;  // one repaint: the hold mark fills, "Release" shows
+    repaint();
+  }
+  if (mappedInput.wasScreenTouchReleased()) {
+    const uint32_t held = static_cast<uint32_t>(millis() - holdStart);
+    touchHolding = false;
+    armed = false;
+    // A finger that slid off the row (or swiped) sends nothing.
+    if (row && touchOnRow) activate(*row, held);
+    repaint();
+  }
+  return true;
+}
+
 void AgentDetailActivity::render(RenderLock&&) {
   layout();  // orientation may have changed
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -381,6 +429,12 @@ void AgentDetailActivity::render(RenderLock&&) {
 
   // A window of rows that keeps the selection in view.
   const int firstRow = std::clamp(selected - shownRows + 1, 0, std::max(0, rowCount - shownRows));
+  rowsTopPx = rowsTop;
+  rowHPx = rowH;
+  rowLeftPx = left;
+  rowWidthPx = width;
+  firstRowShown = firstRow;
+  shownRowsN = shownRows;
   for (int i = 0; i < shownRows; ++i) {
     const int idx = firstRow + i;
     const Row& r = rows[idx];

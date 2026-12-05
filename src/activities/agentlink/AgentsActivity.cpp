@@ -158,13 +158,19 @@ void AgentsActivity::show() {
     RenderLock lock(*this);
     scan(true);
   }
+  LOG_INF("ALINK", "list repaint: urgent %08x all %08x", static_cast<unsigned>(wantUrgent),
+          static_cast<unsigned>(wantAll));
   gate.show(wantUrgent, wantAll, millis());
   requestUpdate();
 }
 
 void AgentsActivity::loop() {
   const agentlink::Link* link = agentlinksvc::link();
-  if ((link ? link->version() : 0) != scannedVersion) scan(false);
+  if ((link ? link->version() : 0) != scannedVersion) {
+    scan(false);
+    LOG_INF("ALINK", "list v%u: urgent %08x all %08x", static_cast<unsigned>(scannedVersion),
+            static_cast<unsigned>(wantUrgent), static_cast<unsigned>(wantAll));
+  }
   if (gate.due(wantUrgent, wantAll, millis())) show();
   UiListActivity::loop();
 }
