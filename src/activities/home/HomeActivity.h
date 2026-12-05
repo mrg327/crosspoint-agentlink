@@ -70,6 +70,9 @@ class HomeActivity final : public Activity {
     if (slot != HomeMenuItem::NONE && idx == i++) return slot;
     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;
+#if defined(CROSSPOINT_AGENTLINK)
+    if (idx == i + 1) return HomeMenuItem::AGENTS;  // counted only on the list home (getMenuItemCount)
+#endif
     return HomeMenuItem::NONE;
   }
   void onRecentBookSelected(const std::string& path);
@@ -79,6 +82,12 @@ class HomeActivity final : public Activity {
   void onFileTransferOpen();
   void onOpdsBrowserOpen();
   void onPluginsOpen();
+#if defined(CROSSPOINT_AGENTLINK)
+  void onAgentsOpen();
+  // Waiting agent requests shown in the Agents row; a change repaints home.
+  uint8_t shownAgentWaiting = 0;
+  char agentsLabel[40] = {};
+#endif
 
   int getMenuItemCount() const;
   bool storeCoverBuffer();    // Store frame buffer for cover image

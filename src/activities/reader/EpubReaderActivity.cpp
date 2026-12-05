@@ -41,6 +41,10 @@
 #include "EpubReaderPercentSelectionActivity.h"
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "activities/agentlink/AgentsActivity.h"
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
@@ -1362,6 +1366,19 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       onGoHome();
       return;
     }
+#if defined(CROSSPOINT_AGENTLINK)
+    case EpubReaderMenuActivity::MenuAction::AGENTS: {
+      // Pushed over the book: Back pops straight to the same page.
+      auto agents = makeUniqueNoThrow<AgentsActivity>(renderer, mappedInput);
+      if (!agents) {
+        LOG_ERR("ERS", "OOM: agents screen (%u bytes)", static_cast<unsigned>(sizeof(AgentsActivity)));
+        requestUpdate();
+        break;
+      }
+      startActivityForResult(std::move(agents), [this](const ActivityResult&) { requestUpdate(); });
+      break;
+    }
+#endif
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
         RenderLock lock;
@@ -2659,6 +2676,16 @@ void EpubReaderActivity::renderStatusBar() const {
 
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
+#if defined(CROSSPOINT_AGENTLINK)
+  // An agent request waits: a small dot in the top right corner, drawn only with a page the reader
+  // paints anyway (never its own refresh).
+  if (agentlinksvc::waitingCount() > 0) {
+    int top, right, bottom, left;
+    renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+    constexpr int dot = 10;
+    renderer.fillRoundedRect(renderer.getScreenWidth() - right - dot - 3, top + 3, dot, dot, dot / 2, Black);
+  }
+#endif
 }
 
 // ---------------------------------------------------------------------------

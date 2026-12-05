@@ -94,6 +94,9 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   items.push_back({MenuAction::GO_TO_PERCENT, StrId::STR_GO_TO_PERCENT});
   items.push_back({MenuAction::SCREENSHOT, StrId::STR_SCREENSHOT_BUTTON});
   items.push_back({MenuAction::DISPLAY_QR, StrId::STR_DISPLAY_QR});
+#if defined(CROSSPOINT_AGENTLINK)
+  items.push_back({MenuAction::AGENTS, StrId::STR_AGENTS});
+#endif
   items.push_back({MenuAction::GO_HOME, StrId::STR_GO_HOME_BUTTON});
   bool canSync = KOREADER_STORE.hasCredentials();
   for (size_t event = 0; !canSync && event < static_cast<size_t>(pluginevents::Event::COUNT); ++event) {
