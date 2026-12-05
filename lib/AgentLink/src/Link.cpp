@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "AgentLink/Cbor.h"
+#include "AgentLink/Repaint.h"
 
 namespace agentlink {
 
@@ -335,16 +336,11 @@ uint32_t Link::fetchDetail(const uint32_t rid) {
 }
 
 uint32_t Link::ruleHash(const char* rule, const uint8_t scope, const bool wide) {
-  uint32_t h = 0x811C9DC5u;
-  const auto mix = [&h](const uint8_t b) {
-    h ^= b;
-    h *= 0x01000193u;
-  };
-  for (const char* p = rule; *p; ++p) mix(static_cast<uint8_t>(*p));
-  mix(0);
-  mix(scope);
-  mix(wide ? 1 : 0);
-  return h;
+  Fnv h;
+  h.add(rule);
+  h.byte(scope);
+  h.byte(wide ? 1 : 0);
+  return h.value();
 }
 
 void Link::handleFrame(const uint8_t* payload, const size_t len) {
@@ -393,12 +389,19 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
         changed();
       }
       break;
-    case AL_MT_SNAPSHOT:
-      if (decodeSnapshot(body, bodyLen)) changed();
+    // The daemon re-sends sessions on every tool call: bump only when something shown changed.
+    case AL_MT_SNAPSHOT: {
+      const uint32_t before = mdl.shownHash();
+      decodeSnapshot(body, bodyLen);
+      if (mdl.shownHash() != before) changed();
       break;
-    case AL_MT_SESSION_UPD:
-      if (decodeSession(body, bodyLen, false)) changed();
+    }
+    case AL_MT_SESSION_UPD: {
+      const uint32_t before = mdl.shownHash();
+      decodeSession(body, bodyLen, false);
+      if (mdl.shownHash() != before) changed();
       break;
+    }
     case AL_MT_GONE: {
       CborReader b(body, bodyLen);
       size_t fields;
@@ -416,9 +419,12 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       }
       break;
     }
-    case AL_MT_ATTENTION:
-      if (decodeAttention(body, bodyLen)) changed();
+    case AL_MT_ATTENTION: {
+      const uint32_t before = mdl.shownHash();
+      decodeAttention(body, bodyLen);
+      if (mdl.shownHash() != before) changed();
       break;
+    }
     case AL_MT_CLEAR: {
       CborReader b(body, bodyLen);
       size_t fields;
@@ -639,10 +645,7 @@ bool Link::decodeAttention(const uint8_t* body, const size_t len) {
   }
   if (rid == 0) return false;
   Attention* a = mdl.addAttention(rid);
-  if (!a) {
-    changed();  // the overflow shows as a count
-    return false;
-  }
+  if (!a) return false;  // the overflow flag is set
   a->arrivedMs = now;
   CborReader r(body, len);
   size_t n;

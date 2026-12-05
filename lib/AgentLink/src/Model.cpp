@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "AgentLink/Repaint.h"
+
 namespace agentlink {
 
 bool copyText(char* dst, const size_t cap, const char* src, size_t len) {
@@ -168,6 +170,48 @@ size_t Model::ordered(uint8_t* out, const size_t cap) const {
     out[j] = v;
   }
   return n;
+}
+
+uint32_t Model::shownHash() const {
+  Fnv h;
+  uint8_t order[MAX_SESSIONS];
+  const size_t n = ordered(order, MAX_SESSIONS);
+  h.add(static_cast<uint32_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const Session& s = sessions[order[i]];
+    h.add(s.sid);
+    h.byte(s.agent);
+    h.byte(s.state);
+    h.add(s.repo);
+    h.add(s.sum);
+    h.add(s.q);
+    h.add(s.hostName);
+  }
+  h.add(static_cast<uint32_t>(nAttentions));
+  h.byte(overflow ? 1 : 0);
+  for (size_t i = 0; i < nAttentions; ++i) {
+    const Attention& a = attentions[i];
+    h.add(a.rid);
+    h.add(a.sid);
+    h.add(a.textLen);
+    const uint8_t flags[] = {a.kind, a.acts, a.grantMask, a.optCount, a.questionCount, a.ruleScope};
+    h.add(flags, sizeof(flags));
+    h.byte(a.hasRule ? 1 : 0);
+    h.byte(a.ruleWide ? 1 : 0);
+    h.add(a.title);
+    h.add(a.text);
+    h.add(a.rule);
+    for (uint8_t o = 0; o < a.optCount && o < MAX_OPTS; ++o) h.add(a.opts[o]);
+    for (uint8_t q = 0; q < a.questionCount && q < MAX_QUESTIONS; ++q) {
+      const Question& qu = a.questions[q];
+      h.add(qu.header);
+      h.add(qu.text);
+      h.byte(qu.multi ? 1 : 0);
+      h.byte(qu.optCount);
+      for (uint8_t o = 0; o < qu.optCount && o < MAX_QUESTION_OPTS; ++o) h.add(qu.opts[o]);
+    }
+  }
+  return h.value();
 }
 
 }  // namespace agentlink

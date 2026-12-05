@@ -83,7 +83,8 @@ class Link {
   uint32_t peerMinor() const { return minor; }
   uint8_t privacy() const { return privacyLevel; }
   uint32_t lastRxMs() const { return lastRx; }
-  // Bumped on every change the screens show.
+  // Bumped when something the screens show may have changed; not by session tool, tst, sub or ctx
+  // alone, nor by a request re-sent unchanged.
   uint32_t version() const { return ver; }
   uint32_t badFrames() const { return bad; }
 

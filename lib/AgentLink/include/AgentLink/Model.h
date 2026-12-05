@@ -102,6 +102,10 @@ class Model {
   // Session indexes in display order (rank, then most recent change). Returns the count.
   size_t ordered(uint8_t* out, size_t cap) const;
 
+  // Hash of what the screens can show: sessions in display order (not tool, tst, sub or ctx) and
+  // the requests (not their arrival or expiry times).
+  uint32_t shownHash() const;
+
  private:
   Session sessions[MAX_SESSIONS];
   bool seen[MAX_SESSIONS] = {};

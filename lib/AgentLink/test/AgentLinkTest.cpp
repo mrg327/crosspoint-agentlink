@@ -2,6 +2,7 @@
 #include <AgentLink/Frame.h>
 #include <AgentLink/Link.h>
 #include <AgentLink/Model.h>
+#include <AgentLink/Repaint.h>
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -111,6 +112,27 @@ struct Fixture {
 
   void deliver(const char* path) {
     const auto f = frameOf(unhex(vec(path).hex));
+    link->feed(f.data(), f.size(), now);
+  }
+  // A session_upd for `sid` carrying one field: `key` with a text or a uint value.
+  void sessionUpd(const uint32_t sid, const uint64_t key, const char* text, const uint64_t v = 0) {
+    uint8_t buf[128];
+    CborWriter w(buf, sizeof(buf));
+    w.map(2);
+    w.uint(0);
+    w.uint(AL_MT_SESSION_UPD);
+    w.uint(3);
+    w.map(2);
+    w.uint(0);
+    w.uint(sid);
+    w.uint(key);
+    if (text) {
+      w.text(text);
+    } else {
+      w.uint(v);
+    }
+    ASSERT_TRUE(w.ok());
+    const auto f = frameOf({buf, buf + w.size()});
     link->feed(f.data(), f.size(), now);
   }
   void linkUp() {
@@ -659,4 +681,98 @@ TEST(Link, TextLinesReachTheHandler) {
   const std::string line = "CMD:KEY NEXT\n";
   fx.link->feed(reinterpret_cast<const uint8_t*>(line.data()), line.size(), fx.now);
   EXPECT_EQ(got, "CMD:KEY NEXT");
+}
+
+// ---- repaints -----------------------------------------------------------------------------------
+
+TEST(Repaint, FnvMatchesTheReferenceValues) {
+  Fnv empty;
+  EXPECT_EQ(empty.value(), 0x811C9DC5u);
+  Fnv a;
+  a.add("a", 1);
+  EXPECT_EQ(a.value(), 0xE40C292Cu);
+  Fnv split1, split2;  // strings carry their terminator
+  split1.add("ab");
+  split1.add("c");
+  split2.add("a");
+  split2.add("bc");
+  EXPECT_NE(split1.value(), split2.value());
+}
+
+TEST(Link, InvisibleSessionDeltasDoNotBumpTheVersion) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");  // sid 1 working, sid 2 waiting
+  const Model& m = fx.link->model();
+  const uint32_t v = fx.link->version();
+
+  fx.sessionUpd(1, 6, "grep");  // tool: kept, not shown
+  EXPECT_STREQ(m.session(0).tool, "grep");
+  fx.sessionUpd(1, 8, nullptr, 1793999999);  // tst: no reorder across ranks
+  EXPECT_EQ(m.session(0).tst, 1793999999u);
+  fx.sessionUpd(1, 21, nullptr, 40);                 // ctx
+  fx.sessionUpd(1, 3, nullptr, 1);                   // sub
+  fx.sessionUpd(1, 2, nullptr, AL_SESS_STATE_WORK);  // the same state again
+  fx.sessionUpd(1, 9, "Running tests");              // the same summary again
+  fx.deliver("base/snapshot_two");                   // the same snapshot again
+  EXPECT_EQ(fx.link->version(), v);
+
+  fx.sessionUpd(1, 9, "Linting");
+  EXPECT_NE(fx.link->version(), v);
+  const uint32_t v2 = fx.link->version();
+  fx.sessionUpd(1, 2, nullptr, AL_SESS_STATE_DONE);
+  EXPECT_NE(fx.link->version(), v2);
+  const uint32_t v3 = fx.link->version();
+  fx.sessionUpd(5, 9, "new one");  // a new session shows
+  EXPECT_NE(fx.link->version(), v3);
+}
+
+TEST(Link, RequestResentUnchangedDoesNotBumpTheVersion) {
+  Fixture fx;
+  fx.linkUp();
+  uint32_t v = fx.link->version();
+  fx.deliver("base/attention_approval");
+  EXPECT_NE(fx.link->version(), v);
+  v = fx.link->version();
+  fx.now += 500;  // arrival time is not shown
+  fx.deliver("base/attention_approval");
+  EXPECT_EQ(fx.link->version(), v);
+
+  fx.deliver("base/attention_permission_grants");
+  v = fx.link->version();
+  fx.deliver("base/attention_standing_rule");  // overflow: shows as a count
+  EXPECT_NE(fx.link->version(), v);
+  v = fx.link->version();
+  fx.deliver("base/attention_standing_rule");
+  EXPECT_EQ(fx.link->version(), v);
+}
+
+TEST(Repaint, UrgentShowsAtOnceCosmeticAtMostEvery30s) {
+  RepaintGate g;
+  EXPECT_TRUE(g.due(1, 10, 0));  // nothing shown yet
+  g.show(1, 10, 0);
+  EXPECT_FALSE(g.due(1, 10, 100000));  // the same content never repaints
+
+  // Cosmetic: waits until 30 s after the last repaint.
+  EXPECT_FALSE(g.due(1, 11, 1000));
+  EXPECT_FALSE(g.due(1, 11, COSMETIC_REPAINT_MS - 1));
+  EXPECT_TRUE(g.due(1, 11, COSMETIC_REPAINT_MS));
+  g.show(1, 11, COSMETIC_REPAINT_MS);
+
+  // Urgent: at once, but not twice within the burst floor.
+  const uint32_t t = COSMETIC_REPAINT_MS + 5000;
+  EXPECT_TRUE(g.due(2, 12, t));
+  g.show(2, 12, t);
+  EXPECT_FALSE(g.due(1, 13, t + URGENT_REPAINT_MS - 1));
+  EXPECT_TRUE(g.due(1, 13, t + URGENT_REPAINT_MS));
+
+  // A button-driven repaint shows everything and restarts the cosmetic wait.
+  g.show(1, 13, t + 2000);
+  EXPECT_FALSE(g.due(1, 14, t + 2000 + COSMETIC_REPAINT_MS - 1));
+
+  // millis() wraps.
+  RepaintGate w;
+  w.show(1, 1, 0xFFFFFF00u);
+  EXPECT_TRUE(w.due(1, 2, 0xFFFFFF00u + COSMETIC_REPAINT_MS));
+  EXPECT_FALSE(w.due(1, 2, 0x100u));
 }
