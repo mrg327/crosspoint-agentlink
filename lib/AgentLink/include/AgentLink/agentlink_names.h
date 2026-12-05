@@ -6,217 +6,217 @@
 
 /** Message types (`mt_*`). */
 typedef enum {
-    AL_MT_HELLO = 1, /**< base */
-    AL_MT_WELCOME = 2, /**< base */
-    AL_MT_SNAPSHOT = 3, /**< base */
-    AL_MT_SESSION_UPD = 4, /**< base */
-    AL_MT_GONE = 5, /**< base */
-    AL_MT_ATTENTION = 6, /**< base */
-    AL_MT_CLEAR = 7, /**< base */
-    AL_MT_CMD = 8, /**< base */
-    AL_MT_RESULT = 9, /**< base */
-    AL_MT_DETAIL = 10, /**< base */
-    AL_MT_CFG = 11, /**< base */
-    AL_MT_BATT = 12, /**< base */
-    AL_MT_PING = 13, /**< base */
-    AL_MT_PONG = 14, /**< base */
-    AL_MT_LOG = 15, /**< base */
+  AL_MT_HELLO = 1,       /**< base */
+  AL_MT_WELCOME = 2,     /**< base */
+  AL_MT_SNAPSHOT = 3,    /**< base */
+  AL_MT_SESSION_UPD = 4, /**< base */
+  AL_MT_GONE = 5,        /**< base */
+  AL_MT_ATTENTION = 6,   /**< base */
+  AL_MT_CLEAR = 7,       /**< base */
+  AL_MT_CMD = 8,         /**< base */
+  AL_MT_RESULT = 9,      /**< base */
+  AL_MT_DETAIL = 10,     /**< base */
+  AL_MT_CFG = 11,        /**< base */
+  AL_MT_BATT = 12,       /**< base */
+  AL_MT_PING = 13,       /**< base */
+  AL_MT_PONG = 14,       /**< base */
+  AL_MT_LOG = 15,        /**< base */
 } al_mt_t;
 
 /** CDDL `device_class` (base). */
 typedef enum {
-    AL_DEVICE_CLASS_WATCH = 0,
-    AL_DEVICE_CLASS_DESK = 1,
-    AL_DEVICE_CLASS_PAD = 2,
-    AL_DEVICE_CLASS_SIM = 3,
-    AL_DEVICE_CLASS_OTHER = 15,
+  AL_DEVICE_CLASS_WATCH = 0,
+  AL_DEVICE_CLASS_DESK = 1,
+  AL_DEVICE_CLASS_PAD = 2,
+  AL_DEVICE_CLASS_SIM = 3,
+  AL_DEVICE_CLASS_OTHER = 15,
 } al_device_class_t;
 
 /** CDDL `input_kind` (base). */
 typedef enum {
-    AL_INPUT_KIND_TOUCH = 0,
-    AL_INPUT_KIND_BTN = 1,
-    AL_INPUT_KIND_ROTARY = 2,
-    AL_INPUT_KIND_IMU = 3,
+  AL_INPUT_KIND_TOUCH = 0,
+  AL_INPUT_KIND_BTN = 1,
+  AL_INPUT_KIND_ROTARY = 2,
+  AL_INPUT_KIND_IMU = 3,
 } al_input_kind_t;
 
 /** CDDL `feature` (base). */
 typedef enum {
-    AL_FEATURE_FOCUS = 0,
-    AL_FEATURE_ACK = 1,
-    AL_FEATURE_APPROVE = 2,
-    AL_FEATURE_REPLY = 3,
-    AL_FEATURE_VOICE = 4,
-    AL_FEATURE_BADGE = 5,
-    AL_FEATURE_DEBUG = 6,
-    AL_FEATURE_SCROLL = 7,
-    AL_FEATURE_KEYS = 8,
-    AL_FEATURE_OTA = 9,
-    AL_FEATURE_POWER = 10,
-    AL_FEATURE_POINTER = 11,
-    AL_FEATURE_GRAPH = 12,
-    AL_FEATURE_USAGE = 13,
+  AL_FEATURE_FOCUS = 0,
+  AL_FEATURE_ACK = 1,
+  AL_FEATURE_APPROVE = 2,
+  AL_FEATURE_REPLY = 3,
+  AL_FEATURE_VOICE = 4,
+  AL_FEATURE_BADGE = 5,
+  AL_FEATURE_DEBUG = 6,
+  AL_FEATURE_SCROLL = 7,
+  AL_FEATURE_KEYS = 8,
+  AL_FEATURE_OTA = 9,
+  AL_FEATURE_POWER = 10,
+  AL_FEATURE_POINTER = 11,
+  AL_FEATURE_GRAPH = 12,
+  AL_FEATURE_USAGE = 13,
 } al_feature_t;
 
 /** CDDL `done_buzz` (base). */
 typedef enum {
-    AL_DONE_BUZZ_ARMED = 0,
-    AL_DONE_BUZZ_ALL = 1,
+  AL_DONE_BUZZ_ARMED = 0,
+  AL_DONE_BUZZ_ALL = 1,
 } al_done_buzz_t;
 
 /** CDDL `privacy` (base). */
 typedef enum {
-    AL_PRIVACY_META = 0,
-    AL_PRIVACY_PREVIEW = 1,
-    AL_PRIVACY_FULL = 2,
+  AL_PRIVACY_META = 0,
+  AL_PRIVACY_PREVIEW = 1,
+  AL_PRIVACY_FULL = 2,
 } al_privacy_t;
 
 /** CDDL `alert_mode` (base). */
 typedef enum {
-    AL_ALERT_MODE_FULL = 0,
-    AL_ALERT_MODE_QUIET = 1,
-    AL_ALERT_MODE_SILENT = 2,
+  AL_ALERT_MODE_FULL = 0,
+  AL_ALERT_MODE_QUIET = 1,
+  AL_ALERT_MODE_SILENT = 2,
 } al_alert_mode_t;
 
 /** CDDL `perm_mode` (base). */
 typedef enum {
-    AL_PERM_MODE_DEFAULT = 0,
-    AL_PERM_MODE_PLAN = 1,
-    AL_PERM_MODE_ACCEPT_EDITS = 2,
-    AL_PERM_MODE_AUTO = 3,
-    AL_PERM_MODE_DONT_ASK = 4,
-    AL_PERM_MODE_BYPASS = 5,
+  AL_PERM_MODE_DEFAULT = 0,
+  AL_PERM_MODE_PLAN = 1,
+  AL_PERM_MODE_ACCEPT_EDITS = 2,
+  AL_PERM_MODE_AUTO = 3,
+  AL_PERM_MODE_DONT_ASK = 4,
+  AL_PERM_MODE_BYPASS = 5,
 } al_perm_mode_t;
 
 /** CDDL `pr_state` (base). */
 typedef enum {
-    AL_PR_STATE_NONE = 0,
-    AL_PR_STATE_PENDING = 1,
-    AL_PR_STATE_APPROVED = 2,
-    AL_PR_STATE_CHANGES = 3,
-    AL_PR_STATE_DRAFT = 4,
+  AL_PR_STATE_NONE = 0,
+  AL_PR_STATE_PENDING = 1,
+  AL_PR_STATE_APPROVED = 2,
+  AL_PR_STATE_CHANGES = 3,
+  AL_PR_STATE_DRAFT = 4,
 } al_pr_state_t;
 
 /** CDDL `agent` (base). */
 typedef enum {
-    AL_AGENT_COPILOT = 0,
-    AL_AGENT_CLAUDE = 1,
-    AL_AGENT_CLOUD = 2,
-    AL_AGENT_SHELL = 3,
-    AL_AGENT_PI = 4,
-    AL_AGENT_OTHER = 15,
+  AL_AGENT_COPILOT = 0,
+  AL_AGENT_CLAUDE = 1,
+  AL_AGENT_CLOUD = 2,
+  AL_AGENT_SHELL = 3,
+  AL_AGENT_PI = 4,
+  AL_AGENT_OTHER = 15,
 } al_agent_t;
 
 /** CDDL `sess_state` (base). */
 typedef enum {
-    AL_SESS_STATE_START = 0,
-    AL_SESS_STATE_WORK = 1,
-    AL_SESS_STATE_INPUT = 2,
-    AL_SESS_STATE_ERROR = 3,
-    AL_SESS_STATE_DONE = 4,
-    AL_SESS_STATE_IDLE = 5,
-    AL_SESS_STATE_ENDED = 6,
+  AL_SESS_STATE_START = 0,
+  AL_SESS_STATE_WORK = 1,
+  AL_SESS_STATE_INPUT = 2,
+  AL_SESS_STATE_ERROR = 3,
+  AL_SESS_STATE_DONE = 4,
+  AL_SESS_STATE_IDLE = 5,
+  AL_SESS_STATE_ENDED = 6,
 } al_sess_state_t;
 
 /** CDDL `input_sub` (base). */
 typedef enum {
-    AL_INPUT_SUB_APPROVAL = 0,
-    AL_INPUT_SUB_QUESTION = 1,
+  AL_INPUT_SUB_APPROVAL = 0,
+  AL_INPUT_SUB_QUESTION = 1,
 } al_input_sub_t;
 
 /** CDDL `rule_scope` (base). */
 typedef enum {
-    AL_RULE_SCOPE_SESSION = 0,
-    AL_RULE_SCOPE_PROJECT = 1,
+  AL_RULE_SCOPE_SESSION = 0,
+  AL_RULE_SCOPE_PROJECT = 1,
 } al_rule_scope_t;
 
 /** CDDL `att_kind` (base). */
 typedef enum {
-    AL_ATT_KIND_APPROVAL = 0,
-    AL_ATT_KIND_QUESTION = 1,
-    AL_ATT_KIND_ERROR = 2,
-    AL_ATT_KIND_DONE = 3,
+  AL_ATT_KIND_APPROVAL = 0,
+  AL_ATT_KIND_QUESTION = 1,
+  AL_ATT_KIND_ERROR = 2,
+  AL_ATT_KIND_DONE = 3,
 } al_att_kind_t;
 
 /** CDDL `action` (base). */
 typedef enum {
-    AL_ACTION_APPROVE = 0,
-    AL_ACTION_DENY = 1,
-    AL_ACTION_FOCUS = 2,
-    AL_ACTION_REPLY = 3,
-    AL_ACTION_ACK = 4,
-    AL_ACTION_DICTATE = 5,
+  AL_ACTION_APPROVE = 0,
+  AL_ACTION_DENY = 1,
+  AL_ACTION_FOCUS = 2,
+  AL_ACTION_REPLY = 3,
+  AL_ACTION_ACK = 4,
+  AL_ACTION_DICTATE = 5,
 } al_action_t;
 
 /** CDDL `cmd_op` (base). */
 typedef enum {
-    AL_CMD_OP_FOCUS = 0,
-    AL_CMD_OP_ACK = 1,
-    AL_CMD_OP_SNOOZE = 2,
-    AL_CMD_OP_APPROVE = 3,
-    AL_CMD_OP_DENY = 4,
-    AL_CMD_OP_REPLY = 5,
-    AL_CMD_OP_CANCEL = 6,
-    AL_CMD_OP_DETAIL = 7,
-    AL_CMD_OP_NOTIFY_DONE = 8,
-    AL_CMD_OP_QUIET = 9,
-    AL_CMD_OP_SCROLL = 10,
-    AL_CMD_OP_TYPE = 11,
-    AL_CMD_OP_DICTATE = 12,
-    AL_CMD_OP_KB_PICK = 13,
-    AL_CMD_OP_KB_DEL = 14,
-    AL_CMD_OP_KB_SEND = 15,
-    AL_CMD_OP_KB_END = 16,
-    AL_CMD_OP_RERUN = 17,
-    AL_CMD_OP_UNQUEUE = 18,
-    AL_CMD_OP_ANSWER = 19,
-    AL_CMD_OP_POINTER = 20,
-    AL_CMD_OP_GRAPH = 21,
+  AL_CMD_OP_FOCUS = 0,
+  AL_CMD_OP_ACK = 1,
+  AL_CMD_OP_SNOOZE = 2,
+  AL_CMD_OP_APPROVE = 3,
+  AL_CMD_OP_DENY = 4,
+  AL_CMD_OP_REPLY = 5,
+  AL_CMD_OP_CANCEL = 6,
+  AL_CMD_OP_DETAIL = 7,
+  AL_CMD_OP_NOTIFY_DONE = 8,
+  AL_CMD_OP_QUIET = 9,
+  AL_CMD_OP_SCROLL = 10,
+  AL_CMD_OP_TYPE = 11,
+  AL_CMD_OP_DICTATE = 12,
+  AL_CMD_OP_KB_PICK = 13,
+  AL_CMD_OP_KB_DEL = 14,
+  AL_CMD_OP_KB_SEND = 15,
+  AL_CMD_OP_KB_END = 16,
+  AL_CMD_OP_RERUN = 17,
+  AL_CMD_OP_UNQUEUE = 18,
+  AL_CMD_OP_ANSWER = 19,
+  AL_CMD_OP_POINTER = 20,
+  AL_CMD_OP_GRAPH = 21,
 } al_cmd_op_t;
 
 /** CDDL `scroll_unit` (base). */
 typedef enum {
-    AL_SCROLL_UNIT_LINES = 0,
-    AL_SCROLL_UNIT_PAGES = 1,
-    AL_SCROLL_UNIT_TO_END = 2,
+  AL_SCROLL_UNIT_LINES = 0,
+  AL_SCROLL_UNIT_PAGES = 1,
+  AL_SCROLL_UNIT_TO_END = 2,
 } al_scroll_unit_t;
 
 /** CDDL `disp_shape` (base). */
 typedef enum {
-    AL_DISP_SHAPE_ROUND = 0,
-    AL_DISP_SHAPE_RECT = 1,
+  AL_DISP_SHAPE_ROUND = 0,
+  AL_DISP_SHAPE_RECT = 1,
 } al_disp_shape_t;
 
 /** CDDL `host_os` (base). */
 typedef enum {
-    AL_HOST_OS_MAC = 0,
-    AL_HOST_OS_WIN = 1,
-    AL_HOST_OS_LINUX = 2,
+  AL_HOST_OS_MAC = 0,
+  AL_HOST_OS_WIN = 1,
+  AL_HOST_OS_LINUX = 2,
 } al_host_os_t;
 
 /** CDDL `clear_why` (base). */
 typedef enum {
-    AL_CLEAR_WHY_ANSWERED_PC = 0,
-    AL_CLEAR_WHY_ANSWERED_DEV = 1,
-    AL_CLEAR_WHY_EXPIRED = 2,
-    AL_CLEAR_WHY_CANCELLED = 3,
-    AL_CLEAR_WHY_HANDED_BACK = 4,
+  AL_CLEAR_WHY_ANSWERED_PC = 0,
+  AL_CLEAR_WHY_ANSWERED_DEV = 1,
+  AL_CLEAR_WHY_EXPIRED = 2,
+  AL_CLEAR_WHY_CANCELLED = 3,
+  AL_CLEAR_WHY_HANDED_BACK = 4,
 } al_clear_why_t;
 
 /** CDDL `result_err` (base). */
 typedef enum {
-    AL_RESULT_ERR_STALE = 0,
-    AL_RESULT_ERR_DENIED = 1,
-    AL_RESULT_ERR_UNSUPPORTED = 2,
-    AL_RESULT_ERR_NO_WINDOW = 3,
-    AL_RESULT_ERR_TIMEOUT = 4,
-    AL_RESULT_ERR_INTERNAL = 5,
+  AL_RESULT_ERR_STALE = 0,
+  AL_RESULT_ERR_DENIED = 1,
+  AL_RESULT_ERR_UNSUPPORTED = 2,
+  AL_RESULT_ERR_NO_WINDOW = 3,
+  AL_RESULT_ERR_TIMEOUT = 4,
+  AL_RESULT_ERR_INTERNAL = 5,
 } al_result_err_t;
 
 /** CDDL `log_level` (base). */
 typedef enum {
-    AL_LOG_LEVEL_ERR = 0,
-    AL_LOG_LEVEL_WARN = 1,
-    AL_LOG_LEVEL_INFO = 2,
-    AL_LOG_LEVEL_DEBUG = 3,
+  AL_LOG_LEVEL_ERR = 0,
+  AL_LOG_LEVEL_WARN = 1,
+  AL_LOG_LEVEL_INFO = 2,
+  AL_LOG_LEVEL_DEBUG = 3,
 } al_log_level_t;

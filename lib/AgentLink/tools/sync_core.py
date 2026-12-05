@@ -12,6 +12,7 @@ Nothing at build time reads core; run this when the core pin moves and commit th
 
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -37,6 +38,12 @@ def main() -> int:
         ],
         check=True,
     )
+    # Match the repo's clang-format so bin/clang-format-fix leaves it unchanged (needs version 21).
+    clang = shutil.which("clang-format-21") or shutil.which("clang-format")
+    if clang:
+        subprocess.run([clang, "-i", str(LIB / "include" / "AgentLink" / "agentlink_names.h")], check=True)
+    else:
+        print("warning: clang-format not found; run bin/clang-format-fix before committing")
 
     rows = []
     for path in sorted((proto / "vectors").rglob("*.json")):
