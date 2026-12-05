@@ -1,0 +1,111 @@
+# AgentLink on CrossPoint: the USB MVP
+
+The first working build of the plan in [PLAN.md](PLAN.md): an Xteink X4 or X3 on a USB cable shows
+the agent sessions running on the PC and answers their permission requests and questions. Reading is
+unchanged; the Agents screens sit next to it.
+
+## Flash
+
+```sh
+pio run -e agentlink -t upload     # the default X4/X3 build plus -DCROSSPOINT_AGENTLINK=1
+```
+
+`platformio.agentlink.ini` defines the env; `platformio.ini` only gains it in `extra_configs`.
+Without the flag (`pio run -e default` and every upstream env) no AgentLink code is compiled in.
+
+## Run the daemon
+
+Core agentlink with the generic USB transport (core commit `ec2e50f` or later), on the PC the reader
+is plugged into:
+
+```sh
+cd <agentlink>/daemon && cargo build --release -p agentlinkd -p agentlink-hook -p agentlink
+AGENTLINK_USB_PORT=/dev/ttyACM0 target/release/agentlinkd    # or let it find 303A:1001 itself
+```
+
+The reader enumerates as the ESP USB Serial/JTAG (`303A:1001`); core serves it as a desk device
+("served by core" in the log). Install the Claude Code hooks as core's README says. While the
+daemon holds the port, a serial monitor cannot; close one to use the other.
+
+## What works
+
+- **Link.** While USB is connected the main loop runs the link: hello every 3 s until welcomed,
+  pong to the daemon's 5 s pings, a new hello after 12 s of silence, and a fresh hello (so a fresh
+  welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
+  a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
+  reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
+- **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
+  hooks) are split out of the stream and handled as before; logs go out between frames.
+- **Agents** (home menu, last row, and the reader menu): one row per session, waiting ones first,
+  with a state glyph (filled disc with `!` waiting, filled disc with `×` error, half-filled ring
+  working, ring with a check done, ring idle, dot ended). The header shows `• <host>  ! <n>` when
+  linked, "Waiting for agentlinkd" before the welcome, "Connect USB" unplugged. Repaints at most once
+  a second. The screen keeps the reader awake only while it is open and USB is up.
+- **A session / request.** Title, the request text paged with the side buttons (the full text
+  through `cmd detail` when the request carries a preview), and the answers as rows picked with the
+  front buttons:
+  - Approve: hold Confirm 1 s; Always allow (standing rule, sent with its `rh` hash): hold 1.5 s.
+    A row needing a hold shows an empty bar, which fills once held long enough ("Release" in the
+    hints); letting go earlier sends nothing. The measured hold goes in `hold_ms`.
+  - Reply options as rows; an option that grants permission (`grant_mask`) needs the 1.5 s hold.
+  - AskUserQuestion requests (`qs`): toggle rows per option, then Send answers (1 s hold).
+  - Deny, Dismiss (ack), Open on PC (focus with the rid) are single presses.
+  - The screen closes when the request is answered or cleared; a refused command shows "Not
+    accepted: <daemon message>" in the header.
+- **Reading is not disturbed.** No popups, no refresh of its own while a book is open: when a request
+  waits, a small dot is drawn in the top right corner of the next page the reader paints anyway.
+  The home menu row reads `Agents  ! <n>`. Agents from the reader menu is pushed over the book;
+  Back returns to the same page.
+- **Memory.** The link is one allocation of `sizeof(Link)` = 15.6 KB (4.1 KB frame buffer, 4.1 KB
+  request text, 6.4 KB model: 8 sessions, 2 requests), made when USB comes up and freed when it goes.
+  The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
+  40 KB budget.
+
+## Sizes
+
+`pio run`, pioarduino, against the `default` build before this work:
+
+| Build                | Static RAM | Flash               |
+| -------------------- | ---------- | ------------------- |
+| `default`, before    | 67 920 B   | 5 456 319 B (83.3%) |
+| `default`, after     | 67 920 B   | 5 457 487 B (+1 168, the new strings) |
+| `agentlink`          | 67 936 B   | 5 480 599 B (83.6%, +24 280) |
+
+The link itself is heap (above), so static RAM barely moves. Heap free with the link allocated has
+not yet been measured on a device; the service logs it (`ALINK`) each time it allocates.
+
+## Deferred
+
+- BLE (phase 3), the text capability (core issue `20261205-7dce`), S3/C61 boards and touch.
+- The cover-grid home (PSRAM boards) has no Agents tab; the list home has the row.
+- The XTC reader draws no request dot (EPUB and TXT do).
+- Session `q`/`rp` replies, quick replies (`welcome.replies`), dictation, answer-window countdown.
+- More than 2 waiting requests: the third is not held; when one clears the device re-handshakes and
+  the daemon re-sends what is still open.
+- Hardware runs on X4 and X3 (all four orientations, button remapping) and heap numbers on the
+  device: owner's step, not done here.
+
+## Tests
+
+```sh
+cmake -S lib/AgentLink/test -B build/al && cmake --build build/al && ctest --test-dir build/al
+```
+
+31 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
+demux (CMD lines between frames, damaged and over-long chunks), the CBOR reader on every vector,
+the link against every vector in core's `protocol/vectors/base` and `ext` (decoding the daemon's
+messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `cmd_approve`,
+`cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync. The vectors and
+`agentlink_names.h` come from core through `lib/AgentLink/tools/sync_core.py <core>` (pinned in
+`lib/AgentLink/CORE_REV`).
+
+End to end, the library on a pseudo-terminal against the real daemon and Claude Code hooks:
+
+```sh
+uv run lib/AgentLink/tools/usb_e2e.py --core <agentlink> --device build/al/agentlink_pty_device \
+    --bin <agentlink>/daemon/target/debug
+```
+
+It checks: link up, the session list, a request with its full text, a 400 ms hold refused on the
+device, a 1.2 s approve reaching the hook as allow, a deny reaching it as deny, and the link staying
+up past 12 s on pings.
