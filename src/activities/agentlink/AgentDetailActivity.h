@@ -2,6 +2,7 @@
 
 #if defined(CROSSPOINT_AGENTLINK)
 #include <AgentLink/Model.h>
+#include <AgentLink/Repaint.h>
 
 #include <string>
 #include <vector>
@@ -12,6 +13,8 @@
 // through cmd detail) paged with the side buttons, and the answers as rows picked with the front
 // buttons. Approve-class rows commit on a Confirm hold of at least 1 s (1.5 s for a lasting grant);
 // the measured hold goes to the daemon. Closes itself when the request is answered or cleared.
+// Buttons repaint at once; so does a change to the request (or its full text arriving). The session's
+// state and summary repaint at most every 30 s (agentlink::RepaintGate).
 class AgentDetailActivity final : public Activity {
  public:
   AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
@@ -35,14 +38,20 @@ class AgentDetailActivity final : public Activity {
   // Rebuilds the copies the render task draws from; call under the render lock.
   void rebuild();
   void layout();
+  // Hashes what render() draws into wantUrgent/wantAll.
+  void hashScreen();
+  // Asks for a repaint of the current content.
+  void repaint();
   void activate(const Row& row, uint32_t heldMs);
   const Row* selectedRow() const;
 
   const uint32_t sid;
   uint32_t rid = 0;
-  uint32_t shownVersion = 0;
-  unsigned long lastRefreshMs = 0;
-  bool firstPaint = true;
+  uint32_t scannedVersion = 0;
+  agentlink::RepaintGate gate;
+  uint32_t wantUrgent = 0;
+  uint32_t wantAll = 0;
+  int paintsUntilHalf = 1;  // the first paint is a half refresh
   bool detailRequested = false;
 
   std::string title;

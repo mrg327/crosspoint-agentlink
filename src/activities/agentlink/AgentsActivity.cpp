@@ -8,9 +8,12 @@
 #include <Memory.h>
 
 #include <cstdio>
+#include <cstring>
+#include <utility>
 
 #include "AgentDetailActivity.h"
 #include "AgentGlyphs.h"
+#include "AgentScreens.h"
 #include "agentlink/AgentLinkService.h"
 #include "components/UITheme.h"
 
@@ -18,9 +21,6 @@ namespace fui = freeink::ui;
 using agentlink::Session;
 
 namespace {
-// Repaints at most this often while the model changes: e-ink cannot follow bursts of deltas.
-constexpr unsigned long MIN_REPAINT_MS = 1000;
-
 const freeink::Icon& glyphFor(const Session& s, const bool waiting) {
   if (waiting) return agent_glyph_wait;
   switch (s.state) {
@@ -64,73 +64,113 @@ AgentsActivity::AgentsActivity(GfxRenderer& renderer, MappedInputManager& mapped
 void AgentsActivity::onEnter() {
   {
     RenderLock lock;
-    refreshRows();
+    scan(true);
   }
+  gate.show(wantUrgent, wantAll, millis());
   UiListActivity::onEnter();
 }
 
-bool AgentsActivity::preventAutoSleep() { return agentlinksvc::link() != nullptr; }
+bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting(); }
 
-void AgentsActivity::refreshRows() {
+void AgentsActivity::scan(const bool store) {
   const agentlink::Link* link = agentlinksvc::link();
-  lastRefreshMs = millis();
+  scannedVersion = link ? link->version() : 0;
+  agentlink::Fnv urgent;
+  agentlink::Fnv all;
+  char statusBuf[sizeof(status)];
   if (!link) {
-    shownVersion = 0;
-    rowCount = 0;
-    snprintf(status, sizeof(status), "%s", tr(STR_AGENTS_NO_USB));
-    return;
-  }
-  shownVersion = link->version();
-  if (link->state() == agentlink::LinkState::Linked) {
+    snprintf(statusBuf, sizeof(statusBuf), "%s", tr(STR_AGENTS_NO_USB));
+  } else if (link->state() == agentlink::LinkState::Linked) {
     // "• host  ! 2": the dot marks the link, the count is the waiting requests.
     const size_t waiting = link->model().waitingCount();
     if (waiting > 0) {
-      snprintf(status, sizeof(status), "\xE2\x80\xA2 %s  ! %u", link->hostName(), static_cast<unsigned>(waiting));
+      snprintf(statusBuf, sizeof(statusBuf), "\xE2\x80\xA2 %s  ! %u", link->hostName(), static_cast<unsigned>(waiting));
     } else {
-      snprintf(status, sizeof(status), "\xE2\x80\xA2 %s", link->hostName());
+      snprintf(statusBuf, sizeof(statusBuf), "\xE2\x80\xA2 %s", link->hostName());
     }
   } else {
-    snprintf(status, sizeof(status), "%s", tr(STR_AGENTS_SEARCHING));
+    snprintf(statusBuf, sizeof(statusBuf), "%s", tr(STR_AGENTS_SEARCHING));
   }
-  const agentlink::Model& m = link->model();
-  uint8_t order[ROWS];
-  rowCount = static_cast<int>(m.ordered(order, ROWS));
-  for (int i = 0; i < rowCount; ++i) {
-    const Session& s = m.session(order[i]);
-    const bool waiting = m.attentionForSession(s.sid) != nullptr;
-    rowSid[i] = s.sid;
-    snprintf(rowLabel[i], sizeof(rowLabel[i]), "%s", s.repo[0] ? s.repo : agentName(s.agent));
-    const char* detail = s.q[0] ? s.q : s.sum[0] ? s.sum : s.tool;
-    if (s.hostName[0]) {
-      snprintf(rowSubtitle[i], sizeof(rowSubtitle[i]), "%s \xC2\xB7 %s @%s", agentName(s.agent), detail, s.hostName);
-    } else {
-      snprintf(rowSubtitle[i], sizeof(rowSubtitle[i]), "%s \xC2\xB7 %s", agentName(s.agent), detail);
+  // Urgent: the link state (in the status) and which requests wait.
+  urgent.add(statusBuf);
+  if (link) {
+    const agentlink::Model& m = link->model();
+    for (size_t i = 0; i < m.attentionCount(); ++i) urgent.add(m.attention(i).rid);
+  }
+  all.add(urgent.value());
+
+  const bool linked = link && link->state() == agentlink::LinkState::Linked;
+  const char* emptyLabel = linked ? tr(STR_AGENTS_NO_SESSIONS) : nullptr;  // nullptr: the status
+  if (store) {
+    memcpy(status, statusBuf, sizeof(status));
+    rowCount = 0;
+  }
+  if (link) {
+    const agentlink::Model& m = link->model();
+    uint8_t order[ROWS];
+    const size_t n = m.ordered(order, ROWS);
+    for (size_t i = 0; i < n; ++i) {
+      const Session& s = m.session(order[i]);
+      const bool waiting = m.attentionForSession(s.sid) != nullptr;
+      char labelBuf[sizeof(rowLabel[0])];
+      char subtitleBuf[sizeof(rowSubtitle[0])];
+      char* label = store ? rowLabel[i] : labelBuf;
+      char* subtitle = store ? rowSubtitle[i] : subtitleBuf;
+      snprintf(label, sizeof(labelBuf), "%s", s.repo[0] ? s.repo : agentName(s.agent));
+      // The question or summary only: the state glyph shows activity, a tool name would change on
+      // every call.
+      const char* detail = s.q[0] ? s.q : s.sum;
+      snprintf(subtitle, sizeof(subtitleBuf), "%s%s%s%s%s", agentName(s.agent), detail[0] ? " \xC2\xB7 " : "", detail,
+               s.hostName[0] ? " @" : "", s.hostName);
+      const freeink::Icon& glyph = glyphFor(s, waiting);
+      all.add(label);
+      all.add(subtitle);
+      const uintptr_t glyphId = reinterpret_cast<uintptr_t>(&glyph);
+      all.add(&glyphId, sizeof(glyphId));
+      all.byte(waiting ? 1 : 0);  // bold
+      if (!store) continue;
+      rowSid[i] = s.sid;
+      rowIcons[i] = fui::bitmapFromIcon(glyph);
+      fui::ListItem& item = rowItems[i];
+      item = fui::ListItem{};
+      item.label = rowLabel[i];
+      item.subtitle = rowSubtitle[i];
+      item.icon = rowIcons[i];
+      item.bold = waiting;
+      item.actionValue = static_cast<int16_t>(i);
+      rowCount = static_cast<int>(i + 1);
     }
-    rowIcons[i] = fui::bitmapFromIcon(glyphFor(s, waiting));
-    fui::ListItem& item = rowItems[i];
-    item = fui::ListItem{};
-    item.label = rowLabel[i];
-    item.subtitle = rowSubtitle[i];
-    item.icon = rowIcons[i];
-    item.bold = waiting;
-    item.actionValue = static_cast<int16_t>(i);
   }
+  all.add(emptyLabel ? emptyLabel : statusBuf);
+  wantUrgent = urgent.value();
+  wantAll = all.value();
+  if (!store) return;
   emptyItem = fui::ListItem{};
-  emptyItem.label = link->state() == agentlink::LinkState::Linked ? tr(STR_AGENTS_NO_SESSIONS) : status;
+  emptyItem.label = emptyLabel ? emptyLabel : status;
   emptyItem.enabled = false;
+}
+
+void AgentsActivity::show() {
+  {
+    RenderLock lock(*this);
+    scan(true);
+  }
+  gate.show(wantUrgent, wantAll, millis());
+  requestUpdate();
 }
 
 void AgentsActivity::loop() {
   const agentlink::Link* link = agentlinksvc::link();
-  const uint32_t version = link ? link->version() : 0;
-  if (version != shownVersion && millis() - lastRefreshMs >= MIN_REPAINT_MS) {
-    {
-      RenderLock lock(*this);
-      refreshRows();
-    }
-    requestUpdate();
-  }
+  if ((link ? link->version() : 0) != scannedVersion) scan(false);
+  if (gate.due(wantUrgent, wantAll, millis())) show();
   UiListActivity::loop();
+}
+
+void AgentsActivity::render(RenderLock&& lock) {
+  if (agentscreens::nextRefresh(paintsUntilHalf) == HalDisplay::HALF_REFRESH) {
+    renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+  }
+  UiListActivity::render(std::move(lock));
 }
 
 void AgentsActivity::activateIndex(const int index) {
@@ -141,9 +181,13 @@ void AgentsActivity::activateIndex(const int index) {
     LOG_ERR("ALINK", "OOM: detail screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
     return;
   }
+  // Back from the session: the list repaints anyway, with what is current.
   startActivityForResult(std::move(detail), [this](const ActivityResult&) {
-    RenderLock lock(*this);
-    refreshRows();
+    {
+      RenderLock lock(*this);
+      scan(true);
+    }
+    gate.show(wantUrgent, wantAll, millis());
   });
 }
 

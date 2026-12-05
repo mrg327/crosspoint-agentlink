@@ -82,8 +82,9 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
 - **Agents** (home menu, last row, and the reader menu): one row per session, waiting ones first,
   with a state glyph (filled disc with `!` waiting, filled disc with `×` error, half-filled ring
   working, ring with a check done, ring idle, dot ended). The header shows `• <host>  ! <n>` when
-  linked, "Waiting for agentlinkd" before the welcome, "Connect USB" unplugged. Repaints at most once
-  a second. The screen keeps the reader awake only while it is open and USB is up.
+  linked, "Waiting for agentlinkd" before the welcome, "Connect USB" unplugged. The row subtitle is
+  the agent, then the question or the summary (no tool name: the glyph shows activity), then the PC.
+  How often it repaints: see [Panel updates](#panel-updates).
 - **A session / request.** Title, the request text paged with the side buttons (the full text
   through `cmd detail` when the request carries a preview), and the answers as rows picked with the
   front buttons:
@@ -104,6 +105,32 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   request text, 6.4 KB model: 8 sessions, 2 requests), made when USB comes up and freed when it goes.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
+
+## Panel updates
+
+The Agents screens repaint only when what they draw changes, and the reader still sleeps:
+
+- **Model.** `Link::version()` bumps only when something a screen can show changed
+  (`Model::shownHash()`: sessions in display order with agent, state, repo, summary, question and
+  PC; the requests without their arrival and expiry times). A session update that only moves the
+  tool, `tst`, `sub` or `ctx`, or a request re-sent unchanged, costs nothing.
+- **Screens.** Each screen hashes what it would draw (FNV-1a, `agentlink::Fnv`) in two parts and
+  `agentlink::RepaintGate` decides:
+  - at once (at most one repaint a second in a burst): a request appearing or clearing, the link
+    state (unplugged, waiting for agentlinkd, linked: the header), and on a session screen its
+    request, its full text arriving and the reply to a command;
+  - at most every 30 s after the last repaint: everything else (state glyphs, summaries,
+    questions, row order).
+  - any button press repaints at once (selection, paging, the hold bar), as before.
+- **List.** Until a cosmetic change is due, the list keeps the rows on the panel, so Confirm and taps
+  act on the row the user sees.
+- **Ghosting.** Fast refreshes, with a half refresh every N paints, N being the reader's "Refresh
+  frequency" setting (default 15), as page turns do. Both screens open with a half refresh.
+- **Sleep.** The screens keep the reader awake only while a request waits. Otherwise the normal
+  auto-sleep applies, even on USB; a button press restarts its timer.
+
+Measured before this, with Agents open during agent work: about two fast refreshes per tool call
+(PreToolUse and PostToolUse), and no sleep while linked.
 
 ## Sizes
 
@@ -137,11 +164,12 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 cmake -S lib/AgentLink/test -B build/al && cmake --build build/al && ctest --test-dir build/al
 ```
 
-31 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
+35 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
 demux (CMD lines between frames, damaged and over-long chunks), the CBOR reader on every vector,
 the link against every vector in core's `protocol/vectors/base` and `ext` (decoding the daemon's
 messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `cmd_approve`,
-`cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync. The vectors and
+`cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync, the version not
+bumping on updates nothing shows, and the repaint gate. The vectors and
 `agentlink_names.h` come from core through `lib/AgentLink/tools/sync_core.py <core>` (pinned in
 `lib/AgentLink/CORE_REV`).
 

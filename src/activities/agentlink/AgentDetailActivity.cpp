@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AgentScreens.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "components/UITheme.h"
@@ -21,7 +22,6 @@ namespace {
 constexpr int BODY_FONT = UI_12_FONT_ID;
 constexpr int ROW_FONT = UI_12_FONT_ID;
 constexpr int MAX_LINES = 400;
-constexpr unsigned long MIN_REPAINT_MS = 1000;
 constexpr int MAX_VISIBLE_ROWS = 6;
 
 const char* stateWord(const uint8_t state) {
@@ -44,7 +44,7 @@ const char* stateWord(const uint8_t state) {
 AgentDetailActivity::AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
     : Activity("AgentDetail", renderer, mappedInput), sid(sid) {}
 
-bool AgentDetailActivity::preventAutoSleep() { return agentlinksvc::link() != nullptr; }
+bool AgentDetailActivity::preventAutoSleep() { return agentscreens::requestWaiting(); }
 
 void AgentDetailActivity::onEnter() {
   Activity::onEnter();
@@ -56,14 +56,13 @@ void AgentDetailActivity::onEnter() {
     rebuild();
     layout();
   }
-  requestUpdate();
+  repaint();
 }
 
 void AgentDetailActivity::rebuild() {
   Link* link = agentlinksvc::link();
-  lastRefreshMs = millis();
   if (!link) return;
-  shownVersion = link->version();
+  scannedVersion = link->version();
   const agentlink::Model& m = link->model();
   const agentlink::Session* s = nullptr;
   for (size_t i = 0; i < m.sessionCount(); ++i) {
@@ -157,10 +156,6 @@ void AgentDetailActivity::rebuild() {
         if (!body.empty()) body += "\n\n";
         body += s->q;
       }
-      if (s->tool[0]) {
-        if (!body.empty()) body += "\n\n";
-        body += s->tool;
-      }
     }
     addRow(RowKind::Focus, tr(STR_AGENTS_OPEN_ON_PC), 0);
   }
@@ -196,6 +191,38 @@ void AgentDetailActivity::layout() {
   }
   const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
   page = std::min(page, pages - 1);
+}
+
+void AgentDetailActivity::hashScreen() {
+  // Urgent: the request (its title, text and answers) and the reply to a command.
+  agentlink::Fnv urgent;
+  urgent.add(rid);
+  urgent.add(feedback);
+  urgent.add(feedbackMsg);
+  for (int i = 0; i < rowCount; ++i) {
+    urgent.add(rows[i].label);
+    urgent.add(rows[i].holdMs);
+  }
+  if (rid) {
+    urgent.add(title.c_str());
+    urgent.add(body.c_str());
+  }
+  agentlink::Fnv all;
+  all.add(urgent.value());
+  all.add(title.c_str());
+  all.add(subtitle.c_str());
+  all.add(body.c_str());
+  all.add(static_cast<uint32_t>(selected));
+  all.add(static_cast<uint32_t>(page));
+  all.byte(armed ? 1 : 0);
+  wantUrgent = urgent.value();
+  wantAll = all.value();
+}
+
+void AgentDetailActivity::repaint() {
+  hashScreen();
+  gate.show(wantUrgent, wantAll, millis());
+  requestUpdate();
 }
 
 const AgentDetailActivity::Row* AgentDetailActivity::selectedRow() const {
@@ -267,18 +294,18 @@ void AgentDetailActivity::loop() {
     if (!out.ok) {
       feedback = tr(STR_AGENTS_REFUSED);
       snprintf(feedbackMsg, sizeof(feedbackMsg), "%s", out.msg);
-      shownVersion = 0;  // force a refresh below
-      lastRefreshMs = 0;
+      scannedVersion = 0;  // rebuild below
     }
   }
-  if (link->version() != shownVersion && millis() - lastRefreshMs >= MIN_REPAINT_MS) {
+  if (link->version() != scannedVersion) {
     {
       RenderLock lock(*this);
       rebuild();
       layout();
     }
-    requestUpdate();
+    hashScreen();
   }
+  if (gate.due(wantUrgent, wantAll, millis())) repaint();
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     finish();
@@ -294,7 +321,7 @@ void AgentDetailActivity::loop() {
   if (holding && row && row->holdMs && !armed && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
       millis() - holdStart >= row->holdMs) {
     armed = true;  // one repaint: the hold mark fills, "Release" shows
-    requestUpdate();
+    repaint();
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     const uint32_t held = static_cast<uint32_t>(millis() - holdStart);
@@ -302,7 +329,7 @@ void AgentDetailActivity::loop() {
     holding = false;
     armed = false;
     if (wasHolding && row) activate(*row, held);
-    requestUpdate();
+    repaint();
     return;
   }
   if (holding) return;  // no navigation mid-hold
@@ -310,16 +337,16 @@ void AgentDetailActivity::loop() {
   const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
   if (mappedInput.wasReleased(MappedInputManager::Button::Down) && page + 1 < pages) {
     ++page;
-    requestUpdate();
+    repaint();
   } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) && page > 0) {
     --page;
-    requestUpdate();
+    repaint();
   } else if (mappedInput.wasReleased(MappedInputManager::Button::Right) && rowCount > 0) {
     selected = (selected + 1) % rowCount;
-    requestUpdate();
+    repaint();
   } else if (mappedInput.wasReleased(MappedInputManager::Button::Left) && rowCount > 0) {
     selected = (selected + rowCount - 1) % rowCount;
-    requestUpdate();
+    repaint();
   }
 }
 
@@ -387,7 +414,6 @@ void AgentDetailActivity::render(RenderLock&&) {
                                            : tr(STR_SELECT);
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  renderer.displayBuffer(firstPaint ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
-  firstPaint = false;
+  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
 }
 #endif
