@@ -34,6 +34,18 @@ or `firmware.factory.bin` alone at `0x0`; that one also fills `0x9000`-`0xdfff` 
 erases NVS. `boot_app0.bin` is copied from the Arduino framework
 (`tools/partitions/boot_app0.bin`); the build does not put it there.
 
+What worked on the owner's X4 Pro, with no buttons (`--before usb-reset` enters the ROM loader from
+the running app):
+
+```sh
+esptool --chip esp32s3 -p /dev/ttyACM0 --before usb-reset --after no-reset write-flash \
+  0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
+esptool --chip esp32s3 -p /dev/ttyACM0 --before usb-reset --after hard-reset chip-id   # boots the app
+```
+
+`--after watchdog-reset` wedged that PC's USB hub (the reader and another device on it dropped
+until replugged), and a power cycle does not leave the ROM loader once it is entered.
+
 What differs from the X4/X3:
 
 - **Same serial class.** `Serial` is the USB Serial/JTAG (`HWCDC`, `303A:1001`) on both chips
@@ -124,6 +136,8 @@ still sleeps:
   - never on their own: everything else (state glyphs, summaries, questions, row order). It shows
     with the next repaint from the line above or a button press.
   - any button press repaints at once (selection, paging, the hold bar), as before.
+  - a command waits up to 300 ms for its result, so a quick answer costs one repaint ("Done"
+    or "Not accepted") instead of two.
 - **List.** Until the next repaint, the list keeps the rows on the panel, so Confirm and taps
   act on the row the user sees.
 - **Ghosting.** Fast refreshes, with a half refresh every N paints, N being the reader's "Refresh

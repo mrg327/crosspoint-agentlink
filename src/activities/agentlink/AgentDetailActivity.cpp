@@ -220,7 +220,19 @@ void AgentDetailActivity::hashScreen() {
   wantAll = all.value();
 }
 
+// A command just went out: hold the repaint briefly so its result folds into it. Nothing sent
+// (refused locally, or let go too early) repaints at once.
+void AgentDetailActivity::repaintAfterActivate() {
+  if (pendingCmd) {
+    foldUntil = millis() + CMD_FOLD_MS;
+    if (foldUntil == 0) foldUntil = 1;
+    return;
+  }
+  repaint();
+}
+
 void AgentDetailActivity::repaint() {
+  foldUntil = 0;
   hashScreen();
   gate.show(wantUrgent, wantAll, millis());
   requestUpdate();
@@ -303,6 +315,22 @@ void AgentDetailActivity::loop() {
       snprintf(feedbackMsg, sizeof(feedbackMsg), "%s", out.msg);
     }
     scannedVersion = 0;  // rebuild below
+    if (foldUntil) {
+      {
+        RenderLock lock(*this);
+        rebuild();
+        layout();
+      }
+      repaint();  // the held repaint, now showing how the command ended
+    }
+  }
+  if (foldUntil && static_cast<long>(millis() - foldUntil) >= 0) {
+    {
+      RenderLock lock(*this);
+      rebuild();
+      layout();
+    }
+    repaint();  // no answer yet: show "Sent"
   }
   if (link->version() != scannedVersion) {
     {
@@ -338,7 +366,7 @@ void AgentDetailActivity::loop() {
     holding = false;
     armed = false;
     if (wasHolding && row) activate(*row, held);
-    repaint();
+    repaintAfterActivate();
     return;
   }
   if (holding) return;  // no navigation mid-hold
@@ -393,7 +421,7 @@ bool AgentDetailActivity::handleTouch() {
     armed = false;
     // A finger that slid off the row (or swiped) sends nothing.
     if (row && touchOnRow) activate(*row, held);
-    repaint();
+    repaintAfterActivate();
   }
   return true;
 }

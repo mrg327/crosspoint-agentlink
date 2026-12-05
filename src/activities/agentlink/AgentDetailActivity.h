@@ -68,6 +68,11 @@ class AgentDetailActivity final : public Activity {
   uint8_t picks[agentlink::MAX_QUESTIONS] = {};
 
   uint32_t pendingCmd = 0;
+  // After a command is sent the screen waits up to CMD_FOLD_MS for its result, so a quick answer
+  // costs one refresh ("Done") instead of two ("Sent", then "Done"). 0: not waiting.
+  static constexpr unsigned long CMD_FOLD_MS = 300;
+  unsigned long foldUntil = 0;
+  void repaintAfterActivate();
   const char* feedback = nullptr;  // a tr() string, or nullptr
   char feedbackMsg[48] = {};
 
