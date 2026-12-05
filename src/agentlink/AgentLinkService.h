@@ -17,7 +17,11 @@ void setupSerial();
 
 // Once per main loop pass. While the link exists it owns serial input and hands text lines (the
 // CMD: test hooks) to `lineFn`; returns whether it did, so the caller skips its own serial read.
-bool tick(bool usbConnected, agentlink::Link::LineFn lineFn, void* lineCtx);
+// `usbPower` is the board's USB detect; S3 boards ignore it and watch the USB host instead.
+bool tick(bool usbPower, agentlink::Link::LineFn lineFn, void* lineCtx);
+
+// USB Drive took the USB PHY: free the link and stay off until the reboot that ends USB Drive.
+void stop();
 
 // nullptr while unplugged (or after an allocation failure).
 agentlink::Link* link();

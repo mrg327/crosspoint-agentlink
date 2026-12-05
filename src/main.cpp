@@ -1108,6 +1108,9 @@ void loop() {
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
     // sleep, shortcuts, or normal navigation while its filesystem is detached.
+#if defined(CROSSPOINT_AGENTLINK)
+    agentlinksvc::stop();  // USB Drive owns the USB PHY until its reboot
+#endif
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
       lastInputTime = millis();

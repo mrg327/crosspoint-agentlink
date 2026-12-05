@@ -20,6 +20,8 @@ namespace {
 // main loop is busy; bytes past it are lost and the link resyncs.
 constexpr size_t RX_QUEUE_BYTES = 6144;
 constexpr unsigned long ALLOC_RETRY_MS = 10000;
+// A host that stops sending SOF for this long is gone; shorter gaps are the SOF watchdog flapping.
+constexpr unsigned long HOST_GONE_MS = 2000;
 
 struct Bundle {
   agentlink::UsbPort port;
@@ -31,6 +33,33 @@ std::unique_ptr<Bundle> bundle;
 std::atomic<uint8_t> waiting{0};
 unsigned long lastAllocFail = 0;
 bool allocFailed = false;
+bool stopped = false;
+
+// Whether a USB host is there to talk to. The C3 boards have a USB detect line. S3 boards may
+// not (the X4 Pro infers USB from the charger, which reads "unplugged" once the battery is full),
+// so they use the USB Serial/JTAG SOF watchdog instead: it also reads false while USB Drive has
+// the PHY. It flaps for a few ms on a healthy link, so only a long silence counts as gone.
+bool hostPresent(const bool usbPower) {
+#if CONFIG_IDF_TARGET_ESP32S3
+  (void)usbPower;
+  static unsigned long lastSeen = 0;
+  static bool seen = false;
+  if (HWCDC::isPlugged()) {
+    lastSeen = millis();
+    seen = true;
+  }
+  return seen && millis() - lastSeen < HOST_GONE_MS;
+#else
+  return usbPower;
+#endif
+}
+
+void freeLink(const char* why) {
+  if (!bundle) return;
+  bundle.reset();
+  waiting.store(0);
+  LOG_INF("ALINK", "%s: link freed", why);
+}
 
 agentlink::LinkConfig makeConfig() {
   agentlink::LinkConfig cfg;
@@ -51,13 +80,10 @@ agentlink::LinkConfig makeConfig() {
 
 void setupSerial() { logSerial.setRxBufferSize(RX_QUEUE_BYTES); }
 
-bool tick(const bool usbConnected, const agentlink::Link::LineFn lineFn, void* lineCtx) {
-  if (!usbConnected) {
-    if (bundle) {
-      bundle.reset();
-      waiting.store(0);
-      LOG_INF("ALINK", "USB gone: link freed");
-    }
+bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
+  if (stopped) return false;
+  if (!hostPresent(usbPower)) {
+    freeLink("USB gone");
     allocFailed = false;
     return false;
   }
@@ -80,6 +106,11 @@ bool tick(const bool usbConnected, const agentlink::Link::LineFn lineFn, void* l
   const size_t n = bundle->link.model().waitingCount();
   waiting.store(static_cast<uint8_t>(n > 255 ? 255 : n));
   return true;
+}
+
+void stop() {
+  stopped = true;
+  freeLink("USB Drive");
 }
 
 agentlink::Link* link() { return bundle ? &bundle->link : nullptr; }
