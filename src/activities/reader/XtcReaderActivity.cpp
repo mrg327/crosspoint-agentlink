@@ -13,8 +13,27 @@
 #include "ReaderActivity.h"
 #include "ReaderUtils.h"
 #include "XtcReaderChapterSelectionActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
+
+namespace {
+// An agent request waits: a small dot in the top right corner, drawn only with a page the reader
+// paints anyway (as in the EPUB reader).
+void drawAgentRequestDot(const GfxRenderer& renderer) {
+#if defined(CROSSPOINT_AGENTLINK)
+  if (agentlinksvc::waitingCount() == 0) return;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  constexpr int dot = 10;
+  renderer.fillRoundedRect(renderer.getScreenWidth() - right - dot - 3, top + 3, dot, dot, dot / 2, Black);
+#else
+  (void)renderer;
+#endif
+}
+}  // namespace
 
 bool XtcReaderActivity::loadBook() {
   auto loadedXtc = makeUniqueNoThrow<Xtc>(bookPath, "/.crosspoint");
@@ -201,6 +220,7 @@ void XtcReaderActivity::renderPage() {
         }
       }
     }
+    drawAgentRequestDot(renderer);
 
     if (pagesUntilFullRefresh <= 1) {
       // Periodic ghost cleanup: scrub via the normal path, then run the
@@ -251,6 +271,7 @@ void XtcReaderActivity::renderPage() {
         }
       }
     }
+    drawAgentRequestDot(renderer);
 
     renderer.cleanupGrayscaleWithFrameBuffer();
 
@@ -278,6 +299,7 @@ void XtcReaderActivity::renderPage() {
   }
 
   free(pageBuffer);
+  drawAgentRequestDot(renderer);
 
   if (SETTINGS.statusBarSpec().xtcMode == CrossPointSettings::XTC_STATUS_BAR_MODE::XTC_STATUS_BAR_TOP) {
     renderStatusBarOverlay(renderer, StatusBarOverlayPosition::Top);
