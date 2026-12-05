@@ -15,16 +15,20 @@ Without the flag (`pio run -e default` and every upstream env) no AgentLink code
 
 ## Run the daemon
 
-Core agentlink with the generic USB transport (core commit `ec2e50f` or later), on the PC the reader
-is plugged into:
+Core agentlink with the generic USB transport (core commit `ec2e50f` or later; until it reaches
+core's main it is on branch `claude/current-overview-status-3her9f`), on the PC the reader is
+plugged into:
 
 ```sh
+git -C <agentlink> fetch origin claude/current-overview-status-3her9f && git -C <agentlink> checkout FETCH_HEAD
 cd <agentlink>/daemon && cargo build --release -p agentlinkd -p agentlink-hook -p agentlink
 AGENTLINK_USB_PORT=/dev/ttyACM0 target/release/agentlinkd    # or let it find 303A:1001 itself
 ```
 
 The reader enumerates as the ESP USB Serial/JTAG (`303A:1001`); core serves it as a desk device
-("served by core" in the log). Install the Claude Code hooks as core's README says. While the
+("served by core" in the log). Install the Claude Code hooks as core's README says. To run a StopWatch from the same daemon, build
+the StopWatch repo's `agentlinkd` from its branch `feat/core-usb` instead: it claims the watch and
+leaves the reader to core. While the
 daemon holds the port, a serial monitor cannot; close one to use the other.
 
 ## What works
