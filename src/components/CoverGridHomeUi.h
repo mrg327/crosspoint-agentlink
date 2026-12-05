@@ -31,6 +31,10 @@ class CoverGridHomeUi final : public UiAppHost {
   // image aliases badly.
   int thumbHeightFor() const;
   bool takeThumbHeightChanged();
+#if defined(CROSSPOINT_AGENTLINK)
+  // Waiting agent requests, drawn as a count badge on the Agents tab.
+  void setAgentsWaiting(uint8_t count) { agentsWaiting = count; }
+#endif
 
  private:
   static void screenFn(UiScreen& screen, void* user);
@@ -42,6 +46,7 @@ class CoverGridHomeUi final : public UiAppHost {
   void drawGrid(UiScreen& screen);
   freeink::ui::Rect layoutGrid(freeink::ui::Rect rect);
   void drawTabs(UiScreen& screen, freeink::ui::Rect rect);
+  bool paintTabIcon(freeink::ui::DrawTarget& target, freeink::ui::Rect iconRect, int index) const;
   bool paintFramedCover(freeink::ui::DrawTarget& target, freeink::ui::Rect rect, size_t index);
   void refreshCoverPath(size_t index);
   void noteThumbHeight(int slotHeight);
@@ -63,5 +68,13 @@ class CoverGridHomeUi final : public UiAppHost {
   freeink::ui::CoverGridProps grid;
   freeink::ui::Rect gridBounds{};
   freeink::ui::TabBarProps tabs;
-  std::array<freeink::ui::TabItem, 5> tabItems;
+#if defined(CROSSPOINT_AGENTLINK)
+  // Folder, Library, slot, Transfer, Settings, Agents.
+  static constexpr int TAB_COUNT = 6;
+  uint8_t agentsWaiting = 0;
+  freeink::ui::TextStyle badgeText;
+#else
+  static constexpr int TAB_COUNT = 5;
+#endif
+  std::array<freeink::ui::TabItem, TAB_COUNT> tabItems;
 };

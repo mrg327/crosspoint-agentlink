@@ -41,7 +41,7 @@ int HomeActivity::getMenuItemCount() const {
     count++;
   }
 #if defined(CROSSPOINT_AGENTLINK)
-  if (!coverGridUi) count++;  // Agents, last on the list home
+  count++;  // Agents: the last row of the list home, the last tab of the cover grid
 #endif
   return count;
 }
@@ -520,6 +520,10 @@ void HomeActivity::render(RenderLock&&) {
     const auto drawGrid = [&] {
       renderer.clearScreen();
       coverGridUi->setSelection(selectorIndex);
+#if defined(CROSSPOINT_AGENTLINK)
+      shownAgentWaiting = agentlinksvc::waitingCount();
+      coverGridUi->setAgentsWaiting(shownAgentWaiting);
+#endif
       UITheme::getInstance().drawCoverGridHome(*coverGridUi);
       // Front Left/Right walk the tabs, so their hints read Left/Right; the
       // side page buttons (unhinted) walk the covers.

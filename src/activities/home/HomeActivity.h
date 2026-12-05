@@ -71,7 +71,7 @@ class HomeActivity final : public Activity {
     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;
 #if defined(CROSSPOINT_AGENTLINK)
-    if (idx == i + 1) return HomeMenuItem::AGENTS;  // counted only on the list home (getMenuItemCount)
+    if (idx == i + 1) return HomeMenuItem::AGENTS;
 #endif
     return HomeMenuItem::NONE;
   }

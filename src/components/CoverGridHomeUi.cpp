@@ -14,6 +14,11 @@
 #include "icons/book.h"
 #include "icons/folder.h"
 #include "icons/library.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include <FreeInkUIIcon.h>
+
+#include "icons/listIcons.h"
+#endif
 #include "icons/settings2.h"
 #include "icons/transfer.h"
 #include "util/BookProgress.h"
@@ -283,9 +288,8 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
 }
 
 void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
-  static constexpr const uint8_t* ICONS[] = {FolderIcon, LibraryIcon, BlocksIcon, TransferIcon, Settings2Icon};
   int count = 0;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < TAB_COUNT; ++i) {
     if (i == 2 && slotTab == SlotTab::NONE) continue;
     auto& tab = tabItems[count];
     tab.value = books->size() + count;
@@ -293,6 +297,12 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     tab.label = nullptr;
     ++count;
   }
+#if defined(CROSSPOINT_AGENTLINK)
+  badgeText = screen.theme().smallText;
+  badgeText.align = fui::TextAlign::Center;
+  badgeText.color = fui::Color::White;
+  badgeText.bold = true;
+#endif
   tabs.tabs = tabItems.data();
   tabs.count = count;
   tabs.layout = fui::TabBarLayout::SpaceBetween;
@@ -300,19 +310,47 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
   tabs.inputMask = fui::InputTouch;
   tabs.iconSize = 32;
   tabs.iconPainterUserData = this;
-  tabs.iconPainter = [](fui::DrawTarget&, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
+  tabs.iconPainter = [](fui::DrawTarget& target, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
-    const int index = tab.value - static_cast<int>(self.books->size());
-    const int icon = self.slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
-    const uint8_t* bitmap = icon == 2 && self.slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
-    self.renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
-    return true;
+    return self.paintTabIcon(target, iconRect, tab.value - static_cast<int>(self.books->size()));
   };
   // No pill fill; the underline marks the selected tab.
   tabs.tabStyles.explicitlySet = true;
   tabs.selectedUnderline = 2;
   tabs.distributedSlotWidth = 0;
   fui::tabBar(screen.frame(), rect, tabs);
+}
+
+bool CoverGridHomeUi::paintTabIcon(fui::DrawTarget& target, const fui::Rect iconRect, const int index) const {
+  static constexpr const uint8_t* ICONS[] = {FolderIcon, LibraryIcon, BlocksIcon, TransferIcon, Settings2Icon};
+  const int icon = slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
+#if defined(CROSSPOINT_AGENTLINK)
+  if (icon == 5) {
+    target.bitmap(iconRect, fui::bitmapFromIcon(icon_usb_32), fui::BitmapMode::Center);
+    if (agentsWaiting == 0) return true;
+    // Waiting requests: a black disc with the count over the icon's top right, ringed in white so
+    // it reads apart from the icon.
+    constexpr int16_t BADGE = 20;
+    const fui::Rect badge{static_cast<int16_t>(iconRect.right() - BADGE / 2 - 2),
+                          static_cast<int16_t>(iconRect.y - BADGE / 2 + 2), BADGE, BADGE};
+    target.fill(fui::Rect{static_cast<int16_t>(badge.x - 2), static_cast<int16_t>(badge.y - 2), BADGE + 4, BADGE + 4},
+                fui::Paint::solid(fui::Color::White), BADGE / 2 + 2);
+    target.fill(badge, fui::Paint::solid(fui::Color::Black), BADGE / 2);
+    char label[4];
+    if (agentsWaiting > 9) {
+      snprintf(label, sizeof(label), "9+");
+    } else {
+      snprintf(label, sizeof(label), "%u", static_cast<unsigned>(agentsWaiting));
+    }
+    const int16_t lineHeight = target.lineHeight(badgeText.font);
+    target.text(fui::Rect{badge.x, static_cast<int16_t>(badge.y + (BADGE - lineHeight) / 2), BADGE, lineHeight}, label,
+                badgeText);
+    return true;
+  }
+#endif
+  const uint8_t* bitmap = icon == 2 && slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
+  renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
+  return true;
 }
 
 bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, size_t index) {
