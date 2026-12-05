@@ -1,0 +1,114 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "AgentLink/agentlink_names.h"
+
+// The device's copy of the daemon's state, bounded for the ESP32-C3: at most MAX_SESSIONS sessions and
+// MAX_ATTENTIONS waiting requests. String caps are the protocol's own limits (CDDL comments), plus
+// the terminator, so text from the daemon is normally kept whole; a longer one is cut on a UTF-8
+// boundary.
+namespace agentlink {
+
+constexpr size_t MAX_SESSIONS = 8;
+constexpr size_t MAX_ATTENTIONS = 2;
+constexpr size_t MAX_OPTS = 4;
+constexpr size_t MAX_QUESTIONS = 4;
+constexpr size_t MAX_QUESTION_OPTS = 4;
+constexpr size_t DETAIL_MAX = 4096;
+
+// Copies at most cap - 1 bytes, cut on a UTF-8 character boundary, always terminated.
+// Returns false when the text was cut.
+bool copyText(char* dst, size_t cap, const char* src, size_t len);
+
+struct Session {
+  uint32_t sid = 0;
+  uint32_t tst = 0;  // last state change (unix)
+  uint8_t agent = AL_AGENT_OTHER;
+  uint8_t state = AL_SESS_STATE_IDLE;
+  uint8_t sub = 0;  // input_sub when state == input
+  uint8_t ctx = 255;
+  char repo[33] = {};
+  char tool[25] = {};
+  char sum[81] = {};
+  char q[121] = {};
+  char hostName[17] = {};
+};
+
+struct Question {
+  char header[17] = {};
+  char text[161] = {};
+  char opts[MAX_QUESTION_OPTS][49] = {};
+  uint8_t optCount = 0;
+  bool multi = false;
+};
+
+struct Attention {
+  uint32_t rid = 0;
+  uint32_t sid = 0;
+  uint32_t textLen = 0;    // full text length when `text` is a preview (key 11); 0 = text is whole
+  uint32_t expUnix = 0;    // 0 = none
+  uint32_t leftMs = 0;     // answer window left on arrival; 0 = none
+  uint32_t arrivedMs = 0;  // device clock at arrival, for the window countdown
+  uint8_t kind = AL_ATT_KIND_APPROVAL;
+  uint8_t acts = 0;       // bit per action value
+  uint8_t grantMask = 0;  // bit i: opts[i] grants permission (hold to commit)
+  uint8_t optCount = 0;
+  uint8_t questionCount = 0;
+  uint8_t ruleScope = 0;
+  bool hasRule = false;
+  bool ruleWide = false;
+  char title[41] = {};
+  char text[161] = {};
+  char opts[MAX_OPTS][25] = {};
+  char rule[161] = {};
+  Question questions[MAX_QUESTIONS];
+
+  bool offers(const uint8_t action) const { return action < 8 && (acts & (1u << action)) != 0; }
+};
+
+// Higher sorts first in the session list: waiting, failed, working, finished, idle.
+int sessionRank(const Session& s);
+
+class Model {
+ public:
+  void clear();
+
+  // Snapshot: sessions not seen between begin and end are removed.
+  void beginSnapshot();
+  void endSnapshot();
+  // Returns the slot for `sid`, inserting a reset one when absent (and `create`); nullptr when the
+  // model is full and the session cannot displace a lower-ranked one.
+  Session* sessionFor(uint32_t sid, bool create, int rankHint);
+  void markSeen(const Session* s);
+  void removeSession(uint32_t sid);
+
+  Attention* addAttention(uint32_t rid);  // nullptr when full (overflow is recorded)
+  void clearAttention(uint32_t rid);
+  void clearAttentions();
+  const Attention* attentionFor(uint32_t rid) const;
+  const Attention* attentionForSession(uint32_t sid) const;
+
+  size_t sessionCount() const { return nSessions; }
+  const Session& session(size_t i) const { return sessions[i]; }
+  size_t attentionCount() const { return nAttentions; }
+  const Attention& attention(size_t i) const { return attentions[i]; }
+  bool attentionOverflow() const { return overflow; }
+  void setAttentionOverflow(bool v) { overflow = v; }
+  // Count of requests waiting: held ones plus any that did not fit.
+  size_t waitingCount() const { return nAttentions; }
+
+  // Session indexes in display order (rank, then most recent change). Returns the count.
+  size_t ordered(uint8_t* out, size_t cap) const;
+
+ private:
+  Session sessions[MAX_SESSIONS];
+  bool seen[MAX_SESSIONS] = {};
+  size_t nSessions = 0;
+  Attention attentions[MAX_ATTENTIONS];
+  size_t nAttentions = 0;
+  bool overflow = false;
+};
+
+}  // namespace agentlink

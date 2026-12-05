@@ -1,0 +1,11 @@
+{
+  "name": "AgentLink",
+  "version": "0.1.0",
+  "description": "AgentLink desk client: USB framing, a bounded CBOR codec, the link state machine and a bounded session model. Pure C++ apart from UsbPort.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include"
+  },
+  "frameworks": "*",
+  "platforms": "*"
+}

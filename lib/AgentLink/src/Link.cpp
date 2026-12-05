@@ -1,0 +1,833 @@
+#include "AgentLink/Link.h"
+
+#include <cstring>
+
+#include "AgentLink/Cbor.h"
+
+namespace agentlink {
+
+namespace {
+// Envelope keys.
+constexpr uint64_t K_T = 0, K_ID = 1, K_RE = 2, K_BODY = 3;
+constexpr size_t PAYLOAD_CAP = 512;
+
+// Presence bits for a session delta.
+enum : uint16_t {
+  P_AGENT = 1 << 0,
+  P_STATE = 1 << 1,
+  P_SUB = 1 << 2,
+  P_REPO = 1 << 3,
+  P_TOOL = 1 << 4,
+  P_TST = 1 << 5,
+  P_SUM = 1 << 6,
+  P_HN = 1 << 7,
+  P_Q = 1 << 8,
+  P_CTX = 1 << 9,
+};
+
+bool readSmall(CborReader& r, uint32_t& out) {
+  uint64_t v;
+  if (!r.readUint(v)) return false;
+  out = v > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(v);
+  return true;
+}
+
+bool readTextInto(CborReader& r, char* dst, const size_t cap) {
+  const char* s;
+  size_t n;
+  if (!r.readText(s, n)) return false;
+  copyText(dst, cap, s, n);
+  return true;
+}
+
+bool decodeQuestion(CborReader& r, Question& q) {
+  size_t n;
+  if (!r.readMap(n)) return false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    switch (key) {
+      case 0:
+        ok = readTextInto(r, q.header, sizeof(q.header));
+        break;
+      case 1:
+        ok = readTextInto(r, q.text, sizeof(q.text));
+        break;
+      case 2: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          if (k >= MAX_QUESTION_OPTS) {
+            ok = r.skip();
+            continue;
+          }
+          size_t fields;
+          ok = r.readMap(fields);
+          for (size_t f = 0; ok && f < fields; ++f) {
+            uint64_t fk;
+            ok = r.readUint(fk);
+            if (!ok) break;
+            ok = fk == 0 ? readTextInto(r, q.opts[k], sizeof(q.opts[k])) : r.skip();
+          }
+          if (ok) q.optCount = static_cast<uint8_t>(k + 1);
+        }
+        break;
+      }
+      case 3:
+        ok = r.readBool(q.multi);
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+}  // namespace
+
+Link::Link(LinkPort& port, const LinkConfig& config)
+    : port(port), cfg(config), demux(chunkBuf, sizeof(chunkBuf), lineBuf, sizeof(lineBuf)) {
+  demux.setHandlers(&Link::onFrame, &Link::onLine, &Link::onBad, this);
+}
+
+void Link::onFrame(const uint8_t* payload, const size_t len, void* ctx) {
+  static_cast<Link*>(ctx)->handleFrame(payload, len);
+}
+
+void Link::onLine(const char* line, const size_t len, void* ctx) {
+  auto* self = static_cast<Link*>(ctx);
+  if (self->lineFn) self->lineFn(line, len, self->lineCtx);
+}
+
+void Link::onBad(void* ctx) {
+  auto* self = static_cast<Link*>(ctx);
+  ++self->bad;
+  // Lost bytes may have taken a state change with them: ask for a fresh welcome and snapshot.
+  if (self->linkState == LinkState::Linked) self->requestResync();
+}
+
+void Link::reset() {
+  demux.reset();
+  linkState = LinkState::Searching;
+  helloSent = false;
+  resyncWanted = false;
+  mdl.clear();
+  det = Detail{};
+  outcome = CmdOutcome{};
+  host[0] = '\0';
+  minor = 0;
+  changed();
+}
+
+void Link::feed(const uint8_t* data, const size_t len, const uint32_t nowMs) {
+  now = nowMs;
+  demux.feed(data, len);
+}
+
+void Link::tick(const uint32_t nowMs) {
+  now = nowMs;
+  uint8_t buf[128];
+  // Bounded per pass so a flood cannot starve the main loop; the port buffers the rest.
+  for (int i = 0; i < 64; ++i) {
+    const size_t n = port.read(buf, sizeof(buf));
+    if (n == 0) break;
+    demux.feed(buf, n);
+  }
+  if (linkState == LinkState::Linked && now - lastRx >= SILENCE_REHELLO_MS) {
+    linkState = LinkState::Searching;
+    helloSent = false;
+    changed();
+  }
+  if (linkState == LinkState::Searching) {
+    if (!helloSent || now - lastHello >= HELLO_RETRY_MS) sendHello();
+  } else if (resyncWanted && now - lastResync >= MIN_RESYNC_GAP_MS) {
+    resyncWanted = false;
+    lastResync = now;
+    sendHello();
+  }
+}
+
+void Link::requestResync() { resyncWanted = true; }
+
+bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bodyLen, const uint32_t re,
+                        uint32_t& idOut) {
+  uint8_t payload[PAYLOAD_CAP];
+  CborWriter w(payload, sizeof(payload));
+  const uint32_t id = nextId++;
+  w.map(re ? 4 : 3);
+  w.uint(K_T);
+  w.uint(type);
+  w.uint(K_ID);
+  w.uint(id);
+  if (re) {
+    w.uint(K_RE);
+    w.uint(re);
+  }
+  w.uint(K_BODY);
+  if (!w.ok() || w.size() + bodyLen > sizeof(payload)) return false;
+  memcpy(payload + w.size(), body, bodyLen);
+  const size_t n = encodeFrame(payload, w.size() + bodyLen, txBuf, sizeof(txBuf));
+  if (n == 0) return false;
+  port.write(txBuf, n);
+  idOut = id;
+  return true;
+}
+
+void Link::sendHello() {
+  uint8_t body[256];
+  CborWriter w(body, sizeof(body));
+  w.map(3);
+  w.uint(0);  // proto
+  w.array(2);
+  w.uint(PROTO_MAJOR);
+  w.uint(PROTO_MINOR);
+  w.uint(1);  // dev
+  w.map(4);
+  w.uint(0);
+  w.uint(AL_DEVICE_CLASS_DESK);
+  w.uint(1);
+  w.text(cfg.board);
+  w.uint(2);
+  w.text(cfg.fw);
+  w.uint(3);
+  w.bytes(cfg.uid, sizeof(cfg.uid));
+  w.uint(2);  // caps
+  w.map(cfg.dispW ? 9 : 8);
+  if (cfg.dispW) {
+    w.uint(0);
+    w.map(4);
+    w.uint(0);
+    w.uint(AL_DISP_SHAPE_RECT);
+    w.uint(1);
+    w.uint(cfg.dispW);
+    w.uint(2);
+    w.uint(cfg.dispH);
+    w.uint(3);
+    w.boolean(false);
+  }
+  w.uint(1);  // input
+  w.array(cfg.touch ? 2 : 1);
+  if (cfg.touch) w.uint(AL_INPUT_KIND_TOUCH);
+  w.uint(AL_INPUT_KIND_BTN);
+  w.uint(2);
+  w.uint(cfg.nbtn);
+  w.uint(3);  // haptic
+  w.boolean(false);
+  w.uint(4);  // speaker
+  w.boolean(false);
+  w.uint(5);  // mic
+  w.boolean(false);
+  w.uint(6);
+  w.boolean(cfg.battery);
+  w.uint(7);  // max_msg
+  w.uint(MAX_PAYLOAD);
+  w.uint(8);  // feats: what the screens implement
+  w.array(4);
+  w.uint(AL_FEATURE_FOCUS);
+  w.uint(AL_FEATURE_ACK);
+  w.uint(AL_FEATURE_APPROVE);
+  w.uint(AL_FEATURE_REPLY);
+  if (!w.ok()) return;
+  uint32_t id;
+  sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
+  helloSent = true;
+  lastHello = now;
+}
+
+void Link::sendPong(const uint32_t re) {
+  const uint8_t empty = 0xA0;
+  uint32_t id;
+  sendEnvelope(AL_MT_PONG, &empty, 1, re, id);
+}
+
+uint32_t Link::sendCmd(const uint8_t op, const uint32_t sid, const uint32_t rid, const int64_t arg,
+                       const uint32_t holdMs, const uint32_t rh, const uint8_t* picks, const size_t pickCount) {
+  if (linkState != LinkState::Linked) return 0;
+  uint8_t body[96];
+  CborWriter w(body, sizeof(body));
+  const size_t keys =
+      1 + (sid ? 1 : 0) + (rid ? 1 : 0) + (arg >= 0 ? 1 : 0) + (holdMs ? 1 : 0) + (rh ? 1 : 0) + (pickCount ? 2 : 0);
+  w.map(keys);
+  w.uint(0);
+  w.uint(op);
+  if (sid) {
+    w.uint(1);
+    w.uint(sid);
+  }
+  if (rid) {
+    w.uint(2);
+    w.uint(rid);
+  }
+  if (arg >= 0) {
+    w.uint(3);
+    w.uint(static_cast<uint64_t>(arg));
+  }
+  if (holdMs) {
+    w.uint(4);
+    w.uint(holdMs);
+  }
+  if (rh) {
+    w.uint(5);
+    w.uint(rh);
+  }
+  if (pickCount) {
+    w.uint(7);
+    w.array(pickCount);
+    for (size_t i = 0; i < pickCount; ++i) w.uint(picks[i]);
+    w.uint(8);  // aids: no dictated answers
+    w.array(pickCount);
+    for (size_t i = 0; i < pickCount; ++i) w.uint(0);
+  }
+  if (!w.ok()) return 0;
+  uint32_t id = 0;
+  if (!sendEnvelope(AL_MT_CMD, body, w.size(), 0, id)) return 0;
+  return id;
+}
+
+uint32_t Link::approve(const uint32_t rid, const uint32_t holdMs) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a || holdMs < APPROVE_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_APPROVE, a->sid, rid, -1, holdMs, 0, nullptr, 0);
+}
+
+uint32_t Link::approveRule(const uint32_t rid, const uint32_t holdMs) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a || !a->hasRule || holdMs < GRANT_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_APPROVE, a->sid, rid, -1, holdMs, ruleHash(a->rule, a->ruleScope, a->ruleWide), nullptr, 0);
+}
+
+uint32_t Link::deny(const uint32_t rid) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a) return 0;
+  return sendCmd(AL_CMD_OP_DENY, a->sid, rid, -1, 0, 0, nullptr, 0);
+}
+
+uint32_t Link::reply(const uint32_t rid, const uint8_t option, const uint32_t holdMs) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a || option >= a->optCount) return 0;
+  // A granting option is approve-class: the daemon wants a hold; the device asks the grant hold.
+  if ((a->grantMask & (1u << option)) != 0 && holdMs < GRANT_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_REPLY, a->sid, rid, option, holdMs, 0, nullptr, 0);
+}
+
+uint32_t Link::answer(const uint32_t rid, const uint8_t* picks, const size_t count, const uint32_t holdMs) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a || count == 0 || count != a->questionCount || holdMs < APPROVE_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_ANSWER, a->sid, rid, -1, holdMs, 0, picks, count);
+}
+
+uint32_t Link::focus(const uint32_t sid, const uint32_t rid) {
+  return sendCmd(AL_CMD_OP_FOCUS, sid, rid, -1, 0, 0, nullptr, 0);
+}
+
+uint32_t Link::ack(const uint32_t sid) { return sendCmd(AL_CMD_OP_ACK, sid, 0, -1, 0, 0, nullptr, 0); }
+
+uint32_t Link::fetchDetail(const uint32_t rid) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (!a) return 0;
+  det = Detail{};
+  det.rid = rid;
+  detailCmdId = sendCmd(AL_CMD_OP_DETAIL, a->sid, rid, 0, 0, 0, nullptr, 0);
+  if (!detailCmdId) det.failed = true;
+  changed();
+  return detailCmdId;
+}
+
+uint32_t Link::ruleHash(const char* rule, const uint8_t scope, const bool wide) {
+  uint32_t h = 0x811C9DC5u;
+  const auto mix = [&h](const uint8_t b) {
+    h ^= b;
+    h *= 0x01000193u;
+  };
+  for (const char* p = rule; *p; ++p) mix(static_cast<uint8_t>(*p));
+  mix(0);
+  mix(scope);
+  mix(wide ? 1 : 0);
+  return h;
+}
+
+void Link::handleFrame(const uint8_t* payload, const size_t len) {
+  CborReader r(payload, len);
+  size_t n;
+  if (!r.readMap(n)) return;
+  uint64_t type = 0, id = 0, re = 0;
+  const uint8_t* body = nullptr;
+  size_t bodyLen = 0;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return;
+    switch (key) {
+      case K_T:
+        if (!r.readUint(type)) return;
+        break;
+      case K_ID:
+        if (!r.readUint(id)) return;
+        break;
+      case K_RE:
+        if (!r.readUint(re)) return;
+        break;
+      case K_BODY: {
+        const size_t start = r.offset(payload);
+        if (!r.skip()) return;
+        body = payload + start;
+        bodyLen = r.offset(payload) - start;
+        break;
+      }
+      default:
+        if (!r.skip()) return;
+    }
+  }
+  if (!body) return;
+  lastRx = now;
+  const auto small = [](const uint64_t v) { return v > 0xFFFFFFFFull ? 0u : static_cast<uint32_t>(v); };
+
+  switch (type) {
+    case AL_MT_WELCOME:
+      if (decodeWelcome(body, bodyLen)) {
+        linkState = LinkState::Linked;
+        resyncWanted = false;
+        // The welcome drops the device's requests; the daemon re-sends the open ones.
+        mdl.clearAttentions();
+        det = Detail{};
+        changed();
+      }
+      break;
+    case AL_MT_SNAPSHOT:
+      if (decodeSnapshot(body, bodyLen)) changed();
+      break;
+    case AL_MT_SESSION_UPD:
+      if (decodeSession(body, bodyLen, false)) changed();
+      break;
+    case AL_MT_GONE: {
+      CborReader b(body, bodyLen);
+      size_t fields;
+      if (!b.readMap(fields)) break;
+      for (size_t i = 0; i < fields; ++i) {
+        uint64_t k;
+        uint32_t sid;
+        if (!b.readUint(k)) break;
+        if (k == 0 && readSmall(b, sid)) {
+          mdl.removeSession(sid);
+          changed();
+        } else if (!b.skip()) {
+          break;
+        }
+      }
+      break;
+    }
+    case AL_MT_ATTENTION:
+      if (decodeAttention(body, bodyLen)) changed();
+      break;
+    case AL_MT_CLEAR: {
+      CborReader b(body, bodyLen);
+      size_t fields;
+      uint32_t rid = 0;
+      if (!b.readMap(fields)) break;
+      for (size_t i = 0; i < fields; ++i) {
+        uint64_t k;
+        if (!b.readUint(k)) break;
+        if (k == 0) {
+          readSmall(b, rid);
+        } else if (!b.skip()) {
+          break;
+        }
+      }
+      if (!rid) break;
+      mdl.clearAttention(rid);
+      if (det.rid == rid) det = Detail{};
+      // A request that did not fit is still open on the PC: a re-handshake re-sends it.
+      if (mdl.attentionOverflow()) requestResync();
+      changed();
+      break;
+    }
+    case AL_MT_RESULT:
+      if (decodeResult(body, bodyLen, small(re))) changed();
+      break;
+    case AL_MT_DETAIL:
+      if (decodeDetail(body, bodyLen)) changed();
+      break;
+    case AL_MT_CFG: {
+      CborReader b(body, bodyLen);
+      size_t fields;
+      if (!b.readMap(fields)) break;
+      for (size_t i = 0; i < fields; ++i) {
+        uint64_t k, v;
+        if (!b.readUint(k)) break;
+        if (k == 0 && b.readUint(v)) {
+          privacyLevel = static_cast<uint8_t>(v);
+          changed();
+        } else if (k != 0 && !b.skip()) {
+          break;
+        }
+      }
+      break;
+    }
+    case AL_MT_PING:
+      sendPong(small(id));
+      break;
+    default:
+      break;  // types this device does not use (extensions, logs, batt)
+  }
+}
+
+bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  bool sawProto = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    if (key == 0) {
+      size_t count;
+      uint64_t major, minorV;
+      if (!r.readArray(count) || count != 2 || !r.readUint(major) || !r.readUint(minorV)) return false;
+      minor = static_cast<uint32_t>(minorV);
+      sawProto = true;
+    } else if (key == 1 || key == 3) {
+      size_t fields;
+      if (!r.readMap(fields)) return false;
+      for (size_t f = 0; f < fields; ++f) {
+        uint64_t fk;
+        if (!r.readUint(fk)) return false;
+        bool ok;
+        if (key == 1 && fk == 1) {
+          ok = readTextInto(r, host, sizeof(host));
+        } else if (key == 3 && fk == 0) {
+          uint64_t v;
+          ok = r.readUint(v);
+          privacyLevel = static_cast<uint8_t>(v);
+        } else {
+          ok = r.skip();
+        }
+        if (!ok) return false;
+      }
+    } else if (!r.skip()) {
+      return false;
+    }
+  }
+  return sawProto;
+}
+
+bool Link::decodeSnapshot(const uint8_t* body, const size_t len) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    if (key != 0) {
+      if (!r.skip()) return false;
+      continue;
+    }
+    size_t count;
+    if (!r.readArray(count)) return false;
+    mdl.beginSnapshot();
+    for (size_t s = 0; s < count; ++s) {
+      const size_t start = r.offset(body);
+      if (!r.skip()) return false;
+      decodeSession(body + start, r.offset(body) - start, true);
+    }
+    mdl.endSnapshot();
+  }
+  return true;
+}
+
+bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  Session in;
+  uint16_t present = 0;
+  bool hasSid = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key, v;
+    if (!r.readUint(key)) return false;
+    bool ok = true;
+    switch (key) {
+      case 0:
+        ok = readSmall(r, in.sid);
+        hasSid = ok;
+        break;
+      case 1:
+        ok = r.readUint(v);
+        in.agent = static_cast<uint8_t>(v);
+        present |= P_AGENT;
+        break;
+      case 2:
+        ok = r.readUint(v);
+        in.state = static_cast<uint8_t>(v);
+        present |= P_STATE;
+        break;
+      case 3:
+        ok = r.readUint(v);
+        in.sub = static_cast<uint8_t>(v);
+        present |= P_SUB;
+        break;
+      case 4:
+        ok = readTextInto(r, in.repo, sizeof(in.repo));
+        present |= P_REPO;
+        break;
+      case 6:
+        ok = readTextInto(r, in.tool, sizeof(in.tool));
+        present |= P_TOOL;
+        break;
+      case 8:
+        ok = readSmall(r, in.tst);
+        present |= P_TST;
+        break;
+      case 9:
+        ok = readTextInto(r, in.sum, sizeof(in.sum));
+        present |= P_SUM;
+        break;
+      case 12:
+        ok = readTextInto(r, in.hostName, sizeof(in.hostName));
+        present |= P_HN;
+        break;
+      case 17:
+        ok = readTextInto(r, in.q, sizeof(in.q));
+        present |= P_Q;
+        break;
+      case 21:
+        ok = r.readUint(v);
+        in.ctx = static_cast<uint8_t>(v > 255 ? 255 : v);
+        present |= P_CTX;
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (!hasSid) return false;
+  Session* slot = mdl.sessionFor(in.sid, true, sessionRank(in));
+  if (!slot) return false;
+  if (full) {
+    *slot = in;
+  } else {
+    if (present & P_AGENT) slot->agent = in.agent;
+    if (present & P_STATE) slot->state = in.state;
+    if (present & P_SUB) slot->sub = in.sub;
+    if (present & P_REPO) memcpy(slot->repo, in.repo, sizeof(in.repo));
+    if (present & P_TOOL) memcpy(slot->tool, in.tool, sizeof(in.tool));
+    if (present & P_TST) slot->tst = in.tst;
+    if (present & P_SUM) memcpy(slot->sum, in.sum, sizeof(in.sum));
+    if (present & P_HN) memcpy(slot->hostName, in.hostName, sizeof(in.hostName));
+    if (present & P_Q) memcpy(slot->q, in.q, sizeof(in.q));
+    if (present & P_CTX) slot->ctx = in.ctx;
+  }
+  mdl.markSeen(slot);
+  return true;
+}
+
+bool Link::decodeAttention(const uint8_t* body, const size_t len) {
+  // Find the rid first so the request lands in its slot.
+  uint32_t rid = 0;
+  {
+    CborReader r(body, len);
+    size_t n;
+    if (!r.readMap(n)) return false;
+    for (size_t i = 0; i < n && rid == 0; ++i) {
+      uint64_t key;
+      if (!r.readUint(key)) return false;
+      if (key == 0) {
+        if (!readSmall(r, rid)) return false;
+      } else if (!r.skip()) {
+        return false;
+      }
+    }
+  }
+  if (rid == 0) return false;
+  Attention* a = mdl.addAttention(rid);
+  if (!a) {
+    changed();  // the overflow shows as a count
+    return false;
+  }
+  a->arrivedMs = now;
+  CborReader r(body, len);
+  size_t n;
+  r.readMap(n);
+  bool ok = true;
+  for (size_t i = 0; i < n && ok; ++i) {
+    uint64_t key, v;
+    if (!r.readUint(key)) {
+      ok = false;
+      break;
+    }
+    switch (key) {
+      case 0:
+        ok = r.skip();
+        break;
+      case 1:
+        ok = readSmall(r, a->sid);
+        break;
+      case 2:
+        ok = r.readUint(v);
+        a->kind = static_cast<uint8_t>(v);
+        break;
+      case 3:
+        ok = readTextInto(r, a->title, sizeof(a->title));
+        break;
+      case 4:
+        ok = readTextInto(r, a->text, sizeof(a->text));
+        break;
+      case 5: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          if (k < MAX_OPTS) {
+            ok = readTextInto(r, a->opts[k], sizeof(a->opts[k]));
+            if (ok) a->optCount = static_cast<uint8_t>(k + 1);
+          } else {
+            ok = r.skip();
+          }
+        }
+        break;
+      }
+      case 6: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          ok = r.readUint(v);
+          if (ok && v < 8) a->acts |= static_cast<uint8_t>(1u << v);
+        }
+        break;
+      }
+      case 7:
+        ok = readSmall(r, a->expUnix);
+        break;
+      case 8:
+        ok = r.readUint(v);
+        a->grantMask = static_cast<uint8_t>(v & 0x0F);
+        break;
+      case 9:
+        ok = readSmall(r, a->leftMs);
+        break;
+      case 11:
+        ok = readSmall(r, a->textLen);
+        break;
+      case 13:
+        ok = readTextInto(r, a->rule, sizeof(a->rule));
+        a->hasRule = ok && a->rule[0] != '\0';
+        break;
+      case 14:
+        ok = r.readUint(v);
+        a->ruleScope = static_cast<uint8_t>(v);
+        break;
+      case 15:
+        ok = r.readBool(a->ruleWide);
+        break;
+      case 16: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          if (k < MAX_QUESTIONS) {
+            ok = decodeQuestion(r, a->questions[k]);
+            if (ok) a->questionCount = static_cast<uint8_t>(k + 1);
+          } else {
+            ok = r.skip();
+          }
+        }
+        break;
+      }
+      default:
+        ok = r.skip();
+    }
+  }
+  // A rule this device could not keep whole would hash wrong: offer it only when intact.
+  if (a->hasRule && (a->ruleScope > AL_RULE_SCOPE_PROJECT || strlen(a->rule) >= sizeof(a->rule) - 1)) {
+    a->hasRule = false;
+  }
+  if (!ok || a->sid == 0) {
+    mdl.clearAttention(rid);
+    return false;
+  }
+  return true;
+}
+
+bool Link::decodeDetail(const uint8_t* body, const size_t len) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  uint32_t rid = 0, off = 0, total = 0;
+  const char* text = nullptr;
+  size_t textLen = 0;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    switch (key) {
+      case 0:
+        ok = readSmall(r, rid);
+        break;
+      case 2:
+        ok = r.readText(text, textLen);
+        break;
+      case 3:
+        ok = readSmall(r, off);
+        break;
+      case 4:
+        ok = readSmall(r, total);
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (!text || rid == 0 || rid != det.rid || det.done) return false;
+  if (off != det.len) {
+    det.failed = true;  // a chunk went missing
+    return true;
+  }
+  if (total) det.total = total;
+  const size_t room = DETAIL_MAX - det.len;
+  if (textLen > room) {
+    copyText(det.text + det.len, room + 1, text, textLen);
+    det.len = static_cast<uint32_t>(strlen(det.text));
+    det.done = true;
+    return true;
+  }
+  memcpy(det.text + det.len, text, textLen);
+  det.len += static_cast<uint32_t>(textLen);
+  det.text[det.len] = '\0';
+  if (det.total && det.len >= det.total) det.done = true;
+  return true;
+}
+
+bool Link::decodeResult(const uint8_t* body, const size_t len, const uint32_t re) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  CmdOutcome out;
+  out.id = re;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key, v;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    switch (key) {
+      case 0:
+        ok = r.readBool(out.ok);
+        break;
+      case 1:
+        ok = r.readUint(v);
+        out.err = static_cast<uint8_t>(v);
+        break;
+      case 2:
+        ok = readTextInto(r, out.msg, sizeof(out.msg));
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (re != 0 && re == detailCmdId) {
+    if (!out.ok && det.rid) det.failed = true;
+    if (out.ok && det.rid) det.done = true;
+    detailCmdId = 0;
+    return true;
+  }
+  outcome = out;
+  return true;
+}
+
+}  // namespace agentlink
