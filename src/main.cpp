@@ -55,6 +55,9 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -681,6 +684,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 void setup() {
   BoardConfig::holdPowerRails();
 
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::setupSerial();
+#endif
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
   // Development builds preserve reliable early CDC logs; release builds let
@@ -988,6 +994,94 @@ static bool parseSerialNumber(const char* start, const char* end, long& value) {
 }
 #endif
 
+// One text line from the USB serial console: the CMD: screenshot and test hooks.
+static void handleSerialLine(String& line, bool& remoteActed) {
+  (void)remoteActed;  // only the test hooks inject input
+  if (line.startsWith("CMD:")) {
+    String cmd = line.substring(4);
+    cmd.trim();
+    if (cmd == "SCREENSHOT") {
+      const uint32_t bufferSize = display.getBufferSize();
+      logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
+      uint8_t* buf = display.getFrameBuffer();
+      logSerial.write(buf, bufferSize);
+      logSerial.printf("SCREENSHOT_END\n");
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    } else if (cmd.startsWith("KEY ")) {
+      // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+      String key = cmd.substring(4);
+      key.trim();
+      key.toUpperCase();
+      const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                                  : key == "BACK"  ? RemoteButton::Back
+                                  : key == "HOME"  ? RemoteButton::Home
+                                  : key == "NEXT"  ? RemoteButton::Next
+                                  : key == "PREV"  ? RemoteButton::Previous
+                                                   : RemoteButton::None;
+      const bool accepted = mappedInputManager.injectRemoteClick(button);
+      remoteActed |= accepted;
+      logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
+    } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
+      // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+      long percent;
+      if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
+          percent <= 100) {
+        if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+        Frontlight.setOn(percent > 0);
+        logSerial.print("LIGHT_OK\n");
+      } else {
+        logSerial.print("LIGHT_ERR\n");
+      }
+    } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
+      // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+      // top left, held ms milliseconds (default: lifted on the next loop pass).
+      float fx = -1.0f;
+      float fy = -1.0f;
+      long holdMs = 0;
+      int afterX = 0, afterY = 0;
+      const char* args = cmd.c_str() + 3;
+      const char* end = cmd.c_str() + cmd.length();
+      if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
+          isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+          (args + afterY == end ||
+           (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+        // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+        float nx = fx;
+        float ny = fy;
+        switch (renderer.getOrientation()) {
+          case GfxRenderer::Portrait:
+            nx = fy;
+            ny = 1.0f - fx;
+            break;
+          case GfxRenderer::PortraitInverted:
+            nx = 1.0f - fy;
+            ny = fx;
+            break;
+          case GfxRenderer::LandscapeClockwise:
+            nx = 1.0f - fx;
+            ny = 1.0f - fy;
+            break;
+          default:
+            break;
+        }
+        logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+      } else {
+        logSerial.print("TAP_ERR\n");
+      }
+#endif
+    }
+  }
+}
+
+#if defined(CROSSPOINT_AGENTLINK)
+// AgentLink owns serial input while USB is up and hands text lines back here.
+static void onAgentLinkLine(const char* text, const size_t len, void* ctx) {
+  String line;
+  line.concat(text, len);
+  handleSerialLine(line, *static_cast<bool*>(ctx));
+}
+#endif
+
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
@@ -1059,82 +1153,14 @@ void loop() {
 
   // Handle incoming serial commands,
   // nb: we use logSerial from logging to avoid deprecation warnings
-  if (logSerial.available() > 0) {
-    String line = logSerial.readStringUntil('\n');
-    if (line.startsWith("CMD:")) {
-      String cmd = line.substring(4);
-      cmd.trim();
-      if (cmd == "SCREENSHOT") {
-        const uint32_t bufferSize = display.getBufferSize();
-        logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
-        uint8_t* buf = display.getFrameBuffer();
-        logSerial.write(buf, bufferSize);
-        logSerial.printf("SCREENSHOT_END\n");
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-      } else if (cmd.startsWith("KEY ")) {
-        // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
-        String key = cmd.substring(4);
-        key.trim();
-        key.toUpperCase();
-        const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
-                                    : key == "BACK"  ? RemoteButton::Back
-                                    : key == "HOME"  ? RemoteButton::Home
-                                    : key == "NEXT"  ? RemoteButton::Next
-                                    : key == "PREV"  ? RemoteButton::Previous
-                                                     : RemoteButton::None;
-        const bool accepted = mappedInputManager.injectRemoteClick(button);
-        remoteActed |= accepted;
-        logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
-      } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
-        // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
-        long percent;
-        if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
-            percent <= 100) {
-          if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
-          Frontlight.setOn(percent > 0);
-          logSerial.print("LIGHT_OK\n");
-        } else {
-          logSerial.print("LIGHT_ERR\n");
-        }
-      } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
-        // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
-        // top left, held ms milliseconds (default: lifted on the next loop pass).
-        float fx = -1.0f;
-        float fy = -1.0f;
-        long holdMs = 0;
-        int afterX = 0, afterY = 0;
-        const char* args = cmd.c_str() + 3;
-        const char* end = cmd.c_str() + cmd.length();
-        if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
-            isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
-            (args + afterY == end ||
-             (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
-          // Inverse of GfxRenderer::tapToLogical's orientation mapping.
-          float nx = fx;
-          float ny = fy;
-          switch (renderer.getOrientation()) {
-            case GfxRenderer::Portrait:
-              nx = fy;
-              ny = 1.0f - fx;
-              break;
-            case GfxRenderer::PortraitInverted:
-              nx = 1.0f - fy;
-              ny = fx;
-              break;
-            case GfxRenderer::LandscapeClockwise:
-              nx = 1.0f - fx;
-              ny = 1.0f - fy;
-              break;
-            default:
-              break;
-          }
-          logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
-        } else {
-          logSerial.print("TAP_ERR\n");
-        }
+#if defined(CROSSPOINT_AGENTLINK)
+  const bool agentlinkOwnsSerial = agentlinksvc::tick(gpio.isUsbConnected(), &onAgentLinkLine, &remoteActed);
+#else
+  constexpr bool agentlinkOwnsSerial = false;
 #endif
-      }
-    }
+  if (!agentlinkOwnsSerial && logSerial.available() > 0) {
+    String line = logSerial.readStringUntil('\n');
+    handleSerialLine(line, remoteActed);
   }
 
   // Check for any user activity (button press or release) or active background work
