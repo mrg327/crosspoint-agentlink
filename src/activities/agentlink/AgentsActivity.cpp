@@ -91,13 +91,12 @@ void AgentsActivity::scan(const bool store) {
   } else {
     snprintf(statusBuf, sizeof(statusBuf), "%s", tr(STR_AGENTS_SEARCHING));
   }
-  // Urgent: the link state (in the status) and which requests wait.
+  // Urgent: the link state (in the status), which requests wait, and (below) which rows show "!".
   urgent.add(statusBuf);
   if (link) {
     const agentlink::Model& m = link->model();
     for (size_t i = 0; i < m.attentionCount(); ++i) urgent.add(m.attention(i).rid);
   }
-  all.add(urgent.value());
 
   const bool linked = link && link->state() == agentlink::LinkState::Linked;
   const char* emptyLabel = linked ? tr(STR_AGENTS_NO_SESSIONS) : nullptr;  // nullptr: the status
@@ -123,6 +122,9 @@ void AgentsActivity::scan(const bool store) {
       snprintf(subtitle, sizeof(subtitleBuf), "%s%s%s%s%s", agentName(s.agent), detail[0] ? " \xC2\xB7 " : "", detail,
                s.hostName[0] ? " @" : "", s.hostName);
       const freeink::Icon& glyph = glyphFor(s, waiting);
+      // A "!" row asks for the user, so it appearing or going (state change, session gone) is
+      // urgent like a request: a stale "!" would read as something still waiting.
+      if (&glyph == &agent_glyph_wait) urgent.add(s.sid);
       all.add(label);
       all.add(subtitle);
       const uintptr_t glyphId = reinterpret_cast<uintptr_t>(&glyph);
@@ -142,6 +144,7 @@ void AgentsActivity::scan(const bool store) {
     }
   }
   all.add(emptyLabel ? emptyLabel : statusBuf);
+  all.add(urgent.value());
   wantUrgent = urgent.value();
   wantAll = all.value();
   if (!store) return;

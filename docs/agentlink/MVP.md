@@ -118,7 +118,8 @@ still sleeps:
 - **Screens.** Each screen hashes what it would draw (FNV-1a, `agentlink::Fnv`) in two parts and
   `agentlink::RepaintGate` decides:
   - on their own, at once (at most one repaint every 3 s in a burst): a request appearing or clearing, the link
-    state (unplugged, waiting for agentlinkd, linked: the header), and on a session screen its
+    state (unplugged, waiting for agentlinkd, linked: the header), a row's `!` glyph appearing or
+    going (a session asking for input, or ending while it showed `!`), and on a session screen its
     request, its full text arriving and the reply to a command;
   - never on their own: everything else (state glyphs, summaries, questions, row order). It shows
     with the next repaint from the line above or a button press.
