@@ -192,6 +192,7 @@ says, with the StopWatch's service, so the daemon's generic BLE transport serves
 | `tx` (reader notifies) | `a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1` |
 | Fragments | `FIRST`/`LAST`/seq header, MTU 247 asked for (the reader also starts the exchange on connect), fragments up to MTU − 3 of the live MTU |
 | Security | LE Secure Connections, MITM, bonded; passkey shown on the reader (display only) |
+| Connection parameters | 15–30 ms interval, latency 0, 4 s supervision timeout; asked 1 s after the link is encrypted, and not at all when the live ones already meet them (asked at connect, the update collided with a bonded PC's encryption start: MIC failure, `0x23d`) |
 | hello | the USB one, same `uid` (Wi-Fi MAC + two zero bytes): one device whichever transport |
 
 Nothing goes either way until the link is encrypted with an authenticated key: the stack refuses
@@ -233,6 +234,7 @@ Log lines (`ALINK`): `transport usb -> ble (mode auto, usb host 0)`, `link up tr
 AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `ble connect (handle h,
 reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`, `ble mtu m` (each MTU
 exchange; `ready` can come before it),
+`ble params: interval i ms, latency l, timeout t ms` (at connect and each update), `ble params asked: …`,
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
 `pair ok|failed`, `pair cancelled: advertising paused 30 s`.
 

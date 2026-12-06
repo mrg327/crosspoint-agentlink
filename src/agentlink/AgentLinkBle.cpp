@@ -38,11 +38,15 @@ constexpr uint32_t CANCEL_PAUSE_MS = 30000;
 constexpr uint32_t NOTIFY_RETRY_MS = 10;
 constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
 constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
-// Connection parameters asked of the central once connected: 15-30 ms interval, no latency, and a 4 s
-// supervision timeout (BlueZ's default is 420 ms, which a busy 2.4 GHz desk drops as 0x208).
+// Connection parameters asked of the central: 15-30 ms interval, no latency, and a 4 s supervision
+// timeout (BlueZ's default is 420 ms, which a busy 2.4 GHz desk drops as 0x208). Asked only once the
+// link is encrypted, PARAMS_DELAY_MS later: asked at connect, the update ran into a bonded central's
+// encryption start (an LL procedure collision) and the link dropped with a MIC failure (0x23d).
+// Not asked when the live parameters already meet them (BlueZ remembers them for a bonded peer).
 constexpr uint16_t CONN_ITVL_MIN = 12, CONN_ITVL_MAX = 24;  // 1.25 ms units
 constexpr uint16_t CONN_LATENCY = 0;
 constexpr uint16_t CONN_TIMEOUT = 400;  // 10 ms units
+constexpr uint32_t PARAMS_DELAY_MS = 1000;
 // A pairing that fails this soon after the passkey was shown had nobody typing it (a central with no
 // pairing agent fails in ~100 ms): further pairings are refused for a while, doubling, so one cannot
 // pop the passkey screen over a book every few seconds. A person cancelling on the PC takes longer,
@@ -82,6 +86,9 @@ std::atomic<uint16_t> paramItvl{0};
 std::atomic<uint16_t> paramLatency{0};
 std::atomic<uint16_t> paramTimeout{0};
 std::atomic<uint32_t> paramSeq{0};
+// Set by the host task when the link becomes encrypted; tick() asks for the parameters after it.
+std::atomic<bool> paramsDue{false};
+std::atomic<uint32_t> secureAtMs{0};
 std::atomic<uint32_t> disconnects{0};
 std::atomic<int> lastReason{0};
 std::atomic<bool> lost{false};
@@ -148,6 +155,7 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     subscribed.store(false);
     secure.store(false);
     mtuNow.store(BLE_ATT_MTU_DFLT);
+    paramsDue.store(false);
     connects.fetch_add(1);
     // The link setup the StopWatch does: 2M PHY, long link-layer packets.
     s->updatePhy(h, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
@@ -157,7 +165,6 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     // asked first; either way onMTUChange reports the result.
     ble_gattc_exchange_mtu(h, nullptr, nullptr);
     noteParams(info);
-    s->updateConnParams(h, CONN_ITVL_MIN, CONN_ITVL_MAX, CONN_LATENCY, CONN_TIMEOUT);
     // Ask the central to encrypt: pairing with the reader's passkey the first time, the bond after
     // that (a Security Request; a write without response cannot ask for it).
     NimBLEDevice::startSecurity(h);
@@ -169,6 +176,7 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     subscribed.store(false);
     secure.store(false);
     mtuNow.store(BLE_ATT_MTU_DFLT);
+    paramsDue.store(false);
     lastReason.store(reason);
     endPairing(false);
     if (rasm) rasm->reset();
@@ -212,6 +220,8 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     if (ok) {
       lastPeer = *info.getIdAddress().getBase();
       lastPeerValid.store(true);
+      secureAtMs.store(millis());
+      paramsDue.store(true);
     } else if (server) {
       // Just Works or a failed pairing: the reader serves only an authenticated link
       // (protocol/transport/ble.md, Security); free the one connection for a central that can.
@@ -281,6 +291,7 @@ void resetState() {
   mtuNow.store(BLE_ATT_MTU_DFLT);
   seenMtu = BLE_ATT_MTU_DFLT;
   pairActive.store(false);
+  paramsDue.store(false);
   pairEnd.store(static_cast<uint8_t>(PairEnd::None));
   lost.store(false);
   refuse.store(false);
@@ -443,6 +454,18 @@ void tick(const uint32_t nowMs) {
       everReady = true;
       LOG_INF("ALINK", "ble ready: subscribed, encrypted (mtu %u)",
               static_cast<unsigned>(server ? server->getPeerMTU(conn.load()) : 0));
+    }
+  }
+  // The connection parameters, once the link has been encrypted for PARAMS_DELAY_MS.
+  if (paramsDue.load() && secure.load() && nowMs - secureAtMs.load() >= PARAMS_DELAY_MS) {
+    paramsDue.store(false);
+    const uint16_t itvl = paramItvl.load();
+    const bool good = itvl >= CONN_ITVL_MIN && itvl <= CONN_ITVL_MAX && paramLatency.load() == CONN_LATENCY &&
+                      paramTimeout.load() >= CONN_TIMEOUT;
+    const uint16_t h = conn.load();
+    if (!good && h != NO_CONN && server) {
+      server->updateConnParams(h, CONN_ITVL_MIN, CONN_ITVL_MAX, CONN_LATENCY, CONN_TIMEOUT);
+      LOG_INF("ALINK", "ble params asked: interval 15-30 ms, timeout %u ms", CONN_TIMEOUT * 10u);
     }
   }
   // The exchange can end before or after ready; send() reads the live value either way.
