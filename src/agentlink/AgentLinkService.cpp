@@ -10,10 +10,27 @@
 #include <esp_mac.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+#include <BlePageTurner.h>
+#include <HalPowerManager.h>
+#include <WiFi.h>
+
+#include "../../lib/BlePageTurner/src/RadioPolicy.h"
+#include "AgentLinkBle.h"
+#endif
+
+#ifndef CROSSPOINT_AGENTLINK_TRANSPORT
+#define CROSSPOINT_AGENTLINK_TRANSPORT 0  // agentlink::TransportMode::Auto
+#endif
+
 namespace agentlinksvc {
+
+using agentlink::Transport;
+using agentlink::TransportMode;
 
 namespace {
 // The USB RX queue must hold the largest frame (4115 bytes encoded) plus what follows it while the
@@ -22,11 +39,35 @@ constexpr size_t RX_QUEUE_BYTES = 6144;
 constexpr unsigned long ALLOC_RETRY_MS = 10000;
 // A host that stops sending SOF for this long is gone; shorter gaps are the SOF watchdog flapping.
 constexpr unsigned long HOST_GONE_MS = 2000;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+constexpr bool BLE_COMPILED = true;
+// A refused or failed radio start waits this long before the next try.
+constexpr unsigned long BLE_RETRY_MS = 10000;
+#else
+constexpr bool BLE_COMPILED = false;
+#endif
 
+// One link on one transport. Both ports are a pointer or two, so the bundle holds both and the
+// link uses the one it was made for.
 struct Bundle {
-  agentlink::UsbPort port;
+  agentlink::UsbPort usb;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  agentlinkble::BlePort ble;
+#endif
+  Transport via;
   agentlink::Link link;
-  Bundle(HWCDC& serial, const agentlink::LinkConfig& cfg) : port(serial), link(port, cfg) {}
+  Bundle(HWCDC& serial, const Transport t, const agentlink::LinkConfig& cfg)
+      : usb(serial), via(t), link(portFor(t), cfg) {}
+
+ private:
+  // The ports are members declared before `link`, so they exist when the link takes one.
+  agentlink::LinkPort& portFor(const Transport t) {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+    if (t == Transport::Ble) return ble;
+#endif
+    (void)t;
+    return usb;
+  }
 };
 
 std::unique_ptr<Bundle> bundle;
@@ -34,6 +75,77 @@ std::atomic<uint8_t> waiting{0};
 unsigned long lastAllocFail = 0;
 bool allocFailed = false;
 bool stopped = false;
+bool sleeping = false;
+TransportMode currentMode = static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRANSPORT);
+Transport chosen = Transport::None;
+char lastHost[33] = {};
+
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+// The page turner asked for the radio (its start task, releaseRadio()); and whether agentlink holds
+// it. Sequentially consistent: either the start task sees bleOwned and waits, or the main loop sees
+// the page turner starting before it brings its own stack up.
+std::atomic<bool> turnerWants{false};
+std::atomic<bool> bleOwned{false};
+unsigned long bleRetryAt = 0;
+bool bleRetryArmed = false;
+
+bool pageTurnerBusy() {
+  const bleturner::Status st = bleturner::status();
+  return st.running || st.starting || st.stopping;
+}
+
+bool heapFitsRadio() {
+  const auto heap = HalMemory::getInternalHeap();
+  const bleturner::Profile& p = bleturner::activeProfile();
+  return heap.freeBytes >= p.startFreeBytes && heap.largestBlockBytes >= p.minimumLargest;
+}
+
+void stopBle(const char* why) {
+  if (!agentlinkble::running()) return;
+  agentlinkble::end();
+  bleOwned.store(false);
+  const auto heap = HalMemory::getInternalHeap();
+  LOG_INF("ALINK", "ble off (%s): heap free %zu", why, heap.freeBytes);
+}
+
+void deferBle(const unsigned long now) {
+  bleRetryArmed = true;
+  bleRetryAt = now + BLE_RETRY_MS;
+}
+
+// Whether the radio may come up now: not inside the wait after a refusal, and room in the heap for
+// the stack plus what the reader needs beside it (the page turner's RadioPolicy profile).
+bool bleStartable(const unsigned long now) {
+  if (bleRetryArmed && static_cast<long>(now - bleRetryAt) < 0) return false;
+  bleRetryArmed = false;
+  if (heapFitsRadio()) return true;
+  const auto heap = HalMemory::getInternalHeap();
+  LOG_INF("ALINK", "ble deferred: heap free %zu, largest %zu", heap.freeBytes, heap.largestBlockBytes);
+  deferBle(now);
+  return false;
+}
+
+void startBle(const unsigned long now) {
+  // Claim first, then look again: a page turner start that passed releaseRadio() before the claim
+  // is already "starting" here.
+  bleOwned.store(true);
+  if (turnerWants.load() || pageTurnerBusy()) {
+    bleOwned.store(false);
+    return;
+  }
+  powerManager.setPowerSaving(false);  // the radio needs a steady clock
+  const auto before = HalMemory::getInternalHeap();
+  if (!agentlinkble::begin()) {
+    bleOwned.store(false);
+    deferBle(now);
+    LOG_ERR("ALINK", "ble start failed: heap free %zu, largest %zu", before.freeBytes, before.largestBlockBytes);
+    return;
+  }
+  const auto after = HalMemory::getInternalHeap();
+  LOG_INF("ALINK", "ble on as %s: heap free %zu -> %zu, largest %zu", agentlinkble::name(), before.freeBytes,
+          after.freeBytes, after.largestBlockBytes);
+}
+#endif
 
 // Whether a USB host is there to talk to. The C3 boards have a USB detect line. S3 boards may
 // not (the X4 Pro infers USB from the charger, which reads "unplugged" once the battery is full),
@@ -56,16 +168,19 @@ bool hostPresent(const bool usbPower) {
 
 void freeLink(const char* why) {
   if (!bundle) return;
+  const Transport via = bundle->via;
   bundle.reset();
   waiting.store(0);
   LOG_INF("ALINK", "%s: link freed", why);
+  LOG_INF("ALINK", "link down transport %s (%s)", agentlink::transportName(via), why);
 }
 
 agentlink::LinkConfig makeConfig() {
   agentlink::LinkConfig cfg;
   cfg.board = BoardConfig::ACTIVE.name;
   cfg.fw = CROSSPOINT_VERSION;
-  // uid: the factory MAC (6 bytes) then two zero bytes; status shows it as hex.
+  // uid: the factory MAC (6 bytes) then two zero bytes; status shows it as hex. The same on USB and
+  // BLE, so the daemon sees one device whichever transport it uses.
   uint8_t mac[6] = {};
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   memcpy(cfg.uid, mac, sizeof(mac));
@@ -76,46 +191,182 @@ agentlink::LinkConfig makeConfig() {
   cfg.battery = true;
   return cfg;
 }
+
+void allocLink(const Transport via) {
+  if (allocFailed && millis() - lastAllocFail < ALLOC_RETRY_MS) return;
+  bundle = makeUniqueNoThrow<Bundle>(logSerial, via, makeConfig());
+  if (!bundle) {
+    LOG_ERR("ALINK", "OOM: link (%u bytes)", static_cast<unsigned>(sizeof(Bundle)));
+    allocFailed = true;
+    lastAllocFail = millis();
+    return;
+  }
+  allocFailed = false;
+  const auto heap = HalMemory::getInternalHeap();
+  if (via == Transport::Usb) {
+    LOG_INF("ALINK", "USB up: link %u bytes, heap free %zu, largest %zu", static_cast<unsigned>(sizeof(Bundle)),
+            heap.freeBytes, heap.largestBlockBytes);
+  }
+  LOG_INF("ALINK", "link up transport %s: link %u bytes, heap free %zu, largest %zu", agentlink::transportName(via),
+          static_cast<unsigned>(sizeof(Bundle)), heap.freeBytes, heap.largestBlockBytes);
+}
+
+const char* modeName(const TransportMode m) {
+  return m == TransportMode::Usb ? "usb" : m == TransportMode::Ble ? "ble" : "auto";
+}
 }  // namespace
 
 void setupSerial() { logSerial.setRxBufferSize(RX_QUEUE_BYTES); }
 
 bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
-  if (stopped) return false;
-  if (!hostPresent(usbPower)) {
-    freeLink("USB gone");
-    allocFailed = false;
-    return false;
+  const unsigned long now = millis();
+  agentlink::TransportInputs in;
+  in.mode = currentMode;
+  in.stopped = stopped;
+  in.usbHost = hostPresent(usbPower);
+  in.bleCompiled = BLE_COMPILED;
+  in.sleeping = sleeping;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  in.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+  const bool turnerBusy = pageTurnerBusy();
+  // A start still in flight asks again on each of its waits; an old request goes once it is done.
+  if (!turnerBusy) turnerWants.store(false);
+  in.pageTurner = turnerBusy || turnerWants.load();
+  in.bleUp = agentlinkble::running();
+  if (!in.bleUp) {
+    // The heap is looked at only when BLE would be chosen, and then at most every BLE_RETRY_MS.
+    in.heapFits = true;
+    if (agentlink::pickTransport(in) == Transport::Ble) in.heapFits = bleStartable(now);
   }
-  if (!bundle) {
-    if (allocFailed && millis() - lastAllocFail < ALLOC_RETRY_MS) return false;
-    bundle = makeUniqueNoThrow<Bundle>(logSerial, makeConfig());
-    if (!bundle) {
-      LOG_ERR("ALINK", "OOM: link (%u bytes)", static_cast<unsigned>(sizeof(Bundle)));
-      allocFailed = true;
-      lastAllocFail = millis();
-      return false;
+#endif
+  const Transport want = agentlink::pickTransport(in);
+  if (want != chosen) {
+    LOG_INF("ALINK", "transport %s -> %s (mode %s, usb host %d)", agentlink::transportName(chosen),
+            agentlink::transportName(want), modeName(currentMode), in.usbHost ? 1 : 0);
+    chosen = want;
+    allocFailed = false;
+  }
+
+  // One link at a time: drop the one on the wrong transport before anything else.
+  if (bundle && bundle->via != want) {
+    freeLink(bundle->via == Transport::Usb && !in.usbHost ? "USB gone" : "transport change");
+  }
+
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  if (want != Transport::Ble) {
+    stopBle(in.wifiOn ? "wifi" : in.pageTurner ? "page turner" : want == Transport::Usb ? "usb" : "off");
+  } else if (!agentlinkble::running()) {
+    startBle(now);
+  }
+  if (agentlinkble::running()) {
+    agentlinkble::tick(now);
+    if (want == Transport::Ble) {
+      if (bundle && !agentlinkble::ready()) freeLink("BLE central gone");
+      if (!bundle && agentlinkble::ready()) allocLink(Transport::Ble);
     }
-    allocFailed = false;
-    const auto heap = HalMemory::getInternalHeap();
-    LOG_INF("ALINK", "USB up: link %u bytes, heap free %zu, largest %zu", static_cast<unsigned>(sizeof(Bundle)),
-            heap.freeBytes, heap.largestBlockBytes);
   }
-  bundle->link.setLineHandler(lineFn, lineCtx);
+#else
+  (void)now;
+#endif
+
+  if (want == Transport::Usb && !bundle) allocLink(Transport::Usb);
+  if (!bundle) return false;
+
+  if (bundle->via == Transport::Usb) bundle->link.setLineHandler(lineFn, lineCtx);
   bundle->link.tick(millis());
   const size_t n = bundle->link.model().waitingCount();
   waiting.store(static_cast<uint8_t>(n > 255 ? 255 : n));
-  return true;
+  if (bundle->link.hostName()[0]) snprintf(lastHost, sizeof(lastHost), "%s", bundle->link.hostName());
+  // USB: the link owns serial input. BLE: the main loop keeps reading CMD: lines itself.
+  return bundle->via == Transport::Usb;
 }
 
 void stop() {
   stopped = true;
   freeLink("USB Drive");
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  stopBle("USB Drive");
+#endif
+}
+
+void beforeSleep() {
+  sleeping = true;
+  freeLink("sleep");
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  stopBle("sleep");
+#endif
 }
 
 agentlink::Link* link() { return bundle ? &bundle->link : nullptr; }
 
+Transport transport() { return bundle ? bundle->via : Transport::None; }
+
 uint8_t waitingCount() { return waiting.load(); }
+
+void setMode(const TransportMode m) {
+  if (m == currentMode) return;
+  currentMode = m;
+  LOG_INF("ALINK", "transport mode %s", modeName(m));
+}
+
+TransportMode mode() { return currentMode; }
+
+void describe(char* out, const size_t cap) {
+  const agentlink::Link* l = link();
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  snprintf(out, cap, "mode %s transport %s linked %d ble %s%s reconnects %u host %s", modeName(currentMode),
+           agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
+           agentlinkble::running() ? agentlinkble::name() : "off", agentlinkble::ready() ? " ready" : "",
+           static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-");
+#else
+  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s", modeName(currentMode),
+           agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
+           lastHost[0] ? lastHost : "-");
+#endif
+}
+
+bool holdsCpu() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return agentlinkble::running();
+#else
+  return false;
+#endif
+}
+
+bool releaseRadio() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  turnerWants.store(true);
+  return !bleOwned.load();
+#else
+  return true;
+#endif
+}
+
+Pairing pairing() {
+  Pairing p;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  const agentlinkble::Pairing b = agentlinkble::pairing();
+  p.active = b.active;
+  p.passkey = b.passkey;
+  p.seq = b.seq;
+#endif
+  p.host = lastHost;
+  return p;
+}
+
+void cancelPairing() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  agentlinkble::cancelPairing();
+#endif
+}
+
+bool forgetPeer() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return agentlinkble::forgetPeer();
+#else
+  return false;
+#endif
+}
 
 }  // namespace agentlinksvc
 #endif

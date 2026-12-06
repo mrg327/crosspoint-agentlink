@@ -57,6 +57,9 @@
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #if defined(CROSSPOINT_AGENTLINK)
 #include "agentlink/AgentLinkService.h"
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+#include "activities/agentlink/AgentPairActivity.h"
+#endif
 #endif
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -285,6 +288,10 @@ bleturner::Heap heap() {
 // Runs on the radio's start task. Only TRIES the render lock: the render task can hold it through a
 // chapter build that is waiting for this very radio.
 bool releaseCaches() {
+#if defined(CROSSPOINT_AGENTLINK)
+  // AgentLink's BLE link gives the radio back first; the main loop stops it on its next pass.
+  if (!agentlinksvc::releaseRadio()) return false;
+#endif
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return false;
   fontCacheManager.releaseSdFontCaches();
@@ -594,6 +601,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::beforeSleep();  // no link, and no radio, while the reader sleeps
+#endif
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
@@ -1068,6 +1078,29 @@ static void handleSerialLine(String& line, bool& remoteActed) {
       } else {
         logSerial.print("TAP_ERR\n");
       }
+#if defined(CROSSPOINT_AGENTLINK)
+    } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
+      // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
+      // CMD:ALINK STATUS: one status line; CMD:ALINK UNPAIR: forget the last paired PC's bond.
+      String arg = cmd.substring(5);
+      arg.trim();
+      arg.toUpperCase();
+      bool ok = true;
+      if (arg == "USB") {
+        agentlinksvc::setMode(agentlink::TransportMode::Usb);
+      } else if (arg == "BLE") {
+        agentlinksvc::setMode(agentlink::TransportMode::Ble);
+      } else if (arg == "AUTO") {
+        agentlinksvc::setMode(agentlink::TransportMode::Auto);
+      } else if (arg == "UNPAIR") {
+        ok = agentlinksvc::forgetPeer();
+      } else if (arg != "STATUS") {
+        ok = false;
+      }
+      char status[160];
+      agentlinksvc::describe(status, sizeof(status));
+      logSerial.printf("%s %s\n", ok ? "ALINK_OK" : "ALINK_ERR", status);
+#endif
 #endif
     }
   }
@@ -1158,6 +1191,9 @@ void loop() {
   // nb: we use logSerial from logging to avoid deprecation warnings
 #if defined(CROSSPOINT_AGENTLINK)
   const bool agentlinkOwnsSerial = agentlinksvc::tick(gpio.isUsbConnected(), &onAgentLinkLine, &remoteActed);
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  AgentPairActivity::showIfPairing(renderer, mappedInputManager);
+#endif
 #else
   constexpr bool agentlinkOwnsSerial = false;
 #endif
@@ -1322,7 +1358,12 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+#if defined(CROSSPOINT_AGENTLINK)
+    const bool radioHoldsCpu = pageturner::holdsCpu.load() || agentlinksvc::holdsCpu();
+#else
+    const bool radioHoldsCpu = pageturner::holdsCpu.load();
+#endif
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !radioHoldsCpu) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       // Sleep in short slices and wake the poll as soon as a button contact closes.

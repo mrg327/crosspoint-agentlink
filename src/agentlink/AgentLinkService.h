@@ -2,32 +2,62 @@
 
 #if defined(CROSSPOINT_AGENTLINK)
 #include <AgentLink/Link.h>
+#include <AgentLink/Transport.h>
 
 #include <cstddef>
 #include <cstdint>
 
-// The AgentLink desk link over USB Serial/JTAG. It exists only while USB is connected: plugging in
-// allocates the link (~16 KB), unplugging frees it, so an unplugged reader pays nothing but a
-// connection check per loop pass. Everything here runs on the main loop task except
-// waitingCount(), which the render task reads for the request glyphs.
+// The AgentLink desk link over USB Serial/JTAG or, on builds with CROSSPOINT_AGENTLINK_BLE, over
+// BLE. USB while a USB host is there, BLE otherwise (agentlink::pickTransport). The link exists
+// only while its transport is up: a USB host, or a paired BLE central subscribed to tx. Taking it
+// allocates the link (~16 KB), losing it frees it. One link at a time; the screens see nullptr
+// between two. Everything here runs on the main loop task except waitingCount(), which the render
+// task reads, and releaseRadio(), which the page turner's start task calls.
 namespace agentlinksvc {
 
 // Before Serial.begin(): room in the USB RX queue for a whole snapshot frame.
 void setupSerial();
 
-// Once per main loop pass. While the link exists it owns serial input and hands text lines (the
+// Once per main loop pass. While the USB link exists it owns serial input and hands text lines (the
 // CMD: test hooks) to `lineFn`; returns whether it did, so the caller skips its own serial read.
 // `usbPower` is the board's USB detect; S3 boards ignore it and watch the USB host instead.
 bool tick(bool usbPower, agentlink::Link::LineFn lineFn, void* lineCtx);
 
-// USB Drive took the USB PHY: free the link and stay off until the reboot that ends USB Drive.
+// USB Drive took the USB PHY: free the link (and the radio) until the reboot that ends USB Drive.
 void stop();
+// On the way to deep sleep: no radio while the reader sleeps.
+void beforeSleep();
 
-// nullptr while unplugged (or after an allocation failure).
+// nullptr while no transport is up (or after an allocation failure).
 agentlink::Link* link();
+agentlink::Transport transport();
 
 // Requests waiting on the PC; safe from any task.
 uint8_t waitingCount();
+
+// The transport rule: auto (the build default, CROSSPOINT_AGENTLINK_TRANSPORT) or forced by the
+// CMD:ALINK test hook.
+void setMode(agentlink::TransportMode mode);
+agentlink::TransportMode mode();
+// One status line for CMD:ALINK STATUS.
+void describe(char* out, size_t cap);
+
+// The agentlink radio is up: the CPU stays at full speed (as for the page turner's radio).
+bool holdsCpu();
+// The page turner's start task, right before its stack comes up: asks agentlink BLE to give the
+// radio back. True once it has (or never had it).
+bool releaseRadio();
+
+struct Pairing {
+  bool active = false;
+  uint32_t passkey = 0;
+  uint32_t seq = 0;
+  const char* host = "";  // the last PC linked since boot, if any
+};
+Pairing pairing();
+void cancelPairing();
+// Forgets the last paired PC's bond (CMD:ALINK UNPAIR).
+bool forgetPeer();
 
 }  // namespace agentlinksvc
 #endif

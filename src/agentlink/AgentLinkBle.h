@@ -1,0 +1,60 @@
+#pragma once
+
+#if defined(CROSSPOINT_AGENTLINK) && defined(CROSSPOINT_AGENTLINK_BLE)
+#include <AgentLink/Link.h>
+
+#include <cstddef>
+#include <cstdint>
+
+// The AgentLink GATT peripheral (core protocol/transport/ble.md) over NimBLE-Arduino: service
+// a9e1f000-…, rx a9e1f001 (write without response), tx a9e1f002 (notify), advertised as
+// "AgentLink-XXXX" with the service UUID. LE Secure Connections with the passkey on the reader,
+// bonded; nothing goes either way until the link is encrypted and authenticated.
+//
+// Everything here runs on the main loop task. NimBLE's callbacks run on its host task and only
+// touch atomics and the message ring (under a mutex).
+namespace agentlinkble {
+
+// Starts the stack, the GATT server and advertising. Blocks until the controller syncs (a few
+// hundred ms). False when the stack or the buffers could not be had.
+bool begin();
+// Stops the stack and frees its memory; the bonds stay in NVS.
+void end();
+bool running();
+// Advertising (fast for 30 s after a start or a disconnect, then slow) and the event log.
+void tick(uint32_t nowMs);
+
+// A central is connected, subscribed to tx, and the link is encrypted with an authenticated key.
+bool ready();
+// One whole message, cut into fragments of the connection's MTU. Waits up to 1 s for room.
+bool send(const uint8_t* msg, size_t len);
+// The oldest whole message received, or 0.
+size_t readMessage(uint8_t* buf, size_t cap);
+// Whether a message was lost (broken reassembly, full queue) since the last call.
+bool takeLoss();
+
+struct Pairing {
+  bool active = false;
+  uint32_t passkey = 0;
+  uint32_t seq = 0;  // bumped by each new passkey
+};
+Pairing pairing();
+// Back on the pairing screen: drop the central and pause advertising for 30 s.
+void cancelPairing();
+// Forgets the bond of the last paired PC (test hook).
+bool forgetPeer();
+
+const char* name();
+uint32_t reconnects();
+
+// The link's port over this peripheral: whole envelopes, no COBS.
+class BlePort final : public agentlink::LinkPort {
+ public:
+  size_t read(uint8_t* buf, size_t cap) override { return readMessage(buf, cap); }
+  void write(const uint8_t* data, size_t len) override { send(data, len); }
+  bool messageFramed() const override { return true; }
+  bool takeLoss() override { return agentlinkble::takeLoss(); }
+};
+
+}  // namespace agentlinkble
+#endif

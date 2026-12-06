@@ -1,0 +1,437 @@
+#if defined(CROSSPOINT_AGENTLINK) && defined(CROSSPOINT_AGENTLINK_BLE)
+#include "AgentLinkBle.h"
+
+#include <AgentLink/BleFrag.h>
+#include <Arduino.h>
+#include <Logging.h>
+#include <NimBLEDevice.h>
+#include <esp_heap_caps.h>
+#include <esp_mac.h>
+#include <esp_random.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+
+namespace agentlinkble {
+
+namespace {
+// Core's agentlink service (protocol/transport/ble.md), the same as the StopWatch's, so the
+// daemon's generic BLE transport finds the reader by UUID or by the "AgentLink-" name prefix.
+constexpr const char* SVC_UUID = "a9e1f000-7c3b-4d52-9e18-b06a35c4d2f1";
+constexpr const char* RX_UUID = "a9e1f001-7c3b-4d52-9e18-b06a35c4d2f1";
+constexpr const char* TX_UUID = "a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1";
+// 247 + 4 (L2CAP) = 251: one ATT packet per long link-layer packet (the StopWatch's choice).
+constexpr uint16_t PREFERRED_MTU = 247;
+constexpr uint16_t DATA_LEN_OCTETS = 251;
+// Received whole messages wait here for the main loop: two snapshots' worth.
+constexpr size_t RING_BYTES = 8192;
+// Advertising: every 100-150 ms for 30 s after a start or a disconnect, so a daemon finds the
+// reader at once; then every 1-1.5 s (0.625 ms units).
+constexpr uint32_t FAST_ADV_MS = 30000;
+constexpr uint16_t FAST_ADV_MIN = 160, FAST_ADV_MAX = 240;
+constexpr uint16_t SLOW_ADV_MIN = 1600, SLOW_ADV_MAX = 2400;
+constexpr uint32_t CANCEL_PAUSE_MS = 30000;
+constexpr uint32_t NOTIFY_RETRY_MS = 10;
+constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
+constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
+
+enum class PairEnd : uint8_t { None, Ok, Failed };
+
+char devName[16] = {};
+bool up = false;
+NimBLEServer* server = nullptr;
+NimBLECharacteristic* txChr = nullptr;
+
+// Written by the host task, read by the main loop.
+std::atomic<uint16_t> conn{NO_CONN};
+std::atomic<bool> subscribed{false};
+std::atomic<bool> secure{false};
+std::atomic<bool> pairActive{false};
+std::atomic<uint32_t> passkey{0};
+std::atomic<uint32_t> pairSeq{0};
+std::atomic<uint8_t> pairEnd{static_cast<uint8_t>(PairEnd::None)};
+std::atomic<uint32_t> connects{0};
+std::atomic<uint32_t> disconnects{0};
+std::atomic<int> lastReason{0};
+std::atomic<bool> lost{false};
+std::atomic<bool> refuse{false};  // pairing cancelled: drop the central that asks again
+ble_addr_t lastPeer{};            // the last paired PC (host task writes, test hook reads)
+std::atomic<bool> lastPeerValid{false};
+
+// Host task only: the message being reassembled.
+uint8_t* rasmBuf = nullptr;
+agentlink::FragAssembler rasmObj{nullptr, 0};
+agentlink::FragAssembler* rasm = nullptr;
+uint32_t rasmDrops = 0;
+
+// Shared: whole messages for the main loop.
+SemaphoreHandle_t ringLock = nullptr;
+uint8_t* ringBuf = nullptr;
+agentlink::MsgRing ringObj{nullptr, 0};
+agentlink::MsgRing* ring = nullptr;
+
+// Main loop only.
+bool advertising = false;
+bool advFast = false;
+uint32_t fastUntil = 0;
+uint32_t pausedUntil = 0;
+uint32_t seenConnects = 0;
+uint32_t seenDisconnects = 0;
+bool seenReady = false;
+bool seenPairActive = false;
+uint32_t reconnectCount = 0;
+bool everReady = false;
+
+void* bigAlloc(const size_t n) {
+  // PSRAM where there is some: internal RAM is what the controller needs.
+  void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+}
+
+void endPairing(const bool ok) {
+  if (pairActive.exchange(false)) pairEnd.store(static_cast<uint8_t>(ok ? PairEnd::Ok : PairEnd::Failed));
+}
+
+class ServerCallbacks final : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
+    const uint16_t h = info.getConnHandle();
+    if (refuse.load()) {
+      s->disconnect(h);
+      return;
+    }
+    conn.store(h);
+    subscribed.store(false);
+    secure.store(false);
+    connects.fetch_add(1);
+    // The link setup the StopWatch does: 2M PHY, long link-layer packets.
+    s->updatePhy(h, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
+    s->setDataLen(h, DATA_LEN_OCTETS);
+    // Ask the central to encrypt: pairing with the reader's passkey the first time, the bond after
+    // that (a Security Request; a write without response cannot ask for it).
+    NimBLEDevice::startSecurity(h);
+  }
+
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, const int reason) override {
+    if (info.getConnHandle() != conn.load()) return;
+    conn.store(NO_CONN);
+    subscribed.store(false);
+    secure.store(false);
+    lastReason.store(reason);
+    endPairing(false);
+    if (rasm) rasm->reset();
+    disconnects.fetch_add(1);
+  }
+
+  uint32_t onPassKeyDisplay() override {
+    const uint32_t key = esp_random() % 1000000u;
+    if (refuse.load()) {
+      const uint16_t h = conn.load();
+      if (h != NO_CONN && server) server->disconnect(h);
+      return key;
+    }
+    passkey.store(key);
+    pairSeq.fetch_add(1);
+    pairActive.store(true);
+    return key;
+  }
+
+  void onAuthenticationComplete(NimBLEConnInfo& info) override {
+    const bool ok = info.isEncrypted() && info.isAuthenticated();
+    if (info.getConnHandle() != conn.load()) return;
+    secure.store(ok);
+    endPairing(ok);
+    if (ok) {
+      lastPeer = *info.getIdAddress().getBase();
+      lastPeerValid.store(true);
+    } else if (server) {
+      // Just Works or a failed pairing: the reader serves only an authenticated link
+      // (protocol/transport/ble.md, Security); free the one connection for a central that can.
+      server->disconnect(info.getConnHandle());
+    }
+  }
+};
+
+class TxCallbacks final : public NimBLECharacteristicCallbacks {
+  void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo& info, const uint16_t subValue) override {
+    if (info.getConnHandle() == conn.load()) subscribed.store((subValue & 1) != 0);
+  }
+};
+
+class RxCallbacks final : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& info) override {
+    // The stack refuses a write before encryption (WRITE_ENC, WRITE_AUTHEN); this also drops one
+    // from a link whose key is not authenticated.
+    if (info.getConnHandle() != conn.load() || !secure.load() || !rasm) return;
+    const NimBLEAttValue v = c->getValue();
+    if (rasm->feed(v.data(), v.size()) == agentlink::FragAssembler::Result::Complete) {
+      xSemaphoreTake(ringLock, portMAX_DELAY);
+      const bool queued = ring->push(rasm->message(), rasm->length());
+      xSemaphoreGive(ringLock);
+      if (!queued) lost.store(true);
+    }
+    if (rasm->drops() != rasmDrops) {
+      rasmDrops = rasm->drops();
+      lost.store(true);
+    }
+  }
+};
+
+ServerCallbacks serverCallbacks;
+TxCallbacks txCallbacks;
+RxCallbacks rxCallbacks;
+
+void startAdvertising(const bool fast) {
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  if (advertising) adv->stop();
+  adv->setMinInterval(fast ? FAST_ADV_MIN : SLOW_ADV_MIN);
+  adv->setMaxInterval(fast ? FAST_ADV_MAX : SLOW_ADV_MAX);
+  advertising = adv->start();
+  advFast = fast;
+  if (!advertising) LOG_ERR("ALINK", "ble advertising failed");
+}
+
+void stopAdvertising() {
+  if (!advertising) return;
+  NimBLEDevice::getAdvertising()->stop();
+  advertising = false;
+}
+
+void freeBuffers() {
+  rasm = nullptr;
+  ring = nullptr;
+  heap_caps_free(rasmBuf);
+  rasmBuf = nullptr;
+  heap_caps_free(ringBuf);
+  ringBuf = nullptr;
+}
+
+void resetState() {
+  conn.store(NO_CONN);
+  subscribed.store(false);
+  secure.store(false);
+  pairActive.store(false);
+  pairEnd.store(static_cast<uint8_t>(PairEnd::None));
+  lost.store(false);
+  refuse.store(false);
+  advertising = false;
+  pausedUntil = 0;
+  seenReady = false;
+  seenPairActive = false;
+  seenConnects = connects.load();
+  seenDisconnects = disconnects.load();
+  rasmDrops = 0;
+}
+}  // namespace
+
+bool begin() {
+  if (up) return true;
+  if (!ringLock) ringLock = xSemaphoreCreateMutex();
+  rasmBuf = static_cast<uint8_t*>(bigAlloc(agentlink::MAX_PAYLOAD));
+  ringBuf = static_cast<uint8_t*>(bigAlloc(RING_BYTES));
+  if (!ringLock || !rasmBuf || !ringBuf) {
+    LOG_ERR("ALINK", "OOM: ble buffers (%u bytes)", static_cast<unsigned>(agentlink::MAX_PAYLOAD + RING_BYTES));
+    freeBuffers();
+    return false;
+  }
+  rasmObj = agentlink::FragAssembler(rasmBuf, agentlink::MAX_PAYLOAD);
+  rasm = &rasmObj;
+  ringObj = agentlink::MsgRing(ringBuf, RING_BYTES);
+  ring = &ringObj;
+  resetState();
+
+  // "AgentLink-XXXX": the last two bytes of the Bluetooth address (ble.md, Device-specific choices).
+  uint8_t mac[6] = {};
+  esp_read_mac(mac, ESP_MAC_BT);
+  snprintf(devName, sizeof(devName), "AgentLink-%02X%02X", mac[4], mac[5]);
+
+  if (!NimBLEDevice::init(devName)) {
+    LOG_ERR("ALINK", "ble init failed");
+    NimBLEDevice::deinit(true);
+    freeBuffers();
+    return false;
+  }
+  NimBLEDevice::setMTU(PREFERRED_MTU);
+  // LE Secure Connections, MITM (a passkey shown on the reader), bonded so a known PC reconnects
+  // encrypted with no prompt.
+  NimBLEDevice::setSecurityAuth(true, true, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+  NimBLEDevice::setSecurityPasskey(123456);  // the library's "ask onPassKeyDisplay" value
+  NimBLEDevice::setSecurityInitKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+  NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+
+  server = NimBLEDevice::createServer();
+  server->setCallbacks(&serverCallbacks, false);
+  server->advertiseOnDisconnect(false);  // tick() picks the interval
+  NimBLEService* svc = server->createService(SVC_UUID);
+  NimBLECharacteristic* rx = svc->createCharacteristic(
+      RX_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  txChr = svc->createCharacteristic(TX_UUID, NIMBLE_PROPERTY::NOTIFY);
+  rx->setCallbacks(&rxCallbacks);
+  txChr->setCallbacks(&txCallbacks);
+  if (!server->start()) {
+    LOG_ERR("ALINK", "ble gatt start failed");
+    NimBLEDevice::deinit(true);
+    server = nullptr;
+    txChr = nullptr;
+    freeBuffers();
+    return false;
+  }
+
+  NimBLEAdvertisementData advData;
+  advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  advData.setCompleteServices(NimBLEUUID(SVC_UUID));
+  NimBLEAdvertisementData rsp;
+  rsp.setName(devName);
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  adv->setAdvertisementData(advData);
+  adv->setScanResponseData(rsp);
+  adv->enableScanResponse(true);
+
+  up = true;
+  fastUntil = millis() + FAST_ADV_MS;
+  startAdvertising(true);
+  return true;
+}
+
+void end() {
+  if (!up) return;
+  stopAdvertising();
+  const uint16_t h = conn.load();
+  if (h != NO_CONN && server) server->disconnect(h);
+  NimBLEDevice::deinit(true);
+  server = nullptr;
+  txChr = nullptr;
+  up = false;
+  resetState();
+  if (ring) {
+    xSemaphoreTake(ringLock, portMAX_DELAY);
+    ring->clear();
+    xSemaphoreGive(ringLock);
+  }
+  freeBuffers();
+}
+
+bool running() { return up; }
+
+bool ready() { return up && conn.load() != NO_CONN && subscribed.load() && secure.load(); }
+
+void tick(const uint32_t nowMs) {
+  if (!up) return;
+
+  // The event log, from the host task's counters.
+  const uint32_t c = connects.load();
+  if (c != seenConnects) {
+    seenConnects = c;
+    advertising = false;  // a connection ends connectable advertising
+    if (everReady) ++reconnectCount;
+    LOG_INF("ALINK", "ble connect (handle %u, reconnects %u)", static_cast<unsigned>(conn.load()),
+            static_cast<unsigned>(reconnectCount));
+  }
+  const uint32_t d = disconnects.load();
+  if (d != seenDisconnects) {
+    seenDisconnects = d;
+    LOG_INF("ALINK", "ble disconnect (reason 0x%x)", static_cast<unsigned>(lastReason.load()));
+    fastUntil = nowMs + FAST_ADV_MS;
+  }
+  const bool pa = pairActive.load();
+  if (pa && !seenPairActive) {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    LOG_INF("ALINK", "pair start: passkey %06u on the screen", static_cast<unsigned>(passkey.load()));
+#else
+    LOG_INF("ALINK", "pair start: passkey on the screen");
+#endif
+  }
+  seenPairActive = pa;
+  const auto outcome = static_cast<PairEnd>(pairEnd.exchange(static_cast<uint8_t>(PairEnd::None)));
+  if (outcome != PairEnd::None) LOG_INF("ALINK", "pair %s", outcome == PairEnd::Ok ? "ok" : "failed");
+  const bool r = ready();
+  if (r != seenReady) {
+    seenReady = r;
+    if (r) {
+      everReady = true;
+      LOG_INF("ALINK", "ble ready: subscribed, encrypted (mtu %u)",
+              static_cast<unsigned>(server ? server->getPeerMTU(conn.load()) : 0));
+    }
+  }
+
+  // Advertising while no central holds the one connection.
+  if (pausedUntil && static_cast<int32_t>(nowMs - pausedUntil) >= 0) {
+    pausedUntil = 0;
+    refuse.store(false);
+  }
+  if (conn.load() != NO_CONN || pausedUntil) {
+    if (advertising && pausedUntil) stopAdvertising();
+    return;
+  }
+  const bool fast = static_cast<int32_t>(fastUntil - nowMs) > 0;
+  if (!advertising || (advFast && !fast)) startAdvertising(fast);
+}
+
+bool send(const uint8_t* msg, const size_t len) {
+  const uint16_t h = conn.load();
+  if (!ready() || !txChr || len == 0 || len > agentlink::MAX_PAYLOAD) return false;
+  const uint16_t mtu = server->getPeerMTU(h);
+  size_t maxFrag = mtu > 3 ? mtu - 3u : agentlink::FRAG_DEFAULT;
+  if (maxFrag > agentlink::FRAG_MAX) maxFrag = agentlink::FRAG_MAX;
+  if (maxFrag < 2) maxFrag = agentlink::FRAG_DEFAULT;
+  agentlink::Fragmenter f(msg, len, maxFrag);
+  uint8_t frag[agentlink::FRAG_MAX];
+  for (size_t n; (n = f.next(frag, sizeof(frag))) != 0;) {
+    const uint32_t start = millis();
+    // The notify queue is NimBLE's mbuf pool: wait for room rather than drop a fragment.
+    while (!txChr->notify(frag, n, h)) {
+      if (conn.load() != h || !subscribed.load() || millis() - start >= NOTIFY_TIMEOUT_MS) {
+        LOG_ERR("ALINK", "ble send failed (%u bytes)", static_cast<unsigned>(len));
+        return false;
+      }
+      delay(NOTIFY_RETRY_MS);
+    }
+  }
+  return true;
+}
+
+size_t readMessage(uint8_t* buf, const size_t cap) {
+  if (!ring) return 0;
+  xSemaphoreTake(ringLock, portMAX_DELAY);
+  const size_t n = ring->empty() ? 0 : ring->pop(buf, cap);
+  xSemaphoreGive(ringLock);
+  return n;
+}
+
+bool takeLoss() { return lost.exchange(false); }
+
+Pairing pairing() {
+  Pairing p;
+  p.active = up && pairActive.load();
+  p.passkey = passkey.load();
+  p.seq = pairSeq.load();
+  return p;
+}
+
+void cancelPairing() {
+  if (!up) return;
+  refuse.store(true);
+  pausedUntil = millis() + CANCEL_PAUSE_MS;
+  if (pausedUntil == 0) pausedUntil = 1;
+  stopAdvertising();
+  const uint16_t h = conn.load();
+  if (h != NO_CONN && server) server->disconnect(h);
+  if (pairActive.exchange(false)) LOG_INF("ALINK", "pair cancelled: advertising paused %u s", CANCEL_PAUSE_MS / 1000);
+}
+
+bool forgetPeer() {
+  if (!up || !lastPeerValid.load()) return false;
+  const bool ok = NimBLEDevice::deleteBond(NimBLEAddress(lastPeer));
+  if (ok) lastPeerValid.store(false);
+  return ok;
+}
+
+const char* name() { return devName; }
+
+uint32_t reconnects() { return reconnectCount; }
+
+}  // namespace agentlinkble
+#endif

@@ -119,6 +119,8 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+  // A screen change is queued (a push, pop or replace not yet carried out).
+  bool hasPendingAction() const { return pendingAction != PendingAction::None; }
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
