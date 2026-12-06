@@ -23,9 +23,6 @@ class AgentMessageActivity final : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
 
-  // Roughly how many pages a message of `bytes` takes here (the card's "1 / N").
-  static int estimatePages(const GfxRenderer& renderer, uint32_t bytes);
-
  private:
   enum class Fetch : uint8_t { Waiting, Done, Failed };
 

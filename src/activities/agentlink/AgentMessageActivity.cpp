@@ -8,7 +8,6 @@
 #include <Memory.h>
 
 #include <algorithm>
-#include <cstring>
 
 #include "AgentKeysActivity.h"
 #include "MappedInputManager.h"
@@ -46,18 +45,6 @@ Box textArea(const GfxRenderer& renderer) {
 
 AgentMessageActivity::AgentMessageActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
     : Activity("AgentMessage", renderer, mappedInput), sid(sid) {}
-
-int AgentMessageActivity::estimatePages(const GfxRenderer& renderer, const uint32_t bytes) {
-  if (bytes == 0) return 1;
-  const Box t = textArea(renderer);
-  const int lineH = std::max(1, renderer.getLineHeight(agentscreens::BODY_FONT_ID));
-  static const char* SAMPLE = "the quick brown fox jumps over the lazy dog";
-  const int sampleW = std::max(1, renderer.getTextWidth(agentscreens::BODY_FONT_ID, SAMPLE));
-  const int perLine = std::max(1, t.w * static_cast<int>(strlen(SAMPLE)) / sampleW);
-  // Wrapping and paragraph ends leave about a sixth of each line empty.
-  const int perPage = std::max(1, perLine * (t.h / lineH) * 5 / 6);
-  return std::max(1, static_cast<int>((bytes + perPage - 1) / perPage));
-}
 
 void AgentMessageActivity::onEnter() {
   Activity::onEnter();

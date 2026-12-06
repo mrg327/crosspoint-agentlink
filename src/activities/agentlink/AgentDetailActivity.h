@@ -101,11 +101,10 @@ class AgentDetailActivity final : public Activity {
   char stateAge[8] = {};
   agentlink::Step steps[agentlink::MAX_STEPS] = {};
   char stepAge[agentlink::MAX_STEPS][8] = {};
-  // The last message (frame 9): its id (0 = none), start, and the reader's pages for it.
+  // The last message (frame 9): its id (0 = none) and start.
   uint32_t lm = 0;
   std::string preview;
   bool cardInert = false;  // privacy meta: glyph only, no tap
-  int messagePages = 0;
   agentscreens::Box cardBox;
   std::vector<std::string> cardLines;
   int cardWidth = 0;

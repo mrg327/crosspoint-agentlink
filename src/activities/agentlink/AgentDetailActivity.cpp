@@ -166,7 +166,6 @@ void AgentDetailActivity::rebuild() {
     preview = s ? s->lp : "";
     // Privacy meta: the daemon says a message exists (ll) but sends no text, and refuses the fetch.
     cardInert = lm != 0 && preview.empty();
-    messagePages = s && lm ? AgentMessageActivity::estimatePages(renderer, s->ll) : 0;
     if (lm && !cardInert) add(Kind::Message, Shape::Card, "", 0);
     // Glyphs alone when the two share the row; Open on PC keeps its label when alone.
     const bool keys = agentscreens::canType(*link, sid);
@@ -276,7 +275,6 @@ void AgentDetailActivity::hashScreen() {
   all.add(steps, sizeof(steps));
   for (const auto& age : stepAge) all.add(age);
   all.add(preview.c_str());
-  all.add(static_cast<uint32_t>(messagePages));
   all.add(static_cast<uint32_t>(selected));
   all.add(static_cast<uint32_t>(page));
   all.byte(armed ? 1 : 0);
@@ -680,21 +678,14 @@ void AgentDetailActivity::render(RenderLock&&) {
       const int w = renderer.getTextWidth(UI_10_FONT_ID, stepAge[i]);
       renderer.drawText(UI_10_FONT_ID, x + (SMALL_TILE - w) / 2, sy + SMALL_TILE + 6, stepAge[i]);
     }
-    // The card: the bubble, "1 / N" and a chevron, then the start of the message. Under privacy
-    // meta only the bubble: there is no text to show or fetch.
+    // The card: the bubble and a chevron, then the start of the message (no page count: the
+    // reader's pages are known only once the text is fetched). Under privacy meta only the bubble:
+    // there is no text to show or fetch.
     const Box& c = cardBox;
     renderer.drawRoundedRect(c.x, c.y, c.w, c.h, 3, 12, true);
     agentscreens::drawGlyph(renderer, agentglyph::bubble30, c.x + CARD_PAD, c.y + CARD_PAD);
     if (!cardInert) {
-      const int cx = c.x + c.w - CARD_PAD - 24;
-      agentscreens::drawGlyph(renderer, agentglyph::next24, cx, c.y + CARD_PAD + 3);
-      if (messagePages > 1) {
-        char pagesText[16];
-        snprintf(pagesText, sizeof(pagesText), "1 / %d", messagePages);
-        const int pw = renderer.getTextWidth(UI_10_FONT_ID, pagesText);
-        renderer.drawText(UI_10_FONT_ID, cx - 8 - pw, c.y + CARD_PAD + (30 - renderer.getLineHeight(UI_10_FONT_ID)) / 2,
-                          pagesText);
-      }
+      agentscreens::drawGlyph(renderer, agentglyph::next24, c.x + c.w - CARD_PAD - 24, c.y + CARD_PAD + 3);
       const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
       int y = c.y + CARD_PAD + 30 + 12;
       for (const auto& line : cardLines) {
