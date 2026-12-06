@@ -6,9 +6,11 @@
 #include <Memory.h>
 
 #include <cstdio>
+#include <string>
 
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
+#include "fontIds.h"
 
 using agentscreens::Box;
 
@@ -18,6 +20,7 @@ constexpr int ADVANCE = 60;    // the digits are 12 of 24 units wide: cells over
 constexpr int GROUP_GAP = 24;  // "123 456"
 constexpr int RUNE = 96;
 constexpr int RUNE_GAP = 40;
+constexpr int NAME_GAP = 28;
 
 const agentglyph::Glyph* const DIGITS[10] = {
     &agentglyph::digit0_80, &agentglyph::digit1_80, &agentglyph::digit2_80, &agentglyph::digit3_80,
@@ -87,10 +90,12 @@ void AgentPairActivity::loop() {
 
 void AgentPairActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, host, &agentglyph::bt28);
+  backBox = agentscreens::drawHeader(renderer, "", &agentglyph::bt28);
   const Box area = agentscreens::screenArea(renderer);
   const int top = area.y + agentscreens::HEADER_H;
-  const int blockH = RUNE + RUNE_GAP + DIGIT;
+  // The PC's name, whole or cut in the middle, under the digits (only once a PC has linked).
+  const int nameH = host[0] ? NAME_GAP + renderer.getLineHeight(UI_12_FONT_ID) : 0;
+  const int blockH = RUNE + RUNE_GAP + DIGIT + nameH;
   const int y = top + (area.y + area.h - top - blockH) / 2;
   agentscreens::drawGlyph(renderer, agentglyph::bt96, area.x + (area.w - RUNE) / 2, y);
 
@@ -102,6 +107,10 @@ void AgentPairActivity::render(RenderLock&&) {
   for (int i = 0; i < 6; ++i) {
     const int x = x0 + i * ADVANCE + (i >= 3 ? GROUP_GAP : 0);
     agentscreens::drawGlyph(renderer, *DIGITS[digits[i] - '0'], x, dy);
+  }
+  if (host[0]) {
+    const std::string name = agentscreens::middleCut(renderer, UI_12_FONT_ID, host, area.w - 48, false);
+    renderer.drawCenteredText(UI_12_FONT_ID, dy + DIGIT + NAME_GAP, name.c_str());
   }
   renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
 }
