@@ -79,6 +79,33 @@ BANG = union(seg(12, 6.2, 12, 13.2, 2.8), disc(12, 17.4, 1.7))
 X_MARK = union(seg(8, 8, 16, 16, 2.6), seg(16, 8, 8, 16, 2.6))
 MONITOR = union(rect_stroke(2, 4, 20, 13, 2.2), seg(8, 21, 16, 21, 2.2), seg(12, 17, 12, 21, 2.2))
 
+# Passkey digits: strokes in a 12 x 18 box, so six fit across a portrait screen at 80 px.
+DIGIT_W = 2.6
+DIGITS = [
+    ellipse_ring(12, 12, 5.4, 8.6, DIGIT_W),
+    union(poly([(8.6, 6.4), (12.6, 3.4), (12.6, 21)], DIGIT_W), seg(8.4, 21, 16.6, 21, DIGIT_W)),
+    poly([(6.8, 7.6), (8.2, 4.8), (12, 3.4), (15.8, 4.8), (17.2, 7.8), (16, 11.2), (6.6, 21), (17.6, 21)], DIGIT_W),
+    union(
+        poly([(6.8, 5.6), (9.4, 3.6), (13, 3.4), (16.2, 5), (16.8, 8), (15.2, 10.8), (10.6, 11.8)], DIGIT_W),
+        poly([(10.6, 11.8), (15.6, 12.8), (17.4, 16.2), (16, 19.8), (12, 21), (8.6, 20.6), (6.6, 19)], DIGIT_W),
+    ),
+    poly([(14.6, 21), (14.6, 3.4), (6.2, 15.6), (18, 15.6)], DIGIT_W),
+    poly(
+        [(16.8, 3.6), (8, 3.6), (7.4, 11.2), (11.4, 10), (15.4, 11), (17.4, 14.8), (16.2, 19.4), (12.2, 21), (8.2, 20.4), (6.6, 19)],
+        DIGIT_W,
+    ),
+    union(
+        ellipse_ring(12, 15.6, 5.3, 5.2, DIGIT_W),
+        poly([(15.6, 4.2), (12.4, 3.4), (9, 4.8), (7.2, 8.6), (6.7, 15.6)], DIGIT_W),
+    ),
+    poly([(6.4, 3.6), (17.6, 3.6), (10.2, 21)], DIGIT_W),
+    union(ellipse_ring(12, 7.6, 4.4, 4.2, DIGIT_W), ellipse_ring(12, 16.2, 5.2, 4.8, DIGIT_W)),
+    union(
+        ellipse_ring(12, 8.4, 5.3, 5.2, DIGIT_W),
+        poly([(17.3, 8.4), (16.8, 15.4), (14.8, 19.4), (11.6, 21), (8.4, 20.2)], DIGIT_W),
+    ),
+]
+
 SHAPES = {
     # Session states.
     "wait": minus(disc(12, 12, 11), BANG),
@@ -126,6 +153,9 @@ SHAPES = {
     "back": poly([(15, 5), (8, 12), (15, 19)], 2.6),
     "next": poly([(9, 5), (16, 12), (9, 19)], 2.6),
     "spark": fill_poly([(12, 2), (14.8, 9.2), (22, 12), (14.8, 14.8), (12, 22), (9.2, 14.8), (2, 12), (9.2, 9.2)]),
+    # Pairing (BLE): the Bluetooth rune, and the passkey's digits.
+    "bt": poly([(6.5, 7.5), (17, 16.5), (12, 21), (12, 3), (17, 7.5), (6.5, 16.5)], 2.2),
+    **{f"digit{d}_": shape for d, shape in enumerate(DIGITS)},
 }
 
 # (shape, size in px): only the sizes the screens draw.
@@ -160,7 +190,9 @@ GLYPHS = [
     ("back", 28),
     ("next", 24),
     ("spark", 28),
-]
+    ("bt", 28),  # pairing
+    ("bt", 96),
+] + [(f"digit{d}_", 80) for d in range(10)]
 
 
 def raster(fn, px):
