@@ -202,8 +202,12 @@ void AgentsActivity::render(RenderLock&&) {
     }
     const int gy = b.y + (b.h - (52 + 10 + nameH + 4 + ageH)) / 2;
     const int gx = b.x + (b.w - 52) / 2;
-    const std::string name = agentscreens::middleCut(renderer, NOTOSANS_16_FONT_ID, t.name, b.w - 24, true);
-    const int nameW = renderer.getTextWidth(NOTOSANS_16_FONT_ID, name.c_str(), EpdFontFamily::BOLD);
+    // A long name steps down to the smaller UI font before it is cut in the middle.
+    const int nameFont = renderer.getTextWidth(NOTOSANS_16_FONT_ID, t.name, EpdFontFamily::BOLD) <= b.w - 24
+                             ? NOTOSANS_16_FONT_ID
+                             : UI_12_FONT_ID;
+    const std::string name = agentscreens::middleCut(renderer, nameFont, t.name, b.w - 24, true);
+    const int nameW = renderer.getTextWidth(nameFont, name.c_str(), EpdFontFamily::BOLD);
     const int ageW = renderer.getTextWidth(UI_10_FONT_ID, t.age);
     const int ny = gy + 52 + 10;
     const int ay = ny + nameH + 4;
@@ -215,7 +219,8 @@ void AgentsActivity::render(RenderLock&&) {
     }
     // On the black tile the white disc keeps its "!" knocked out in black.
     agentscreens::drawGlyph(renderer, *t.glyph, gx, gy, !black);
-    renderer.drawText(NOTOSANS_16_FONT_ID, b.x + (b.w - nameW) / 2, ny, name.c_str(), !black, EpdFontFamily::BOLD);
+    const int nameDy = (nameH - renderer.getLineHeight(nameFont)) / 2;
+    renderer.drawText(nameFont, b.x + (b.w - nameW) / 2, ny + nameDy, name.c_str(), !black, EpdFontFamily::BOLD);
     if (t.age[0]) renderer.drawText(UI_10_FONT_ID, b.x + (b.w - ageW) / 2, ay, t.age, !black);
   }
 
