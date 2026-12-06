@@ -25,6 +25,7 @@ class AgentPairActivity final : public Activity {
   static void showIfPairing(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
  private:
+  static constexpr uint32_t SHOW_AFTER_MS = 600;
   static bool shown;
 
   // What render() draws.

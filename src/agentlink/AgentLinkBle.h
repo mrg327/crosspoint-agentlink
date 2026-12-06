@@ -36,7 +36,8 @@ bool takeLoss();
 struct Pairing {
   bool active = false;
   uint32_t passkey = 0;
-  uint32_t seq = 0;  // bumped by each new passkey
+  uint32_t seq = 0;    // bumped by each new passkey
+  uint32_t ageMs = 0;  // since this passkey was made
 };
 Pairing pairing();
 // Back on the pairing screen: drop the central and pause advertising for 30 s.

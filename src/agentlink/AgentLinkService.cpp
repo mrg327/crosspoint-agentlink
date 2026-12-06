@@ -349,6 +349,7 @@ Pairing pairing() {
   p.active = b.active;
   p.passkey = b.passkey;
   p.seq = b.seq;
+  p.ageMs = b.ageMs;
 #endif
   p.host = lastHost;
   return p;

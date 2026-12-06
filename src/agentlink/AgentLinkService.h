@@ -52,6 +52,7 @@ struct Pairing {
   bool active = false;
   uint32_t passkey = 0;
   uint32_t seq = 0;
+  uint32_t ageMs = 0;     // since this passkey was made
   const char* host = "";  // the last PC linked since boot, if any
 };
 Pairing pairing();

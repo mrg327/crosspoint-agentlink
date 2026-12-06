@@ -11,6 +11,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -37,6 +38,14 @@ constexpr uint32_t CANCEL_PAUSE_MS = 30000;
 constexpr uint32_t NOTIFY_RETRY_MS = 10;
 constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
 constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
+// A pairing that fails this soon after the passkey was shown had nobody typing it (a central with no
+// pairing agent): further pairings are refused for a while, doubling, so one cannot pop the passkey
+// screen over a book every few seconds.
+constexpr uint32_t FAST_FAIL_MS = 3000;
+constexpr uint32_t QUIET_FIRST_MS = 60000;
+constexpr uint32_t QUIET_MAX_MS = 15 * 60000;
+// end(): how long to wait for the host task to report the disconnect before tearing NimBLE down.
+constexpr uint32_t END_WAIT_MS = 1000;
 
 enum class PairEnd : uint8_t { None, Ok, Failed };
 
@@ -52,6 +61,11 @@ std::atomic<bool> secure{false};
 std::atomic<bool> pairActive{false};
 std::atomic<uint32_t> passkey{0};
 std::atomic<uint32_t> pairSeq{0};
+std::atomic<uint32_t> pairStartMs{0};
+// Host task: the pairing backoff (see FAST_FAIL_MS). quietFor is read by tick() for the log.
+uint32_t quietUntil = 0;
+uint32_t quietNext = QUIET_FIRST_MS;
+std::atomic<uint32_t> quietFor{0};
 std::atomic<uint8_t> pairEnd{static_cast<uint8_t>(PairEnd::None)};
 std::atomic<uint32_t> connects{0};
 std::atomic<uint32_t> disconnects{0};
@@ -91,8 +105,20 @@ void* bigAlloc(const size_t n) {
   return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
 }
 
+bool quiet() { return quietUntil != 0 && static_cast<int32_t>(millis() - quietUntil) < 0; }
+
 void endPairing(const bool ok) {
-  if (pairActive.exchange(false)) pairEnd.store(static_cast<uint8_t>(ok ? PairEnd::Ok : PairEnd::Failed));
+  if (!pairActive.exchange(false)) return;
+  pairEnd.store(static_cast<uint8_t>(ok ? PairEnd::Ok : PairEnd::Failed));
+  if (ok) {
+    quietUntil = 0;
+    quietNext = QUIET_FIRST_MS;
+  } else if (millis() - pairStartMs.load() < FAST_FAIL_MS) {
+    quietUntil = millis() + quietNext;
+    if (quietUntil == 0) quietUntil = 1;
+    quietFor.store(quietNext);
+    quietNext = std::min(quietNext * 2, QUIET_MAX_MS);
+  }
 }
 
 class ServerCallbacks final : public NimBLEServerCallbacks {
@@ -127,12 +153,13 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
 
   uint32_t onPassKeyDisplay() override {
     const uint32_t key = esp_random() % 1000000u;
-    if (refuse.load()) {
+    if (refuse.load() || quiet()) {
       const uint16_t h = conn.load();
       if (h != NO_CONN && server) server->disconnect(h);
       return key;
     }
     passkey.store(key);
+    pairStartMs.store(millis());
     pairSeq.fetch_add(1);
     pairActive.store(true);
     return key;
@@ -298,9 +325,18 @@ bool begin() {
 
 void end() {
   if (!up) return;
+  refuse.store(true);  // a central connecting now is dropped at once
   stopAdvertising();
   const uint16_t h = conn.load();
-  if (h != NO_CONN && server) server->disconnect(h);
+  if (h != NO_CONN && server) {
+    // Wait for the host task to handle the disconnect: deinit with its GAP event still queued
+    // leaves the host task running a cleared callback (InstrFetchProhibited at PC 0).
+    server->disconnect(h);
+    const uint32_t start = millis();
+    while (conn.load() != NO_CONN && millis() - start < END_WAIT_MS) delay(10);
+    if (conn.load() != NO_CONN) LOG_ERR("ALINK", "ble end: no disconnect after %u ms", END_WAIT_MS);
+  }
+  delay(20);  // let the host task finish the events that follow the disconnect
   NimBLEDevice::deinit(true);
   server = nullptr;
   txChr = nullptr;
@@ -345,6 +381,9 @@ void tick(const uint32_t nowMs) {
 #endif
   }
   seenPairActive = pa;
+  if (const uint32_t q = quietFor.exchange(0)) {
+    LOG_INF("ALINK", "pair failed at once (no one typing): pairing refused for %u s", static_cast<unsigned>(q / 1000));
+  }
   const auto outcome = static_cast<PairEnd>(pairEnd.exchange(static_cast<uint8_t>(PairEnd::None)));
   if (outcome != PairEnd::None) LOG_INF("ALINK", "pair %s", outcome == PairEnd::Ok ? "ok" : "failed");
   const bool r = ready();
@@ -407,6 +446,7 @@ Pairing pairing() {
   Pairing p;
   p.active = up && pairActive.load();
   p.passkey = passkey.load();
+  p.ageMs = p.active ? millis() - pairStartMs.load() : 0;
   p.seq = pairSeq.load();
   return p;
 }

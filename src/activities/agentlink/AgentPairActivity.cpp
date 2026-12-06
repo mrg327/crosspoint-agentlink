@@ -32,7 +32,10 @@ AgentPairActivity::AgentPairActivity(GfxRenderer& renderer, MappedInputManager& 
     : Activity("AgentPair", renderer, mappedInput) {}
 
 void AgentPairActivity::showIfPairing(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  if (shown || !agentlinksvc::pairing().active || activityManager.hasPendingAction()) return;
+  // Only a pairing still going after SHOW_AFTER_MS: one a central drops at once (no one typing on the
+  // PC) never costs a refresh over the book.
+  const agentlinksvc::Pairing p = agentlinksvc::pairing();
+  if (shown || !p.active || p.ageMs < SHOW_AFTER_MS || activityManager.hasPendingAction()) return;
   auto screen = makeUniqueNoThrow<AgentPairActivity>(renderer, mappedInput);
   if (!screen) {
     LOG_ERR("ALINK", "OOM: pairing screen (%u bytes)", static_cast<unsigned>(sizeof(AgentPairActivity)));
