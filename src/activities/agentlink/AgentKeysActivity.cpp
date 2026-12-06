@@ -147,7 +147,7 @@ void AgentKeysActivity::apply(const agentlink::KbCands& c) {
     // Denied: a request is open (or a question waits), nothing was typed. Stale: the daemon lost
     // the keyboard; open it again.
     err = Err::Denied;
-    if (c.err == AL_RESULT_ERR_STALE) sendLayout();
+    if (c.err == AL_RESULT_ERR_STALE) relayout = true;  // sent by loop() once the render lock is let go
     return;
   }
   err = Err::None;
@@ -232,9 +232,16 @@ std::string AgentKeysActivity::composed() const {
 }
 
 size_t AgentKeysActivity::wordCount() const {
+  // Runs of non-spaces: the daemon's line may end in a space (after a space tap) or be empty.
   const std::string text = composed();
-  if (text.empty()) return 0;
-  return 1 + static_cast<size_t>(std::count(text.begin(), text.end(), ' '));
+  size_t n = 0;
+  bool inWord = false;
+  for (const char ch : text) {
+    const bool space = ch == ' ';
+    if (!space && !inWord) ++n;
+    inWord = !space;
+  }
+  return n;
 }
 
 uint32_t AgentKeysActivity::contentHash() const {
@@ -260,8 +267,9 @@ void AgentKeysActivity::close(const bool sent) {
     if (!closed) link->kbEnd(false);  // keep what was typed
   }
   closed = true;
+  // Sent: the words as they were when Send went out (the daemon's next line is empty).
   LOG_INF("ALINK", "keys closed: kid %u, %s, %u words", static_cast<unsigned>(kid), sent ? "sent" : "back",
-          static_cast<unsigned>(wordCount()));
+          static_cast<unsigned>(sent ? sendWords : wordCount()));
   ActivityResult r;
   r.isCancelled = !sent;
   setResult(std::move(r));
@@ -329,6 +337,7 @@ void AgentKeysActivity::handleTouch() {
       if (held >= agentlink::KB_SEND_HOLD_MS) {
         holdHint = false;
         sendCmd = link->kbSend(static_cast<uint32_t>(held));
+        sendWords = wordCount();
       } else {
         holdHint = true;  // let go too early: nothing sent; the strip says to hold
       }
@@ -427,6 +436,11 @@ void AgentKeysActivity::loop() {
       if (!out.ok) refused(out);
     }
   }
+  // Not under the render lock: a BLE send can wait up to a second per fragment for buffers.
+  if (relayout) {
+    relayout = false;
+    sendLayout();
+  }
   if (sent) {
     close(true);
     return;
@@ -496,14 +510,23 @@ void AgentKeysActivity::render(RenderLock&&) {
                       true, EpdFontFamily::BOLD);
   } else {
     const int cellW = s.w / static_cast<int>(agentlink::KB_MAX_CANDS);
-    const int ch = renderer.getLineHeight(UI_12_FONT_ID);
+    const int maxW = cellW - 12;
+    // A long candidate steps the font down, as tile names do; one that still does not fit is cut
+    // keeping its end ("in…ational" beside "in…rmation"): candidates share their start.
+    constexpr int CAND_FONTS[] = {UI_12_FONT_ID, UI_10_FONT_ID, SMALL_FONT_ID};
     for (uint8_t i = 0; i < candCount; ++i) {
       const bool isTyped = i == typed;
       const auto style = isTyped ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-      const std::string t = renderer.truncatedText(UI_12_FONT_ID, cands[i].c_str(), cellW - 12, style);
-      const int tw = renderer.getTextWidth(UI_12_FONT_ID, t.c_str(), style);
+      int font = CAND_FONTS[0];
+      for (const int f : CAND_FONTS) {
+        font = f;
+        if (renderer.getTextWidth(f, cands[i].c_str(), style) <= maxW) break;
+      }
+      const std::string t = agentscreens::middleCut(renderer, font, cands[i].c_str(), maxW, isTyped, true);
+      const int tw = renderer.getTextWidth(font, t.c_str(), style);
+      const int ch = renderer.getLineHeight(font);
       const int cx = s.x + i * cellW;
-      renderer.drawText(UI_12_FONT_ID, cx + (cellW - tw) / 2, s.y + (s.h - ch) / 2, t.c_str(), true, style);
+      renderer.drawText(font, cx + (cellW - tw) / 2, s.y + (s.h - ch) / 2, t.c_str(), true, style);
       if (isTyped) renderer.fillRect(cx + 6, s.y + s.h - 6, cellW - 12, 4, true);
     }
   }

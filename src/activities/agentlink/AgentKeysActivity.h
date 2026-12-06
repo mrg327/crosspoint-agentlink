@@ -93,11 +93,13 @@ class AgentKeysActivity final : public Activity {
   uint8_t typed = agentlink::KB_ERR_NONE;
   Err err = Err::None;
   bool holdHint = false;  // Send let go before 1 s
+  bool relayout = false;  // the daemon lost the keyboard (stale): send kb_start again
   bool needsYou = false;  // a request or question waits for this session: taps are refused
 
   uint32_t pickCmd = 0;
   uint8_t pickIndex = 0;
   uint32_t sendCmd = 0;
+  size_t sendWords = 0;  // words in the line when Send went out, for the log
   uint32_t delCmd = 0;
 
   // Touch.

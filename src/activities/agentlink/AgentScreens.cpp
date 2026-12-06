@@ -171,7 +171,7 @@ void drawPageDots(const GfxRenderer& renderer, const int page, const int pages, 
 }
 
 std::string middleCut(const GfxRenderer& renderer, const int fontId, const char* text, const int maxWidth,
-                      const bool bold) {
+                      const bool bold, const bool keepEnd) {
   const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   const std::string all(text);
   if (renderer.getTextWidth(fontId, text, style) <= maxWidth) return all;
@@ -182,7 +182,7 @@ std::string middleCut(const GfxRenderer& renderer, const int fontId, const char*
   }
   const size_t n = starts.size();
   for (size_t keep = n > 1 ? n - 1 : 0; keep > 0; --keep) {
-    const size_t head = (keep + 1) / 2;
+    const size_t head = keepEnd ? std::max<size_t>(1, keep / 3) : (keep + 1) / 2;
     const size_t tail = keep - head;
     std::string out = all.substr(0, starts[head]) + "\xE2\x80\xA6" + (tail ? all.substr(starts[n - tail]) : "");
     if (renderer.getTextWidth(fontId, out.c_str(), style) <= maxWidth) return out;

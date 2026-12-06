@@ -75,8 +75,10 @@ const agentglyph::Glyph& stepGlyph(agentlink::Step step, bool small = false);
 bool isClaude(const agentlink::Session* s);
 
 // `text` cut in the middle to fit `maxWidth` ("crossp…agentlink"), so names sharing a prefix stay
-// apart.
-std::string middleCut(const GfxRenderer& renderer, int fontId, const char* text, int maxWidth, bool bold);
+// apart. `keepEnd` keeps about two thirds of the letters from the end ("in…ational"), for words
+// that share their start.
+std::string middleCut(const GfxRenderer& renderer, int fontId, const char* text, int maxWidth, bool bold,
+                      bool keepEnd = false);
 
 // Body text, the reader's default book size (its text boxes and the message pages).
 constexpr int BODY_FONT_ID = NOTOSANS_14_FONT_ID;
