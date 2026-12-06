@@ -113,6 +113,7 @@ void Link::reset() {
   demux.reset();
   linkState = LinkState::Searching;
   helloSent = false;
+  idlePings = 0;
   resyncWanted = false;
   mdl.clear();
   det = Detail{};
@@ -146,10 +147,24 @@ void Link::tick(const uint32_t nowMs) {
       demux.feed(buf, n);
     }
   }
-  if (linkState == LinkState::Linked && now - lastRx >= SILENCE_REHELLO_MS) {
-    linkState = LinkState::Searching;
-    helloSent = false;
-    changed();
+  if (linkState == LinkState::Linked) {
+    const uint32_t quiet = now - lastRx;
+    bool lost;
+    if (port.messageFramed()) {
+      // No daemon pings here: ask, and count the link lost only when the pings go unanswered.
+      lost = quiet >= IDLE_PING_MS * (IDLE_PINGS_LOST + 1u);
+      if (!lost && idlePings < IDLE_PINGS_LOST && quiet >= IDLE_PING_MS * (idlePings + 1u)) {
+        ++idlePings;
+        sendPing();
+      }
+    } else {
+      lost = quiet >= SILENCE_REHELLO_MS;
+    }
+    if (lost) {
+      linkState = LinkState::Searching;
+      helloSent = false;
+      changed();
+    }
   }
   if (linkState == LinkState::Searching) {
     if (!helloSent || now - lastHello >= HELLO_RETRY_MS) sendHello();
@@ -250,6 +265,12 @@ void Link::sendHello() {
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
   helloSent = true;
   lastHello = now;
+}
+
+void Link::sendPing() {
+  const uint8_t empty = 0xA0;
+  uint32_t id;
+  sendEnvelope(AL_MT_PING, &empty, 1, 0, id);
 }
 
 void Link::sendPong(const uint32_t re) {
@@ -392,6 +413,7 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
   }
   if (!body) return;
   lastRx = now;
+  idlePings = 0;
   const auto small = [](const uint64_t v) { return v > 0xFFFFFFFFull ? 0u : static_cast<uint32_t>(v); };
 
   switch (type) {

@@ -338,3 +338,59 @@ TEST(Link, MessagePortCarriesBareEnvelopes) {
   for (const auto& m : port.tx) hello |= typeOf(m) == static_cast<uint64_t>(AL_MT_HELLO);
   EXPECT_TRUE(hello);
 }
+
+// The daemon does not ping a BLE link (ble.md, Liveness), so an idle one is quiet: the reader must not
+// say hello again after the USB link's 12 s (the "re-handshake 12 s after a bonded reconnect" seen on
+// hardware). It pings instead, and only unanswered pings end the link.
+TEST(Link, MessagePortPingsWhenIdleInsteadOfRehelloing) {
+  MsgPort port;
+  LinkConfig cfg;
+  Link link(port, cfg);
+  uint32_t now = 1000;
+  link.tick(now);
+  port.rx.push_back(vecBytes("base/welcome"));
+  link.tick(now);
+  ASSERT_EQ(link.state(), LinkState::Linked);
+  port.tx.clear();
+
+  now += SILENCE_REHELLO_MS;
+  link.tick(now);
+  EXPECT_EQ(link.state(), LinkState::Linked);
+  EXPECT_TRUE(port.tx.empty());
+
+  now = 1000 + IDLE_PING_MS - 1;
+  link.tick(now);
+  EXPECT_TRUE(port.tx.empty());
+  now += 1;
+  link.tick(now);
+  ASSERT_EQ(port.tx.size(), 1u);
+  EXPECT_EQ(typeOf(port.tx[0]), static_cast<uint64_t>(AL_MT_PING));
+  link.tick(now + 1);
+  EXPECT_EQ(port.tx.size(), 1u);  // one ping per interval
+  port.tx.clear();
+
+  // Any frame answers it: the quiet interval starts again.
+  port.rx.push_back(vecBytes("base/pong"));
+  link.tick(now);
+  const uint32_t answered = now;
+  now = answered + IDLE_PING_MS - 1;
+  link.tick(now);
+  EXPECT_TRUE(port.tx.empty());
+
+  // Unanswered: a second ping, then hello one interval later.
+  now = answered + IDLE_PING_MS;
+  link.tick(now);
+  now = answered + 2 * IDLE_PING_MS;
+  link.tick(now);
+  ASSERT_EQ(port.tx.size(), 2u);
+  EXPECT_EQ(typeOf(port.tx[1]), static_cast<uint64_t>(AL_MT_PING));
+  now = answered + 3 * IDLE_PING_MS - 1;
+  link.tick(now);
+  EXPECT_EQ(link.state(), LinkState::Linked);
+  EXPECT_EQ(port.tx.size(), 2u);
+  now += 1;
+  link.tick(now);
+  EXPECT_EQ(link.state(), LinkState::Searching);
+  ASSERT_EQ(port.tx.size(), 3u);
+  EXPECT_EQ(typeOf(port.tx[2]), static_cast<uint64_t>(AL_MT_HELLO));
+}

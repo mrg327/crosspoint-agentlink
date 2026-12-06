@@ -13,7 +13,15 @@ namespace agentlink {
 constexpr uint32_t PROTO_MAJOR = 0;
 constexpr uint32_t PROTO_MINOR = 26;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
+// A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
+// means it is gone and the device says hello again.
 constexpr uint32_t SILENCE_REHELLO_MS = 12000;
+// A message port (BLE): the daemon does not ping (ble.md, Liveness), so an idle link is quiet for as
+// long as nothing changes on the PC. The device pings after this long without a frame, again after
+// each unanswered one, and after IDLE_PINGS_LOST unanswered pings it says hello one interval later
+// (core docs/design/PROTOCOL.md §3, Liveness: 60 s while one transport is up).
+constexpr uint32_t IDLE_PING_MS = 60000;
+constexpr uint8_t IDLE_PINGS_LOST = 2;
 constexpr uint32_t MIN_RESYNC_GAP_MS = 3000;
 // The daemon refuses shorter holds (agentlink-core device.rs MIN_APPROVE_HOLD_MS / MIN_GRANT_HOLD_MS).
 constexpr uint32_t APPROVE_HOLD_MS = 1000;
@@ -122,6 +130,7 @@ class Link {
   void handleFrame(const uint8_t* payload, size_t len);
   void sendHello();
   void sendPong(uint32_t re);
+  void sendPing();
   uint32_t sendCmd(uint8_t op, uint32_t sid, uint32_t rid, int64_t arg, uint32_t holdMs, uint32_t rh,
                    const uint8_t* picks, size_t pickCount);
   bool sendEnvelope(uint8_t type, const uint8_t* body, size_t bodyLen, uint32_t re, uint32_t& idOut);
@@ -155,6 +164,7 @@ class Link {
   uint32_t lastRx = 0;
   uint32_t lastHello = 0;
   bool helloSent = false;
+  uint8_t idlePings = 0;  // unanswered pings on a message port since the last frame
   uint32_t lastResync = 0;
   bool resyncWanted = false;
   uint32_t minor = 0;
