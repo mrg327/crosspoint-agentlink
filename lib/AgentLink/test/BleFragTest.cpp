@@ -268,6 +268,59 @@ TEST(Transport, BleYieldsToTheRadioOwnersAndTheHeap) {
   EXPECT_EQ(pickTransport(in), Transport::None);
 }
 
+TEST(Transport, SilentUsbGivesWayToBleOnlyWhenBleCanRun) {
+  TransportInputs in;
+  in.bleCompiled = true;
+  in.heapFits = true;
+  in.usbHost = true;
+  in.usbSilent = true;
+  EXPECT_EQ(pickTransport(in), Transport::Ble);
+  in.wifiOn = true;  // no BLE: the silent USB host is still better than nothing
+  EXPECT_EQ(pickTransport(in), Transport::Usb);
+  in.wifiOn = false;
+  in.mode = TransportMode::Usb;  // forced: no fallback
+  EXPECT_EQ(pickTransport(in), Transport::Usb);
+}
+
+TEST(Transport, UsbFallbackAfterNoWelcomeThenRetries) {
+  UsbFallback f;
+  uint32_t t = 1000;
+  // The USB link is made one pass after the host shows up.
+  EXPECT_FALSE(f.update(t, true, true, false, false, false));
+  EXPECT_FALSE(f.update(t, true, true, true, false, false));
+  EXPECT_FALSE(f.update(t + USB_WELCOME_MS - 1, true, true, true, false, false));
+  EXPECT_TRUE(f.update(t + USB_WELCOME_MS, true, true, true, false, false));
+  t += USB_WELCOME_MS;
+  // On BLE: a connected central keeps it there however long.
+  EXPECT_TRUE(f.update(t + 1, true, true, false, false, true));
+  EXPECT_TRUE(f.update(t + 10 * USB_RETRY_MS, true, true, false, false, true));
+  t += 10 * USB_RETRY_MS;
+  EXPECT_TRUE(f.update(t + USB_RETRY_MS - 1, true, true, false, false, false));
+  // No central for USB_RETRY_MS: USB gets another try, and keeps it once welcomed.
+  EXPECT_FALSE(f.update(t + USB_RETRY_MS, true, true, false, false, false));
+  t += USB_RETRY_MS;
+  EXPECT_FALSE(f.update(t + 1, true, true, true, false, false));
+  EXPECT_FALSE(f.update(t + 2, true, true, true, true, false));
+  EXPECT_FALSE(f.update(t + 10 * USB_WELCOME_MS, true, true, true, true, false));
+  // The daemon goes away on USB: the 15 s start over from there.
+  t += 10 * USB_WELCOME_MS;
+  EXPECT_FALSE(f.update(t + 1, true, true, true, false, false));
+  EXPECT_TRUE(f.update(t + 1 + USB_WELCOME_MS, true, true, true, false, false));
+  // Unplugged, or a forced mode: no fallback.
+  EXPECT_FALSE(f.update(t + 2 + USB_WELCOME_MS, true, false, false, false, false));
+  EXPECT_FALSE(f.silentNow());
+  EXPECT_FALSE(f.update(t, false, true, true, false, false));
+  EXPECT_FALSE(f.update(t + 5 * USB_WELCOME_MS, false, true, true, false, false));
+}
+
+TEST(Transport, UsbFallbackEndsWhenUsbAnswersAnyway) {
+  UsbFallback f;
+  f.update(0, true, true, true, false, false);
+  ASSERT_TRUE(f.update(USB_WELCOME_MS, true, true, true, false, false));
+  // BLE could not run, so the link stayed on USB, and a daemon answered there.
+  EXPECT_FALSE(f.update(USB_WELCOME_MS + 1, true, true, true, true, false));
+}
+
 // ---- the link over a message port ---------------------------------------------------------------
 
 namespace {

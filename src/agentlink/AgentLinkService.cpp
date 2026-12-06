@@ -7,6 +7,7 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Preferences.h>
 #include <esp_mac.h>
 
 #include <atomic>
@@ -78,6 +79,13 @@ bool stopped = false;
 bool sleeping = false;
 TransportMode currentMode = static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRANSPORT);
 Transport chosen = Transport::None;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+agentlink::UsbFallback usbFallback;
+#endif
+// A mode set with CMD:ALINK that differs from the build default is kept in NVS across reboots; one
+// equal to it removes the key.
+constexpr const char* PREFS_NAMESPACE = "alink";
+constexpr const char* PREFS_MODE = "mode";
 char lastHost[33] = {};
 
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -214,9 +222,33 @@ void allocLink(const Transport via) {
 const char* modeName(const TransportMode m) {
   return m == TransportMode::Usb ? "usb" : m == TransportMode::Ble ? "ble" : "auto";
 }
+
+void loadMode() {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/true)) return;  // never saved: no namespace yet
+  const uint8_t v = prefs.getUChar(PREFS_MODE, 0xFF);
+  prefs.end();
+  if (v > static_cast<uint8_t>(TransportMode::Ble)) return;
+  currentMode = static_cast<TransportMode>(v);
+  LOG_INF("ALINK", "transport mode %s (saved)", modeName(currentMode));
+}
+
+void saveMode(const TransportMode m) {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
+  if (m == static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRANSPORT)) {
+    prefs.remove(PREFS_MODE);
+  } else {
+    prefs.putUChar(PREFS_MODE, static_cast<uint8_t>(m));
+  }
+  prefs.end();
+}
 }  // namespace
 
-void setupSerial() { logSerial.setRxBufferSize(RX_QUEUE_BYTES); }
+void setupSerial() {
+  logSerial.setRxBufferSize(RX_QUEUE_BYTES);
+  loadMode();
+}
 
 bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
   const unsigned long now = millis();
@@ -227,6 +259,11 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
   in.bleCompiled = BLE_COMPILED;
   in.sleeping = sleeping;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
+  // Auto with a USB host that does not answer: BLE after a while (agentlink::UsbFallback).
+  const bool onUsb = bundle && bundle->via == Transport::Usb;
+  in.usbSilent =
+      usbFallback.update(now, currentMode == TransportMode::Auto, in.usbHost, onUsb,
+                         onUsb && bundle->link.state() == agentlink::LinkState::Linked, agentlinkble::connected());
   in.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   const bool turnerBusy = pageTurnerBusy();
   // A start still in flight asks again on each of its waits; an old request goes once it is done.
@@ -241,15 +278,18 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 #endif
   const Transport want = agentlink::pickTransport(in);
   if (want != chosen) {
-    LOG_INF("ALINK", "transport %s -> %s (mode %s, usb host %d)", agentlink::transportName(chosen),
-            agentlink::transportName(want), modeName(currentMode), in.usbHost ? 1 : 0);
+    LOG_INF("ALINK", "transport %s -> %s (mode %s, usb host %d%s)", agentlink::transportName(chosen),
+            agentlink::transportName(want), modeName(currentMode), in.usbHost ? 1 : 0,
+            in.usbHost && in.usbSilent ? ", no welcome on usb" : "");
     chosen = want;
     allocFailed = false;
   }
 
   // One link at a time: drop the one on the wrong transport before anything else.
   if (bundle && bundle->via != want) {
-    freeLink(bundle->via == Transport::Usb && !in.usbHost ? "USB gone" : "transport change");
+    freeLink(bundle->via == Transport::Usb && !in.usbHost ? "USB gone"
+             : in.usbSilent                               ? "no welcome on USB"
+                                                          : "transport change");
   }
 
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -306,6 +346,7 @@ uint8_t waitingCount() { return waiting.load(); }
 void setMode(const TransportMode m) {
   if (m == currentMode) return;
   currentMode = m;
+  saveMode(m);
   LOG_INF("ALINK", "transport mode %s", modeName(m));
 }
 
@@ -314,8 +355,9 @@ TransportMode mode() { return currentMode; }
 void describe(char* out, const size_t cap) {
   const agentlink::Link* l = link();
 #if defined(CROSSPOINT_AGENTLINK_BLE)
-  snprintf(out, cap, "mode %s transport %s linked %d ble %s%s reconnects %u host %s", modeName(currentMode),
-           agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
+  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s", modeName(currentMode),
+           usbFallback.silentNow() ? " (usb silent)" : "", agentlink::transportName(transport()),
+           l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
            agentlinkble::running() ? agentlinkble::name() : "off", agentlinkble::ready() ? " ready" : "",
            static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-");
 #else
