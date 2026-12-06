@@ -400,7 +400,10 @@ void AgentKeysActivity::render(RenderLock&&) {
     const std::string head = cut == std::string::npos ? std::string() : line.substr(0, cut + 1);
     const std::string word = cut == std::string::npos ? line : line.substr(cut + 1);
     const int hx = textBox.x + 16;
-    const int wx = hx + (head.empty() ? 0 : renderer.getTextWidth(font, head.c_str()));
+    // getTextWidth drops a trailing space: measure the head without it and add the space.
+    const int wx = hx + (head.empty() ? 0
+                                      : renderer.getTextWidth(font, head.substr(0, head.size() - 1).c_str()) +
+                                            renderer.getSpaceWidth(font));
     if (!head.empty()) renderer.drawText(font, hx, y, head.c_str());
     renderer.drawText(font, wx, y, word.c_str(), true, EpdFontFamily::BOLD);
     const int ww = renderer.getTextWidth(font, word.c_str(), EpdFontFamily::BOLD);
