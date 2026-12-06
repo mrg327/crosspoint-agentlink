@@ -85,7 +85,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
 ## What works
 
 - **Link.** While USB is connected the main loop runs the link: hello every 3 s until welcomed,
-  pong to the daemon's 5 s pings, a new hello after 12 s of silence, and a fresh hello (so a fresh
+  pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
+  not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
   a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
   reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
@@ -143,7 +144,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
 ## What works
 
 - **Link.** While USB is connected the main loop runs the link: hello every 3 s until welcomed,
-  pong to the daemon's 5 s pings, a new hello after 12 s of silence, and a fresh hello (so a fresh
+  pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
+  not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
   a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
   reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
@@ -188,7 +190,7 @@ says, with the StopWatch's service, so the daemon's generic BLE transport serves
 | Service (advertised) | `a9e1f000-7c3b-4d52-9e18-b06a35c4d2f1` |
 | `rx` (PC writes, write without response, encrypted and authenticated) | `a9e1f001-7c3b-4d52-9e18-b06a35c4d2f1` |
 | `tx` (reader notifies) | `a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1` |
-| Fragments | `FIRST`/`LAST`/seq header, MTU 247 asked for, fragments up to MTU − 3 |
+| Fragments | `FIRST`/`LAST`/seq header, MTU 247 asked for (the reader also starts the exchange on connect), fragments up to MTU − 3 of the live MTU |
 | Security | LE Secure Connections, MITM, bonded; passkey shown on the reader (display only) |
 | hello | the USB one, same `uid` (Wi-Fi MAC + two zero bytes): one device whichever transport |
 
@@ -208,6 +210,12 @@ peripheral role. `agentlink` stays USB only.
 - **Auto** (the default): USB while a USB host sends SOF (the same 2 s debounce as before), BLE
   otherwise. Plugging in moves the link to USB and turns the radio off; unplugging frees the USB link
   and starts the radio.
+- **A USB host that never welcomes** (the daemon's USB off, a port that only charges but enumerates):
+  after 15 s on USB without a welcome, auto falls back to BLE (`transport usb -> ble (mode auto, usb
+  host 1, no welcome on usb)`). The daemon sends nothing on USB until the device says hello, so USB
+  cannot be watched from BLE; it is tried again instead: after 60 s on BLE with no PC connected, USB
+  gets another 15 s. A connected PC (linked or pairing) keeps BLE until it goes; unplugging starts
+  over. USB still wins whenever a daemon answers there. `agentlink::UsbFallback`, host-tested.
 - One link at a time: the link on the old transport is freed before the new one is made, so the
   screens see "link lost" (hatched tiles) for a moment, then a fresh welcome and snapshot.
 - BLE runs only when nothing else wants the radio: never with Wi-Fi on, never while the page turner
@@ -223,7 +231,8 @@ peripheral role. `agentlink` stays USB only.
 Log lines (`ALINK`): `transport usb -> ble (mode auto, usb host 0)`, `link up transport usb|ble`,
 `link down transport usb|ble (why)` (plus the old `USB up: …` and `…: link freed`), `ble on as
 AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `ble connect (handle h,
-reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`,
+reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`, `ble mtu m` (each MTU
+exchange; `ready` can come before it),
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
 `pair ok|failed`, `pair cancelled: advertising paused 30 s`.
 
@@ -258,9 +267,10 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK STATUS` | one line: mode, transport, linked, BLE name/ready, reconnects, last PC |
 | `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
 
-Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. The mode is not saved; a reboot goes back
-to the build default, `-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in
-`platformio.agentlink.ini`. While the link is on BLE the main loop reads `CMD:` lines itself.
+Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. A mode other than the build default,
+`-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in `platformio.agentlink.ini`, is kept in
+NVS (namespace `alink`) across reboots (`transport mode ble (saved)` at boot); choosing the build
+default again removes it. A full-flash `firmware.factory.bin` erases it. While the link is on BLE the main loop reads `CMD:` lines itself.
 
 ### Memory and flash
 
@@ -351,15 +361,16 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 cmake -S lib/AgentLink/test -B build/al && cmake --build build/al && ctest --test-dir build/al
 ```
 
-50 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
+36 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
 demux (CMD lines between frames, damaged and over-long chunks), the CBOR reader on every vector,
 the link against every vector in core's `protocol/vectors/base` and `ext` (decoding the daemon's
 messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `cmd_approve`,
 `cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync, the version not
-bumping on updates nothing shows, and the repaint gate. 14 more for BLE (`BleFragTest.cpp`): ble.md's
+bumping on updates nothing shows, and the repaint gate. 18 more for BLE (`BleFragTest.cpp`): ble.md's
 `hello_sim` worked example fragment by fragment, round trips at every fragment size up to 4096
-bytes, seq wrapping, each of the four reassembly rules, the message ring, the transport choice, and
-the link speaking bare envelopes over a message port (a lost message asks for a resync). The vectors and
+bytes, seq wrapping, each of the four reassembly rules, the message ring, the transport choice
+(with the fallback from a silent USB host), and the link speaking bare envelopes over a message
+port (a lost message asks for a resync; idle pings instead of the USB link's 12 s re-hello). The vectors and
 `agentlink_names.h` come from core through `lib/AgentLink/tools/sync_core.py <core>` (pinned in
 `lib/AgentLink/CORE_REV`).
 
