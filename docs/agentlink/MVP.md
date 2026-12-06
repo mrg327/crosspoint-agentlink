@@ -110,7 +110,9 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
     change (from the welcome's clock). Sorted needs you, error, working, done, idle; ended sessions
     drop off. The needs-you tile is black and opens its request; any other opens the session screen.
     More than six: the side keys or a swipe up/down page. Link lost: the tiles stay, hatched and
-    inert, under a crossed-out PC. No sessions: one PC-with-check glyph. Reached by a swipe up from
+    inert, under a crossed-out PC. No sessions: one PC-with-check glyph; never linked: the PC crossed
+    out and "Waiting for the PC". One or two sessions get full-width tiles (names fit whole). The
+    header carries a battery glyph, filled in quarters. Reached by a swipe up from
     the bottom edge (book or home; in the reader only while that swipe is not set to open the reader
     menu), the home menu row and the reader menu.
   - **Session.** The state glyph and its age, the last three steps as glyph tiles (edit, run, read,

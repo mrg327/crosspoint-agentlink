@@ -12,7 +12,8 @@
 // needs you, error, working, done, idle; ended sessions drop off. The needs-you tile is the only
 // black one and opens its request; any other opens the session screen. More than six: the side keys
 // or a swipe up/down page. Link lost: the last tiles stay, hatched and inert, under a crossed-out PC.
-// No sessions: one glyph.
+// No sessions: one glyph; never linked: the PC crossed out and "Waiting for the PC". One or
+// two sessions get full-width tiles.
 //
 // Repaints on its own only when what is urgent changes (the link, which sessions exist, which wait),
 // with the 3 s floor (agentlink::RepaintGate); ages and states ride along with those repaints or a
@@ -30,6 +31,8 @@ class AgentsActivity final : public Activity {
  private:
   static constexpr int PER_PAGE = 6;
   static constexpr int TILE_H = 168;
+  static constexpr int WIDE_H1 = 240;  // one session
+  static constexpr int WIDE_H2 = 200;  // two
   static constexpr int GAP = 14;
   static constexpr int PAD = 16;
 

@@ -94,8 +94,13 @@ void AgentsActivity::show() {
 
 Box AgentsActivity::tileBox(const int slot) const {
   const Box area = agentscreens::screenArea(renderer);
-  const int w = (area.w - 2 * PAD - GAP) / 2;
   const int top = area.y + agentscreens::HEADER_H + PAD;
+  // One or two sessions: full-width tiles, taller, so names fit whole; more: two across.
+  if (tileCount <= 2) {
+    const int h = tileCount == 1 ? WIDE_H1 : WIDE_H2;
+    return Box{area.x + PAD, top + slot * (h + GAP), area.w - 2 * PAD, h};
+  }
+  const int w = (area.w - 2 * PAD - GAP) / 2;
   return Box{area.x + PAD + (slot % 2) * (w + GAP), top + (slot / 2) * (TILE_H + GAP), w, TILE_H};
 }
 
@@ -177,11 +182,13 @@ void AgentsActivity::render(RenderLock&&) {
   const Box area = agentscreens::screenArea(renderer);
 
   if (tileCount == 0) {
-    if (live) {
-      const int top = area.y + agentscreens::HEADER_H;
-      agentscreens::drawGlyph(renderer, agentglyph::monitor_ok120, area.x + (area.w - 120) / 2,
-                              top + (area.y + area.h - top - 120) / 2);
-    }
+    // No sessions: a PC with a check. No link yet: the PC crossed out, and one line.
+    const int top = area.y + agentscreens::HEADER_H;
+    const int lineH = renderer.getLineHeight(UI_12_FONT_ID);
+    const int gy = top + (area.y + area.h - top - 120 - (live ? 0 : 16 + lineH)) / 2;
+    agentscreens::drawGlyph(renderer, live ? agentglyph::monitor_ok120 : agentglyph::monitor_off_thin120,
+                            area.x + (area.w - 120) / 2, gy);
+    if (!live) renderer.drawCenteredText(UI_12_FONT_ID, gy + 120 + 16, tr(STR_AGENTS_SEARCHING));
     renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
     return;
   }

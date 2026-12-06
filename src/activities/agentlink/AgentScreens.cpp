@@ -2,7 +2,9 @@
 #include "AgentScreens.h"
 
 #include <GfxRenderer.h>
+#include <HalPowerManager.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -38,6 +40,17 @@ Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph:
   if (right) {
     titleRight -= right->size + 12;
     drawGlyph(renderer, *right, area.x + area.w - 16 - right->size, area.y + (HEADER_H - right->size) / 2);
+  }
+  // Battery: an outline with a nub, filled in quarters (so it changes rarely).
+  {
+    constexpr int bw = 26, bh = 14;
+    const int bx = titleRight - bw - 4;
+    const int by = area.y + (HEADER_H - bh) / 2;
+    renderer.drawRect(bx, by, bw, bh, 2, true);
+    renderer.fillRect(bx + bw, by + 4, 3, bh - 8, true);
+    const int quarters = (std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25;
+    if (quarters > 0) renderer.fillRect(bx + 4, by + 4, (bw - 8) * quarters / 4, bh - 8, true);
+    titleRight = bx - 12;
   }
   const int titleX = back.x + back.w + 4;
   const int lineH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
