@@ -40,7 +40,7 @@ class AgentKeysActivity final : public Activity {
     agentscreens::Box box;
   };
   static constexpr size_t MAX_KEYS = agentlink::KB_MAX_KEYS;
-  static constexpr size_t PENDING = 32;  // taps not yet answered, by seq
+  static constexpr size_t PENDING = 32;        // taps not yet answered, by seq
   static constexpr uint16_t CP_SEND = 0xFFFF;  // drawn here, never in kb_start: Send is a hold
 
   void buildLayout();

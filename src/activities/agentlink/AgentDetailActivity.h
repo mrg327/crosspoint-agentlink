@@ -20,8 +20,10 @@
 // With several waiting, a chip shows which and the side keys switch.
 //
 // Without one: the state glyph and how long since it changed, the last three steps as glyphs
-// (newest black), and Open on PC. The keyboard button (AgentKeysActivity) sits beside Open on PC
-// while the daemon offers keys and the session can take input.
+// (newest black), and Open on PC. When the agent's turn left a last message (frame 9) the steps
+// shrink to one row beside the state and a card shows the message's start; a tap opens it
+// (AgentMessageActivity). The keyboard button (AgentKeysActivity) sits beside Open on PC while
+// the daemon offers keys and the session can take input.
 //
 // Buttons repaint at once; so does a change to the request. The session's state and steps never
 // repaint on their own (agentlink::RepaintGate).
@@ -35,8 +37,8 @@ class AgentDetailActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Keys };
-  enum class Shape : uint8_t { Big, Small, Row };
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Keys, Message };
+  enum class Shape : uint8_t { Big, Small, Row, Card };
   struct Button {
     Kind kind = Kind::Focus;
     Shape shape = Shape::Row;
@@ -58,8 +60,9 @@ class AgentDetailActivity final : public Activity {
   void repaintAfterActivate();
   // Returns true when it opened another screen (nothing to repaint here).
   bool activate(const Button& button, uint32_t heldMs);
+  void openMessage();
   void openKeys();
-  // Back from the keyboard: rebuild and mark what the panel will show.
+  // Back from the message or the keyboard: rebuild and mark what the panel will show.
   void returned();
   // Moves to the waiting request `step` places on (side keys); false when there is no other.
   bool switchRequest(int step);
@@ -94,6 +97,14 @@ class AgentDetailActivity final : public Activity {
   char stateAge[8] = {};
   agentlink::Step steps[agentlink::MAX_STEPS] = {};
   char stepAge[agentlink::MAX_STEPS][8] = {};
+  // The last message (frame 9): its id (0 = none), start, and the reader's pages for it.
+  uint32_t lm = 0;
+  std::string preview;
+  bool cardInert = false;  // privacy meta: glyph only, no tap
+  int messagePages = 0;
+  agentscreens::Box cardBox;
+  std::vector<std::string> cardLines;
+  int cardWidth = 0;
 
   Button buttons[MAX_BUTTONS];
   int buttonCount = 0;

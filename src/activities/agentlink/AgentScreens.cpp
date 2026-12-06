@@ -100,21 +100,21 @@ const agentglyph::Glyph& stateGlyph(const Session& s, const bool waiting, const 
   }
 }
 
-const agentglyph::Glyph& stepGlyph(const Step step) {
+const agentglyph::Glyph& stepGlyph(const Step step, const bool small) {
   using namespace agentglyph;
   switch (step) {
     case Step::Edit:
-      return edit48;
+      return small ? edit36 : edit48;
     case Step::Run:
-      return run48;
+      return small ? run36 : run48;
     case Step::Read:
-      return read48;
+      return small ? read36 : read48;
     case Step::Search:
-      return search48;
+      return small ? search36 : search48;
     case Step::Web:
-      return web48;
+      return small ? web36 : web48;
     default:
-      return other48;
+      return small ? other36 : other48;
   }
 }
 
@@ -147,6 +147,27 @@ bool canType(const agentlink::Link& link, const uint32_t sid) {
     if (s.sid == sid) return s.state != AL_SESS_STATE_INPUT && s.state != AL_SESS_STATE_ENDED;
   }
   return false;
+}
+
+void drawPageDots(const GfxRenderer& renderer, const int page, const int pages, const int y) {
+  if (pages <= 1) return;
+  const Box area = screenArea(renderer);
+  if (pages > MAX_DOTS) {
+    char text[16];
+    snprintf(text, sizeof(text), "%d / %d", page + 1, pages);
+    renderer.drawCenteredText(UI_12_FONT_ID, y - renderer.getLineHeight(UI_12_FONT_ID) / 2, text);
+    return;
+  }
+  constexpr int d = 12, gap = 10;
+  const int w = pages * d + (pages - 1) * gap;
+  int x = area.x + (area.w - w) / 2;
+  for (int i = 0; i < pages; ++i, x += d + gap) {
+    if (i == page) {
+      renderer.fillRoundedRect(x, y - d / 2, d, d, d / 2, Color::Black);
+    } else {
+      renderer.drawRoundedRect(x, y - d / 2, d, d, 2, d / 2, true);
+    }
+  }
 }
 
 std::string middleCut(const GfxRenderer& renderer, const int fontId, const char* text, const int maxWidth,

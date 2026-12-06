@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "AgentKeysActivity.h"
+#include "AgentMessageActivity.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
@@ -30,6 +31,9 @@ constexpr int ROW_H = 60;
 constexpr int BUTTON_GAP = 12;
 constexpr int FEEDBACK_H = 28;
 constexpr int STEP_TILE = 96;
+constexpr int SMALL_TILE = 72;  // beside the last message
+constexpr int CARD_H = 300;
+constexpr int CARD_PAD = 18;
 constexpr int MAX_LINES = 400;
 
 const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
@@ -151,6 +155,14 @@ void AgentDetailActivity::rebuild() {
       steps[i] = s ? s->steps[i] : agentlink::Step::None;
       agentscreens::formatAge(stepAge[i], sizeof(stepAge[i]), now, s ? s->stepAt[i] : 0);
     }
+    const uint32_t newLm = s ? s->lm : 0;
+    if (newLm != lm || (s && preview != s->lp)) cardWidth = 0;  // re-wrap the card
+    lm = newLm;
+    preview = s ? s->lp : "";
+    // Privacy meta: the daemon says a message exists (ll) but sends no text, and refuses the fetch.
+    cardInert = lm != 0 && preview.empty();
+    messagePages = s && lm ? AgentMessageActivity::estimatePages(renderer, s->ll) : 0;
+    if (lm && !cardInert) add(Kind::Message, Shape::Card, "", 0);
     // Glyphs alone when the two share the row; Open on PC keeps its label when alone.
     const bool keys = agentscreens::canType(*link, sid);
     if (keys) add(Kind::Keys, Shape::Big, "", 0, true);
@@ -178,6 +190,10 @@ void AgentDetailActivity::layout() {
   int nLines = 0;
   for (int i = 0; i < buttonCount;) {
     const Shape shape = buttons[i].shape;
+    if (shape == Shape::Card) {  // placed below, under the steps
+      ++i;
+      continue;
+    }
     int count = 1;
     if (shape != Shape::Row && i + 1 < buttonCount && buttons[i + 1].shape == shape) count = 2;
     const int h = shape == Shape::Big ? BIG_H : shape == Shape::Small ? SMALL_H : ROW_H;
@@ -196,7 +212,25 @@ void AgentDetailActivity::layout() {
   }
   const int buttonsTop = y + BUTTON_GAP;
 
-  if (rid == 0) return;  // the session screen has no text box
+  if (rid == 0) {
+    // The message card: under the state row (glyph, steps and their ages), above the buttons.
+    if (lm == 0) return;
+    const int top = area.y + agentscreens::HEADER_H + 24 + SMALL_TILE + 6 + renderer.getLineHeight(UI_10_FONT_ID) + 16;
+    const int h = std::min(CARD_H, buttonsTop - 20 - top);
+    cardBox = Box{left, top, width, std::max(h, 80)};
+    for (int i = 0; i < buttonCount; ++i) {
+      if (buttons[i].shape == Shape::Card) buttons[i].box = cardBox;
+    }
+    const int wrapW = cardBox.w - 2 * CARD_PAD;
+    if (wrapW == cardWidth) return;
+    cardWidth = wrapW;
+    const int textTop = cardBox.y + CARD_PAD + 30 + 12;
+    const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
+    const int maxLines = std::max(1, (cardBox.y + cardBox.h - 14 - textTop) / lineH);
+    // The preview is one paragraph; the last line that fits ends in an ellipsis.
+    cardLines = agentscreens::wrapLines(renderer, agentscreens::BODY_FONT_ID, preview, wrapW, maxLines);
+    return;
+  }
   const int top = area.y + agentscreens::HEADER_H + 22 + 34 + 16;
   const int bottom = std::max(top + 80, buttonsTop - 16 - FEEDBACK_H);
   textBox = Box{area.x + MARGIN, top, area.w - 2 * MARGIN, bottom - top};
@@ -205,19 +239,7 @@ void AgentDetailActivity::layout() {
   const int wrapW = textBox.w - 32;
   if (wrapW == layoutWidth) return;
   layoutWidth = wrapW;
-  lines.clear();
-  size_t start = 0;
-  while (start <= body.size() && static_cast<int>(lines.size()) < MAX_LINES) {
-    size_t end = body.find('\n', start);
-    if (end == std::string::npos) end = body.size();
-    const std::string para = body.substr(start, end - start);
-    if (para.empty()) {
-      lines.emplace_back();
-    } else {
-      for (auto& l : renderer.wrappedText(BODY_FONT, para.c_str(), wrapW, MAX_LINES)) lines.push_back(std::move(l));
-    }
-    start = end + 1;
-  }
+  lines = agentscreens::wrapLines(renderer, BODY_FONT, body, wrapW, MAX_LINES);
   const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
   page = std::min(page, pages - 1);
 }
@@ -233,6 +255,9 @@ void AgentDetailActivity::hashScreen() {
     urgent.byte(static_cast<uint8_t>(buttons[i].kind));
     urgent.add(buttons[i].label);
   }
+  // A message arriving or going moves the buttons and adds the card: what taps act on.
+  urgent.add(lm);
+  urgent.byte(cardInert ? 1 : 0);
   if (rid) {
     urgent.add(title.c_str());
     urgent.add(body.c_str());
@@ -245,6 +270,8 @@ void AgentDetailActivity::hashScreen() {
   all.add(&glyphId, sizeof(glyphId));
   all.add(steps, sizeof(steps));
   for (const auto& age : stepAge) all.add(age);
+  all.add(preview.c_str());
+  all.add(static_cast<uint32_t>(messagePages));
   all.add(static_cast<uint32_t>(selected));
   all.add(static_cast<uint32_t>(page));
   all.byte(armed ? 1 : 0);
@@ -268,6 +295,15 @@ void AgentDetailActivity::repaint() {
   hashScreen();
   gate.show(wantUrgent, wantAll, millis());
   requestUpdate();
+}
+
+void AgentDetailActivity::openMessage() {
+  auto screen = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, sid);
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: message screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
+    return;
+  }
+  startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
 }
 
 void AgentDetailActivity::openKeys() {
@@ -295,6 +331,10 @@ void AgentDetailActivity::returned() {
 bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) {
   Link* link = agentlinksvc::link();
   if (!link) return false;
+  if (button.kind == Kind::Message) {
+    openMessage();
+    return true;
+  }
   if (button.kind == Kind::Keys) {
     openKeys();
     return true;
@@ -342,6 +382,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       id = link->focus(sid, rid);
       break;
     case Kind::Keys:
+    case Kind::Message:
       break;  // opened above
   }
   pendingCmd = id;
@@ -604,6 +645,57 @@ void AgentDetailActivity::render(RenderLock&&) {
       renderer.drawText(SMALL_FONT_ID, textBox.x + textBox.w - w - 10,
                         textBox.y + textBox.h - renderer.getLineHeight(SMALL_FONT_ID) - 6, pageText);
     }
+  } else if (lm) {
+    // Frame 9: the state and its age, the steps as one row of small tiles on the right, then the
+    // message card.
+    const int sy = area.y + agentscreens::HEADER_H + 24;
+    const int gy = sy + (SMALL_TILE - 44) / 2;
+    if (stateGlyph) agentscreens::drawGlyph(renderer, *stateGlyph, area.x + MARGIN, gy);
+    const int ah = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
+    renderer.drawText(NOTOSANS_18_FONT_ID, area.x + MARGIN + 44 + 14, gy + (44 - ah) / 2, stateAge, true,
+                      EpdFontFamily::BOLD);
+    constexpr int tileGap = 14;
+    const int right = area.x + area.w - MARGIN;
+    for (size_t i = 0; i < agentlink::MAX_STEPS; ++i) {
+      if (steps[i] == agentlink::Step::None) break;
+      const int x = right - static_cast<int>(agentlink::MAX_STEPS - i) * SMALL_TILE -
+                    static_cast<int>(agentlink::MAX_STEPS - 1 - i) * tileGap;
+      const bool newest = i == 0;
+      if (newest) {
+        renderer.fillRoundedRect(x, sy, SMALL_TILE, SMALL_TILE, 10, Color::Black);
+      } else {
+        renderer.drawRoundedRect(x, sy, SMALL_TILE, SMALL_TILE, 2, 10, true);
+      }
+      agentscreens::drawGlyph(renderer, agentscreens::stepGlyph(steps[i], true), x + (SMALL_TILE - 36) / 2,
+                              sy + (SMALL_TILE - 36) / 2, !newest);
+      const int w = renderer.getTextWidth(UI_10_FONT_ID, stepAge[i]);
+      renderer.drawText(UI_10_FONT_ID, x + (SMALL_TILE - w) / 2, sy + SMALL_TILE + 6, stepAge[i]);
+    }
+    // The card: the bubble, "1 / N" and a chevron, then the start of the message. Under privacy
+    // meta only the bubble: there is no text to show or fetch.
+    const Box& c = cardBox;
+    renderer.drawRoundedRect(c.x, c.y, c.w, c.h, 3, 12, true);
+    agentscreens::drawGlyph(renderer, agentglyph::bubble30, c.x + CARD_PAD, c.y + CARD_PAD);
+    if (!cardInert) {
+      const int cx = c.x + c.w - CARD_PAD - 24;
+      agentscreens::drawGlyph(renderer, agentglyph::next24, cx, c.y + CARD_PAD + 3);
+      if (messagePages > 1) {
+        char pagesText[16];
+        snprintf(pagesText, sizeof(pagesText), "1 / %d", messagePages);
+        const int pw = renderer.getTextWidth(UI_10_FONT_ID, pagesText);
+        renderer.drawText(UI_10_FONT_ID, cx - 8 - pw, c.y + CARD_PAD + (30 - renderer.getLineHeight(UI_10_FONT_ID)) / 2,
+                          pagesText);
+      }
+      const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
+      int y = c.y + CARD_PAD + 30 + 12;
+      for (const auto& line : cardLines) {
+        renderer.drawText(agentscreens::BODY_FONT_ID, c.x + CARD_PAD, y, line.c_str());
+        y += lineH;
+      }
+    }
+    if (!mappedInput.hasTouch() && selected < buttonCount && buttons[selected].shape == Shape::Card) {
+      renderer.drawRoundedRect(c.x + 6, c.y + 6, c.w - 12, c.h - 12, 2, 8, true);
+    }
   } else {
     // The state and how long since it changed.
     const int sy = area.y + agentscreens::HEADER_H + 28;
@@ -638,13 +730,15 @@ void AgentDetailActivity::render(RenderLock&&) {
   if (feedback && buttonCount > 0) {
     char text[80];
     snprintf(text, sizeof(text), "%s%s%s", feedback, feedbackMsg[0] ? ": " : "", feedbackMsg);
-    const int fy = buttons[0].box.y - 12 - renderer.getLineHeight(UI_10_FONT_ID);
+    const Button& first = buttons[0].shape == Shape::Card && buttonCount > 1 ? buttons[1] : buttons[0];
+    const int fy = first.box.y - 12 - renderer.getLineHeight(UI_10_FONT_ID);
     renderer.drawCenteredText(UI_10_FONT_ID, fy, text);
   }
 
   const bool showSelection = !mappedInput.hasTouch();
   for (int i = 0; i < buttonCount; ++i) {
     const Button& b = buttons[i];
+    if (b.shape == Shape::Card) continue;  // drawn above
     const Box& r = b.box;
     const bool inverted = armed && i == selected;
     const bool black = b.filled != inverted;
