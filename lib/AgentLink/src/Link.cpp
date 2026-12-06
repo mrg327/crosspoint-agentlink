@@ -11,6 +11,10 @@ namespace {
 // Envelope keys.
 constexpr uint64_t K_T = 0, K_ID = 1, K_RE = 2, K_BODY = 3;
 constexpr size_t PAYLOAD_CAP = 512;
+// Extension keys (protocol/ext/keys.cddl): message types not in the base names.
+constexpr uint8_t MT_KB_START = 20;
+constexpr uint8_t MT_KB_STROKE = 21;
+constexpr uint8_t MT_KB_CANDS = 22;
 
 // Presence bits for a session delta.
 enum : uint16_t {
@@ -25,7 +29,15 @@ enum : uint16_t {
   P_Q = 1 << 8,
   P_CTX = 1 << 9,
   P_N = 1 << 10,
+  P_LM = 1 << 11,
+  P_LL = 1 << 12,
+  P_LP = 1 << 13,
 };
+
+void putLe16(uint8_t* p, const uint16_t v) {
+  p[0] = static_cast<uint8_t>(v & 0xFF);
+  p[1] = static_cast<uint8_t>(v >> 8);
+}
 
 bool readSmall(CborReader& r, uint32_t& out) {
   uint64_t v;
@@ -120,6 +132,10 @@ void Link::reset() {
   outcome = CmdOutcome{};
   host[0] = '\0';
   minor = 0;
+  welcomeKeys = false;
+  kbOpenKid = 0;
+  kbSid = 0;
+  kbCandsN = 0;
   changed();
 }
 
@@ -255,11 +271,12 @@ void Link::sendHello() {
   w.uint(7);  // max_msg
   w.uint(MAX_PAYLOAD);
   w.uint(8);  // feats: what the screens implement
-  w.array(4);
+  w.array(cfg.keys ? 5 : 4);
   w.uint(AL_FEATURE_FOCUS);
   w.uint(AL_FEATURE_ACK);
   w.uint(AL_FEATURE_APPROVE);
   w.uint(AL_FEATURE_REPLY);
+  if (cfg.keys) w.uint(AL_FEATURE_KEYS);  // 8: inside feats' 0..8, gated by proto >= 0.7 (we say 0.26)
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
@@ -372,6 +389,106 @@ uint32_t Link::fetchDetail(const uint32_t rid) {
   return detailCmdId;
 }
 
+uint32_t Link::fetchLastMessage(const uint32_t sid) {
+  const Session* s = mdl.sessionFor(sid, false, 0);
+  if (!s || s->lm == 0) return 0;
+  det = Detail{};
+  det.sid = sid;
+  det.lm = s->lm;
+  askLastMessage();
+  changed();
+  return detailCmdId;
+}
+
+void Link::askLastMessage() {
+  detailCmdId = sendCmd(AL_CMD_OP_DETAIL, det.sid, 0, det.len, 0, 0, nullptr, 0);
+  if (!detailCmdId) det.failed = true;
+}
+
+uint32_t Link::kbStart(const uint32_t kid, const uint32_t sid, const KeyRect* keys, const size_t count) {
+  if (linkState != LinkState::Linked || !welcomeKeys || kid == 0 || sid == 0 || count == 0 || count > KB_MAX_KEYS) {
+    return 0;
+  }
+  uint8_t packed[KB_MAX_KEYS * 10];
+  for (size_t i = 0; i < count; ++i) {
+    uint8_t* p = packed + i * 10;
+    putLe16(p, keys[i].cp);
+    putLe16(p + 2, static_cast<uint16_t>(keys[i].x));
+    putLe16(p + 4, static_cast<uint16_t>(keys[i].y));
+    putLe16(p + 6, keys[i].w);
+    putLe16(p + 8, keys[i].h);
+  }
+  uint8_t body[KB_MAX_KEYS * 10 + 24];
+  CborWriter w(body, sizeof(body));
+  w.map(3);
+  w.uint(0);
+  w.uint(kid);
+  w.uint(1);
+  w.uint(sid);
+  w.uint(2);
+  w.bytes(packed, count * 10);
+  if (!w.ok()) return 0;
+  uint32_t id = 0;
+  if (!sendEnvelope(MT_KB_START, body, w.size(), 0, id)) return 0;
+  if (kbOpenKid != kid || kbSid != sid) kbCandsN = 0;
+  kbOpenKid = kid;
+  kbSid = sid;
+  return id;
+}
+
+uint32_t Link::kbStroke(const uint32_t seq, const StrokePoint* pts, const size_t count) {
+  if (linkState != LinkState::Linked || kbOpenKid == 0 || count == 0 || count > KB_MAX_POINTS) return 0;
+  uint8_t packed[KB_MAX_POINTS * 6];
+  for (size_t i = 0; i < count; ++i) {
+    uint8_t* p = packed + i * 6;
+    putLe16(p, static_cast<uint16_t>(pts[i].x));
+    putLe16(p + 2, static_cast<uint16_t>(pts[i].y));
+    putLe16(p + 4, pts[i].ms);
+  }
+  uint8_t body[KB_MAX_POINTS * 6 + 24];
+  CborWriter w(body, sizeof(body));
+  w.map(3);
+  w.uint(0);
+  w.uint(kbOpenKid);
+  w.uint(1);
+  w.uint(seq);
+  w.uint(2);
+  w.bytes(packed, count * 6);
+  if (!w.ok()) return 0;
+  uint32_t id = 0;
+  if (!sendEnvelope(MT_KB_STROKE, body, w.size(), 0, id)) return 0;
+  return id;
+}
+
+uint32_t Link::sendKbCmd(const uint8_t op, const int64_t arg, const uint32_t holdMs) {
+  if (kbOpenKid == 0) return 0;
+  return sendCmd(op, kbSid, 0, arg, holdMs, 0, nullptr, 0);
+}
+
+uint32_t Link::kbPick(const uint8_t index) {
+  if (index >= KB_MAX_CANDS) return 0;
+  return sendKbCmd(AL_CMD_OP_KB_PICK, index, 0);
+}
+
+uint32_t Link::kbDel() { return sendKbCmd(AL_CMD_OP_KB_DEL, -1, 0); }
+
+uint32_t Link::kbSend(const uint32_t holdMs) {
+  if (holdMs < KB_SEND_HOLD_MS) return 0;
+  return sendKbCmd(AL_CMD_OP_KB_SEND, -1, holdMs);
+}
+
+uint32_t Link::kbEnd(const bool erase) {
+  const uint32_t id = sendKbCmd(AL_CMD_OP_KB_END, erase ? 1 : 0, 0);
+  kbOpenKid = 0;
+  kbSid = 0;
+  return id;
+}
+
+const KbCands* Link::kbCands(const uint32_t index) const {
+  if (index >= kbCandsN || kbCandsN - index > KB_CANDS_RING) return nullptr;
+  return &kbRing[index % KB_CANDS_RING];
+}
+
 uint32_t Link::ruleHash(const char* rule, const uint8_t scope, const bool wide) {
   Fnv h;
   h.add(rule);
@@ -424,6 +541,8 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
         // The welcome drops the device's requests; the daemon re-sends the open ones.
         mdl.clearAttentions();
         det = Detail{};
+        detailCmdId = 0;
+        ++welcomes;
         changed();
       }
       break;
@@ -491,6 +610,9 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     case AL_MT_DETAIL:
       if (decodeDetail(body, bodyLen)) changed();
       break;
+    case MT_KB_CANDS:
+      decodeKbCands(body, bodyLen);  // the keyboard screen polls kbCandsReceived(): no version bump
+      break;
     case AL_MT_CFG: {
       CborReader b(body, bodyLen);
       size_t fields;
@@ -520,6 +642,7 @@ bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
   size_t n;
   if (!r.readMap(n)) return false;
   bool sawProto = false;
+  bool keys = false;
   for (size_t i = 0; i < n; ++i) {
     uint64_t key;
     if (!r.readUint(key)) return false;
@@ -561,10 +684,13 @@ bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
         }
         if (!ok) return false;
       }
+    } else if (key == 6) {
+      if (!r.readBool(keys)) return false;
     } else if (!r.skip()) {
       return false;
     }
   }
+  if (sawProto) welcomeKeys = keys;
   return sawProto;
 }
 
@@ -657,6 +783,18 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
         in.ctx = static_cast<uint8_t>(v > 255 ? 255 : v);
         present |= P_CTX;
         break;
+      case 36:
+        ok = readSmall(r, in.lm);
+        present |= P_LM;
+        break;
+      case 37:
+        ok = readSmall(r, in.ll);
+        present |= P_LL;
+        break;
+      case 38:
+        ok = readTextInto(r, in.lp, sizeof(in.lp));
+        present |= P_LP;
+        break;
       default:
         ok = r.skip();
     }
@@ -691,9 +829,28 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (present & P_Q) memcpy(slot->q, in.q, sizeof(in.q));
     if (present & P_CTX) slot->ctx = in.ctx;
     if (present & P_N) slot->n = in.n;
+    if (present & P_LM) slot->lm = in.lm;
+    if (present & P_LL) slot->ll = in.ll;
+    if (present & P_LP) memcpy(slot->lp, in.lp, sizeof(in.lp));
   }
   if (newStep) pushStep(*slot, stepOf(in.tool), unixNow());
   mdl.markSeen(slot);
+  // A new message (or none) while this session's last message is being fetched: start over on the
+  // new one, or stop as the daemon would answer (stale).
+  if (det.rid == 0 && det.sid == slot->sid && det.lm != slot->lm && !det.done && !det.failed) {
+    if (slot->lm != 0) {
+      const uint32_t sid = slot->sid;
+      det = Detail{};
+      det.sid = sid;
+      det.lm = slot->lm;
+      askLastMessage();
+    } else {
+      det.failed = true;
+      det.err = AL_RESULT_ERR_STALE;
+      detailCmdId = 0;
+    }
+    changed();
+  }
   return true;
 }
 
@@ -823,7 +980,7 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
   CborReader r(body, len);
   size_t n;
   if (!r.readMap(n)) return false;
-  uint32_t rid = 0, off = 0, total = 0;
+  uint32_t rid = 0, sid = 0, lm = 0, off = 0, total = 0;
   const char* text = nullptr;
   size_t textLen = 0;
   for (size_t i = 0; i < n; ++i) {
@@ -834,6 +991,9 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
       case 0:
         ok = readSmall(r, rid);
         break;
+      case 1:
+        ok = readSmall(r, sid);
+        break;
       case 2:
         ok = r.readText(text, textLen);
         break;
@@ -843,15 +1003,25 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
       case 4:
         ok = readSmall(r, total);
         break;
+      case 5:
+        ok = readSmall(r, lm);
+        break;
       default:
         ok = r.skip();
     }
     if (!ok) return false;
   }
-  if (!text || rid == 0 || rid != det.rid || det.done) return false;
+  if (!text || det.done || det.failed) return false;
+  const bool lastMessage = rid == 0 && lm != 0 && det.isLastMessage(sid, lm);
+  if (!lastMessage && (rid == 0 || rid != det.rid)) return false;
+  if (lastMessage && total) det.total = total;
   if (off != det.len) {
-    det.failed = true;  // a chunk went missing
-    return true;
+    if (!lastMessage) {
+      det.failed = true;  // a chunk went missing
+      return true;
+    }
+    // A chunk went missing (or repeats one): the result then asks again from det.len.
+    return false;
   }
   if (total) det.total = total;
   const size_t room = DETAIL_MAX - det.len;
@@ -865,6 +1035,57 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
   det.len += static_cast<uint32_t>(textLen);
   det.text[det.len] = '\0';
   if (det.total && det.len >= det.total) det.done = true;
+  return true;
+}
+
+bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
+  if (kbOpenKid == 0) return false;
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  KbCands c;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key, v;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    switch (key) {
+      case 0:
+        ok = readSmall(r, c.kid);
+        break;
+      case 1:
+        ok = readSmall(r, c.seq);
+        break;
+      case 2: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          if (k < KB_MAX_CANDS) {
+            ok = readTextInto(r, c.cands[k], sizeof(c.cands[k]));
+            if (ok) c.count = static_cast<uint8_t>(k + 1);
+          } else {
+            ok = r.skip();
+          }
+        }
+        break;
+      }
+      case 3:
+        ok = r.readUint(v);
+        c.typed = static_cast<uint8_t>(v < KB_MAX_CANDS ? v : KB_ERR_NONE);
+        break;
+      case 4:
+        ok = r.readUint(v);
+        c.err = static_cast<uint8_t>(v < KB_ERR_NONE ? v : KB_ERR_NONE - 1);
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (c.kid != kbOpenKid) return false;
+  // A typed index past the candidates names nothing.
+  if (c.typed != KB_ERR_NONE && c.typed >= c.count) c.typed = KB_ERR_NONE;
+  kbRing[kbCandsN % KB_CANDS_RING] = c;
+  ++kbCandsN;
   return true;
 }
 
@@ -895,9 +1116,23 @@ bool Link::decodeResult(const uint8_t* body, const size_t len, const uint32_t re
     if (!ok) return false;
   }
   if (re != 0 && re == detailCmdId) {
-    if (!out.ok && det.rid) det.failed = true;
-    if (out.ok && det.rid) det.done = true;
     detailCmdId = 0;
+    if (det.rid) {
+      if (!out.ok) det.failed = true;
+      if (out.ok) det.done = true;
+    } else if (det.sid && !det.done && !det.failed) {
+      if (!out.ok) {
+        det.failed = true;
+        det.err = out.err;
+      } else if (det.len >= det.total) {
+        det.done = true;
+      } else if (det.resumes < DETAIL_RESUMES) {
+        ++det.resumes;  // chunks went missing: ask from where the text stopped
+        askLastMessage();
+      } else {
+        det.failed = true;
+      }
+    }
     return true;
   }
   outcome = out;

@@ -196,6 +196,7 @@ agentlink::LinkConfig makeConfig() {
   cfg.dispH = BoardConfig::ACTIVE.displayHeight;
   cfg.nbtn = 7;
   cfg.touch = BoardConfig::hasTouch();
+  cfg.keys = cfg.touch;  // the tap keyboard needs the touch screen
   cfg.battery = true;
   return cfg;
 }

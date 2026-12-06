@@ -44,6 +44,11 @@ struct Session {
   char sum[81] = {};
   char q[121] = {};
   char hostName[17] = {};
+  // The agent's last message (proto 0.18, keys 36-38): its id (0 = none), its length as cleaned
+  // and its start (≤ 160 bytes; "" under privacy meta while ll still says one exists).
+  uint32_t lm = 0;
+  uint32_t ll = 0;
+  char lp[161] = {};
 };
 
 struct Question {

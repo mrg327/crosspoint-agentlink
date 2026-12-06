@@ -206,6 +206,9 @@ uint32_t Model::shownHash() const {
     h.add(s.sum);
     h.add(s.q);
     h.add(s.hostName);
+    h.add(s.lm);
+    h.add(s.ll);
+    h.add(s.lp);
   }
   h.add(static_cast<uint32_t>(nAttentions));
   h.byte(overflow ? 1 : 0);

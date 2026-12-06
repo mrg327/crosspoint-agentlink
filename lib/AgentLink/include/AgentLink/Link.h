@@ -26,6 +26,21 @@ constexpr uint32_t MIN_RESYNC_GAP_MS = 3000;
 // The daemon refuses shorter holds (agentlink-core device.rs MIN_APPROVE_HOLD_MS / MIN_GRANT_HOLD_MS).
 constexpr uint32_t APPROVE_HOLD_MS = 1000;
 constexpr uint32_t GRANT_HOLD_MS = 1500;
+// kb_send presses Enter only after this hold (agentlink-core keys.rs MIN_SEND_HOLD_MS).
+constexpr uint32_t KB_SEND_HOLD_MS = 1000;
+// A last-message fetch asks again from where it stopped at most this many times when a chunk went
+// missing before it gives up.
+constexpr uint8_t DETAIL_RESUMES = 3;
+
+// The KEYS keyboard (core PROTOCOL.md §6a, ext/keys.cddl). Code points the daemon gives a meaning.
+constexpr uint16_t KB_CP_BACKSPACE = 0x08;
+constexpr uint16_t KB_CP_LAYER = 0x0E;
+constexpr uint16_t KB_CP_SPACE = 0x20;
+constexpr size_t KB_MAX_KEYS = 40;  // 10 B each: kb_start stays inside one 512-byte envelope
+constexpr size_t KB_MAX_POINTS = 8;
+constexpr size_t KB_MAX_CANDS = 4;
+constexpr size_t KB_CANDS_RING = 8;
+constexpr uint8_t KB_ERR_NONE = 0xFF;
 
 class LinkPort {
  public:
@@ -52,6 +67,7 @@ struct LinkConfig {
   uint8_t nbtn = 0;
   bool touch = false;
   bool battery = true;
+  bool keys = false;  // the KEYS keyboard (feature_keys): a touch screen draws one
 };
 
 enum class LinkState : uint8_t { Searching, Linked };
@@ -63,14 +79,48 @@ struct CmdOutcome {
   char msg[48] = {};
 };
 
-// The one request's full text, fetched with cmd detail.
+// One full text fetched with cmd detail: an open request's (rid), or a session's last message
+// (sid and lm, proto 0.18). One at a time: a new fetch replaces the old one.
 struct Detail {
-  uint32_t rid = 0;  // 0 = none
+  uint32_t rid = 0;  // the request; 0 = none, or a last message
+  uint32_t sid = 0;  // a last message: its session; 0 = none
+  uint32_t lm = 0;   // a last message: its id
   uint32_t total = 0;
   uint32_t len = 0;
   bool done = false;
   bool failed = false;
+  // Why it failed when the daemon refused (a result err: stale, denied); KB_ERR_NONE otherwise.
+  uint8_t err = KB_ERR_NONE;
+  uint8_t resumes = 0;  // asks again after a missing chunk
   char text[DETAIL_MAX + 1] = {};
+
+  bool isLastMessage(const uint32_t s, const uint32_t m) const { return rid == 0 && sid == s && lm == m && s != 0; }
+};
+
+// A key of the keyboard as the device draws it: top-left rectangle in display px.
+struct KeyRect {
+  uint16_t cp = 0;
+  int16_t x = 0;
+  int16_t y = 0;
+  uint16_t w = 0;
+  uint16_t h = 0;
+};
+
+// A touch point of a stroke: display px and ms since touch-down.
+struct StrokePoint {
+  int16_t x = 0;
+  int16_t y = 0;
+  uint16_t ms = 0;
+};
+
+// The daemon's answer to one stroke.
+struct KbCands {
+  uint32_t kid = 0;
+  uint32_t seq = 0;
+  uint8_t count = 0;
+  uint8_t typed = KB_ERR_NONE;        // index of the candidate now in the terminal; KB_ERR_NONE = none
+  uint8_t err = KB_ERR_NONE;          // a result err (denied, unsupported, stale); KB_ERR_NONE = none
+  char cands[KB_MAX_CANDS][25] = {};  // each ≤ 24 chars (ext/keys.cddl), cut on a UTF-8 boundary
 };
 
 class Link {
@@ -106,6 +156,9 @@ class Link {
   // alone, nor by a request re-sent unchanged.
   uint32_t version() const { return ver; }
   uint32_t badFrames() const { return bad; }
+  // Welcomes received: a screen that opened something on the daemon (the keyboard) re-opens it
+  // after a re-handshake.
+  uint32_t welcomeCount() const { return welcomes; }
 
   // Commands; each returns the envelope id, or 0 when it was not sent (unknown request, hold too
   // short, not linked).
@@ -119,6 +172,28 @@ class Link {
   uint32_t ack(uint32_t sid);
   // Starts fetching the full text of `rid` into detail().
   uint32_t fetchDetail(uint32_t rid);
+  // Starts fetching session `sid`'s last message (its current lm) into detail(): cmd detail
+  // without a rid. Chunks of another session or message are dropped; a missing chunk is asked for
+  // again; a new lm mid-fetch restarts it (lm 0: fails as stale). 0 when not sent.
+  uint32_t fetchLastMessage(uint32_t sid);
+
+  // The keyboard (proto 0.7, feature_keys). Offered when the welcome said keys.
+  bool keysOffered() const { return welcomeKeys; }
+  // kb_start: opens (or, with the same kid, re-lays out) the keyboard for session `sid`. Its
+  // kb_cands are kept from then until kbEnd.
+  uint32_t kbStart(uint32_t kid, uint32_t sid, const KeyRect* keys, size_t count);
+  uint32_t kbStroke(uint32_t seq, const StrokePoint* pts, size_t count);
+  uint32_t kbPick(uint8_t index);
+  uint32_t kbDel();
+  // 0 (not sent) under KB_SEND_HOLD_MS.
+  uint32_t kbSend(uint32_t holdMs);
+  // Closes the keyboard; `erase` asks the daemon to erase what it typed and did not send.
+  uint32_t kbEnd(bool erase);
+  uint32_t kbKid() const { return kbOpenKid; }
+  // kb_cands received for the open keyboard, counted from kbStart; each kept until
+  // KB_CANDS_RING newer ones arrive (kbCands returns nullptr then, or for one not yet here).
+  uint32_t kbCandsReceived() const { return kbCandsN; }
+  const KbCands* kbCands(uint32_t index) const;
 
   static uint32_t ruleHash(const char* rule, uint8_t scope, bool wide);
 
@@ -143,6 +218,10 @@ class Link {
   bool decodeAttention(const uint8_t* body, size_t len);
   bool decodeDetail(const uint8_t* body, size_t len);
   bool decodeResult(const uint8_t* body, size_t len, uint32_t re);
+  bool decodeKbCands(const uint8_t* body, size_t len);
+  // Asks for the last message from det.len (a first ask or a resume).
+  void askLastMessage();
+  uint32_t sendKbCmd(uint8_t op, int64_t arg, uint32_t holdMs);
 
   LinkPort& port;
   LinkConfig cfg;
@@ -150,6 +229,11 @@ class Link {
   Detail det;
   CmdOutcome outcome;
   uint32_t detailCmdId = 0;
+  bool welcomeKeys = false;
+  uint32_t kbOpenKid = 0;
+  uint32_t kbSid = 0;
+  uint32_t kbCandsN = 0;
+  KbCands kbRing[KB_CANDS_RING];
 
   uint8_t chunkBuf[MAX_CHUNK];
   char lineBuf[256];
@@ -174,6 +258,7 @@ class Link {
   uint32_t syncMs = 0;
   uint32_t ver = 1;
   uint32_t bad = 0;
+  uint32_t welcomes = 0;
 };
 
 }  // namespace agentlink

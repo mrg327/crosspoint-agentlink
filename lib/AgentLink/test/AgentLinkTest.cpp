@@ -135,6 +135,55 @@ struct Fixture {
     const auto f = frameOf({buf, buf + w.size()});
     link->feed(f.data(), f.size(), now);
   }
+  // A detail chunk of session `sid`'s last message `lm`.
+  void lastMessageChunk(const uint32_t sid, const uint32_t lm, const std::string& text, const uint32_t off,
+                        const uint32_t total) {
+    std::vector<uint8_t> buf(text.size() + 64);
+    CborWriter w(buf.data(), buf.size());
+    w.map(3);
+    w.uint(0);
+    w.uint(AL_MT_DETAIL);
+    w.uint(1);
+    w.uint(60);
+    w.uint(3);
+    w.map(5);
+    w.uint(1);
+    w.uint(sid);
+    w.uint(2);
+    w.text(text.c_str());
+    w.uint(3);
+    w.uint(off);
+    w.uint(4);
+    w.uint(total);
+    w.uint(5);
+    w.uint(lm);
+    ASSERT_TRUE(w.ok());
+    const auto f = frameOf({buf.data(), buf.data() + w.size()});
+    link->feed(f.data(), f.size(), now);
+  }
+  // A result answering envelope `re`: ok, or refused with `err`.
+  void result(const uint32_t re, const bool ok, const uint8_t err = 0) {
+    uint8_t buf[32];
+    CborWriter w(buf, sizeof(buf));
+    w.map(4);
+    w.uint(0);
+    w.uint(AL_MT_RESULT);
+    w.uint(1);
+    w.uint(61);
+    w.uint(2);
+    w.uint(re);
+    w.uint(3);
+    w.map(ok ? 1 : 2);
+    w.uint(0);
+    w.boolean(ok);
+    if (!ok) {
+      w.uint(1);
+      w.uint(err);
+    }
+    ASSERT_TRUE(w.ok());
+    const auto f = frameOf({buf, buf + w.size()});
+    link->feed(f.data(), f.size(), now);
+  }
   void linkUp() {
     link->tick(now);
     port.sent();
@@ -365,6 +414,20 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
       "0884"
       "00010203");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+}
+
+TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
+  Fixture fx;
+  fx.cfg.keys = true;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  fx.link->tick(fx.now);
+  const auto body = bodyOf(fx.port.sent()[0]);
+  // feats [focus, ack, approve, reply, keys]: keys is 8, inside feats' 0..8; no new minor
+  const auto tail = unhex(
+      "0885"
+      "0001020308");
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181a"));  // still [0, 26]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -804,4 +867,205 @@ TEST(Repaint, OnlyUrgentContentRepaintsOnItsOwn) {
   w.show(1, 1, 0xFFFFFF00u);
   EXPECT_TRUE(w.due(2, 2, 0xFFFFFF00u + URGENT_REPAINT_MS));
   EXPECT_FALSE(w.due(2, 2, 0x100u));
+}
+
+// ---- the last message (proto 0.18) -----------------------------------------------------------------
+
+TEST(LastMessage, SessionKeysDecode) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");
+  const uint32_t v = fx.link->version();
+  fx.deliver("base/session_last_message");  // sid 3: done, lm 7, ll 1834
+  const Model& m = fx.link->model();
+  ASSERT_EQ(m.sessionCount(), 3u);
+  const Session* s = nullptr;
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    if (m.session(i).sid == 3) s = &m.session(i);
+  }
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->lm, 7u);
+  EXPECT_EQ(s->ll, 1834u);
+  EXPECT_STREQ(s->lp, "Built and flashed. The watch now shows the agent's last message.");
+  EXPECT_NE(fx.link->version(), v);
+  // Privacy meta: the preview goes, the id and length stay (and that shows: the card changes).
+  const uint32_t v2 = fx.link->version();
+  fx.sessionUpd(3, 38, "");
+  EXPECT_STREQ(s->lp, "");
+  EXPECT_EQ(s->lm, 7u);
+  EXPECT_NE(fx.link->version(), v2);
+  // A new prompt clears it.
+  fx.sessionUpd(3, 36, nullptr, 0);
+  EXPECT_EQ(s->lm, 0u);
+}
+
+TEST(LastMessage, FetchAssemblesFourChunks) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/session_last_message");       // sid 3, lm 7
+  EXPECT_EQ(fx.link->fetchLastMessage(99), 0u);  // no such session
+  const uint32_t id = fx.link->fetchLastMessage(3);
+  ASSERT_NE(id, 0u);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  // {op detail, sid 3, arg 0}: no rid. The vector's is the same ask from byte 1024.
+  EXPECT_EQ(bodyOf(sent[0]), unhex("a3000701030300"));
+  EXPECT_EQ(bodyOf(unhex(vec("base/cmd_detail_last_message").hex)), unhex("a30007010303190400"));
+
+  const std::string a(1024, 'a'), b(1024, 'b'), c(1024, 'c'), d = "the end";
+  const uint32_t total = static_cast<uint32_t>(a.size() + b.size() + c.size() + d.size());
+  fx.deliver("base/detail_last_message");  // sid 3, lm 7, but at byte 1024 while we are at 0: dropped
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  fx.lastMessageChunk(3, 7, a, 0, total);
+  fx.lastMessageChunk(3, 6, "an older message", 1024, total);  // another lm: dropped
+  fx.lastMessageChunk(4, 7, "another session", 1024, total);   // another sid: dropped
+  fx.deliver("base/detail_chunk");                             // a request's chunk: dropped
+  EXPECT_EQ(fx.link->detail().len, 1024u);
+  fx.lastMessageChunk(3, 7, b, 1024, total);
+  fx.lastMessageChunk(3, 7, c, 2048, total);
+  EXPECT_FALSE(fx.link->detail().done);
+  fx.lastMessageChunk(3, 7, d, 3072, total);
+  const Detail& det = fx.link->detail();
+  EXPECT_TRUE(det.done);
+  EXPECT_FALSE(det.failed);
+  EXPECT_TRUE(det.isLastMessage(3, 7));
+  EXPECT_EQ(det.len, total);
+  EXPECT_EQ(std::string(det.text), a + b + c + d);
+}
+
+TEST(LastMessage, MissingChunkIsAskedForAgain) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/session_last_message");
+  const uint32_t id = fx.link->fetchLastMessage(3);
+  fx.port.sent();
+  const std::string a(1024, 'a'), b(1024, 'b'), c = "tail";
+  const uint32_t total = 2048 + 4;
+  fx.lastMessageChunk(3, 7, a, 0, total);
+  fx.lastMessageChunk(3, 7, c, 2048, total);  // 1024 went missing: not kept
+  fx.result(id, true);
+  EXPECT_FALSE(fx.link->detail().done);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(bodyOf(sent[0]), unhex("a30007010303190400"));  // from byte 1024
+  fx.lastMessageChunk(3, 7, b, 1024, total);
+  fx.lastMessageChunk(3, 7, c, 2048, total);
+  EXPECT_TRUE(fx.link->detail().done);
+  EXPECT_EQ(std::string(fx.link->detail().text), a + b + c);
+}
+
+TEST(LastMessage, StaleDeniedAndANewMessageMidFetch) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/session_last_message");
+  uint32_t id = fx.link->fetchLastMessage(3);
+  fx.result(id, false, AL_RESULT_ERR_STALE);  // the daemon has no message any more
+  EXPECT_TRUE(fx.link->detail().failed);
+  EXPECT_EQ(fx.link->detail().err, AL_RESULT_ERR_STALE);
+
+  id = fx.link->fetchLastMessage(3);
+  fx.result(id, false, AL_RESULT_ERR_DENIED);  // privacy meta
+  EXPECT_TRUE(fx.link->detail().failed);
+  EXPECT_EQ(fx.link->detail().err, AL_RESULT_ERR_DENIED);
+
+  // A new message arrives mid-fetch: the fetch starts over on it.
+  id = fx.link->fetchLastMessage(3);
+  fx.port.sent();
+  fx.lastMessageChunk(3, 7, "old start ", 0, 30);
+  fx.sessionUpd(3, 36, nullptr, 8);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(bodyOf(sent[0]), unhex("a3000701030300"));
+  EXPECT_TRUE(fx.link->detail().isLastMessage(3, 8));
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  fx.result(id, true);                            // the old ask's result: not this fetch's
+  fx.lastMessageChunk(3, 7, "old rest", 10, 30);  // the old message: dropped
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  fx.lastMessageChunk(3, 8, "new", 0, 3);
+  EXPECT_TRUE(fx.link->detail().done);
+  EXPECT_STREQ(fx.link->detail().text, "new");
+
+  // The message is cleared mid-fetch (a new prompt): it fails as stale.
+  fx.link->fetchLastMessage(3);
+  fx.sessionUpd(3, 36, nullptr, 0);
+  EXPECT_TRUE(fx.link->detail().failed);
+  EXPECT_EQ(fx.link->detail().err, AL_RESULT_ERR_STALE);
+}
+
+// ---- the keyboard (proto 0.7, ext keys) -------------------------------------------------------------
+
+TEST(Keys, WelcomeOffersThem) {
+  Fixture fx;
+  fx.linkUp();
+  EXPECT_FALSE(fx.link->keysOffered());
+  fx.deliver("ext/keys/welcome_keys");
+  EXPECT_TRUE(fx.link->keysOffered());
+  fx.deliver("base/welcome");  // a welcome without keys takes them back
+  EXPECT_FALSE(fx.link->keysOffered());
+}
+
+TEST(Keys, EncodeLikeTheVectorsAndDecodeCandidates) {
+  Fixture fx;
+  fx.linkUp();
+  const KeyRect keys[3] = {{'q', 33, 166, 40, 48}, {'w', 73, 166, 40, 48}, {KB_CP_SPACE, 153, 310, 160, 48}};
+  EXPECT_EQ(fx.link->kbStart(5, 3, keys, 3), 0u);  // not offered
+  fx.deliver("ext/keys/welcome_keys");
+  fx.port.sent();
+  ASSERT_NE(fx.link->kbStart(5, 3, keys, 3), 0u);
+  auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(sent[0], &type), bodyOf(unhex(vec("ext/keys/kb_start").hex)));
+  EXPECT_EQ(type, 20u);
+
+  const StrokePoint pts[4] = {{213, 190, 0}, {140, 240, 33}, {66, 238, 66}, {60, 236, 99}};
+  ASSERT_NE(fx.link->kbStroke(1, pts, 4), 0u);
+  sent = fx.port.sent();
+  EXPECT_EQ(bodyOf(sent[0], &type), bodyOf(unhex(vec("ext/keys/kb_stroke").hex)));
+  EXPECT_EQ(type, 21u);
+
+  ASSERT_NE(fx.link->kbPick(2), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_pick").hex)));
+  EXPECT_EQ(fx.link->kbSend(999), 0u);  // under the daemon's hold
+  ASSERT_NE(fx.link->kbSend(1250), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_send").hex)));
+  ASSERT_NE(fx.link->kbDel(), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a2000e0103"));
+
+  EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
+  fx.deliver("ext/keys/kb_cands");  // kid 5 seq 1: flash flask flashed slash, typed 0
+  ASSERT_EQ(fx.link->kbCandsReceived(), 1u);
+  const KbCands* c = fx.link->kbCands(0);
+  ASSERT_NE(c, nullptr);
+  EXPECT_EQ(c->kid, 5u);
+  EXPECT_EQ(c->seq, 1u);
+  ASSERT_EQ(c->count, 4);
+  EXPECT_STREQ(c->cands[0], "flash");
+  EXPECT_STREQ(c->cands[3], "slash");
+  EXPECT_EQ(c->typed, 0);
+  EXPECT_EQ(c->err, KB_ERR_NONE);
+  fx.deliver("ext/keys/kb_cands_denied");  // seq 2: yes tea, nothing typed, denied
+  ASSERT_EQ(fx.link->kbCandsReceived(), 2u);
+  c = fx.link->kbCands(1);
+  ASSERT_NE(c, nullptr);
+  EXPECT_EQ(c->count, 2);
+  EXPECT_EQ(c->typed, KB_ERR_NONE);
+  EXPECT_EQ(c->err, AL_RESULT_ERR_DENIED);
+  EXPECT_EQ(fx.link->kbCands(2), nullptr);
+  for (int i = 0; i < static_cast<int>(KB_CANDS_RING); ++i) fx.deliver("ext/keys/kb_cands");
+  EXPECT_EQ(fx.link->kbCands(1), nullptr);  // overwritten
+  EXPECT_NE(fx.link->kbCands(2), nullptr);
+
+  ASSERT_NE(fx.link->kbEnd(true), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_end").hex)));
+  const uint32_t n = fx.link->kbCandsReceived();
+  fx.deliver("ext/keys/kb_cands");  // the keyboard is closed: not kept
+  EXPECT_EQ(fx.link->kbCandsReceived(), n);
+  EXPECT_EQ(fx.link->kbDel(), 0u);
+
+  // Candidates for another keyboard are not this one's.
+  ASSERT_NE(fx.link->kbStart(6, 3, keys, 3), 0u);
+  EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
+  fx.deliver("ext/keys/kb_cands");  // kid 5
+  EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
 }
