@@ -176,6 +176,117 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
 
+## BLE (X4 Pro)
+
+`agentlink-x4pro` also links over Bluetooth LE, as core's
+[`protocol/transport/ble.md`](https://github.com/mrg327/agentlink/blob/main/protocol/transport/ble.md)
+says, with the StopWatch's service, so the daemon's generic BLE transport serves it:
+
+| Item | Value |
+| --- | --- |
+| Advertised name | `AgentLink-XXXX`, the last two bytes of the Bluetooth address, in the scan response |
+| Service (advertised) | `a9e1f000-7c3b-4d52-9e18-b06a35c4d2f1` |
+| `rx` (PC writes, write without response, encrypted and authenticated) | `a9e1f001-7c3b-4d52-9e18-b06a35c4d2f1` |
+| `tx` (reader notifies) | `a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1` |
+| Fragments | `FIRST`/`LAST`/seq header, MTU 247 asked for, fragments up to MTU − 3 |
+| Security | LE Secure Connections, MITM, bonded; passkey shown on the reader (display only) |
+| hello | the USB one, same `uid` (Wi-Fi MAC + two zero bytes): one device whichever transport |
+
+Nothing goes either way until the link is encrypted with an authenticated key: the stack refuses
+`rx` writes before that, and the link (hello, the session model) is allocated only once the PC has
+subscribed to `tx` on such a link. A pairing that ends unauthenticated (Just Works) drops the PC.
+
+**No BLE on the X4/X3.** The C3's stack takes ~49 KB of internal RAM and the link 16 KB; with the
+reader's 32 KB block that is past the heap floor the page turner keeps
+(`lib/BlePageTurner/src/RadioPolicy.h`), and the C3 env would need its rebuilt core changed for the
+peripheral role. `agentlink` stays USB only.
+
+### Which transport
+
+`agentlink::pickTransport` (`lib/AgentLink/include/AgentLink/Transport.h`, host-tested):
+
+- **Auto** (the default): USB while a USB host sends SOF (the same 2 s debounce as before), BLE
+  otherwise. Plugging in moves the link to USB and turns the radio off; unplugging frees the USB link
+  and starts the radio.
+- One link at a time: the link on the old transport is freed before the new one is made, so the
+  screens see "link lost" (hatched tiles) for a moment, then a fresh welcome and snapshot.
+- BLE runs only when nothing else wants the radio: never with Wi-Fi on, never while the page turner
+  runs, starts or stops, and it gives the radio back when the page turner asks (the page turner's
+  start task waits in `releaseCaches()` until the main loop has stopped it). It starts only with the
+  page turner's S3 heap room (`RadioPolicy.h`, `kS3Profile`); a refused or failed start waits 10 s.
+- USB Drive and sleep turn it off. While the reader sleeps there is no radio, as there is no USB link.
+- While the radio is up the CPU stays at full speed (the page turner does the same); auto-sleep is
+  unchanged, so an idle reader still sleeps and the radio goes with it.
+- Advertising: every 100-150 ms for 30 s after the radio starts or a PC disconnects, then every
+  1-1.5 s. None while a PC is connected (one connection).
+
+Log lines (`ALINK`): `transport usb -> ble (mode auto, usb host 0)`, `link up transport usb|ble`,
+`link down transport usb|ble (why)` (plus the old `USB up: …` and `…: link freed`), `ble on as
+AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `ble connect (handle h,
+reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`,
+`pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
+`pair ok|failed`, `pair cancelled: advertising paused 30 s`.
+
+### Pairing
+
+1. Unplug the reader, or force BLE with the cable in (below). It advertises as `AgentLink-XXXX`.
+2. On the PC, run agentlinkd built with core's BLE transport (cargo feature `ble`) and pair with
+   `agentlink pair`: on Linux it asks for the digits in the terminal (a BlueZ agent); macOS and
+   Windows show their own prompt, as the reader sends a Security Request on connect. Pairing also
+   puts the reader's `uid` in the daemon's trusted list, which BLE needs.
+3. The reader opens the pairing screen over whatever is shown: the Bluetooth rune and the six-digit
+   passkey in large glyphs (`123 456`), the PC's name in the header when a link has told it since
+   boot. Type the passkey on the PC.
+4. Paired: the screen closes by itself and the link comes up (`ALINK pair ok`, `link up transport
+   ble`). The bond is kept: next time the PC reconnects encrypted, with no screen.
+5. Back (key, header chevron or edge swipe) cancels: the PC is dropped and the reader stops
+   advertising for 30 s. A failed or abandoned pairing also closes the screen.
+
+NimBLE's bond store is shared with the page turner's remote; the agentlink build makes room for six
+bonds (`scripts/agentlink_nimble.h`) so a PC does not push the remote out.
+
+### Test hooks (no unplugging)
+
+Unplugging has wedged the owner's USB hub, so the transport can be forced with the cable in. Run the
+daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial console:
+
+| Command | Effect |
+| --- | --- |
+| `CMD:ALINK BLE` | BLE only, even with a USB host: the USB link is freed, the radio starts |
+| `CMD:ALINK USB` | USB only: the radio stops |
+| `CMD:ALINK AUTO` | back to the rule above |
+| `CMD:ALINK STATUS` | one line: mode, transport, linked, BLE name/ready, reconnects, last PC |
+| `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
+
+Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. The mode is not saved; a reboot goes back
+to the build default, `-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in
+`platformio.agentlink.ini`. While the link is on BLE the main loop reads `CMD:` lines itself.
+
+### Memory and flash
+
+`pio run` at `caa3a3d` (before) and with BLE:
+
+| Build | Static RAM | Flash |
+| --- | --- | --- |
+| `agentlink-x4pro`, before | 113 220 B | 5 403 498 B (82.5%) |
+| `agentlink-x4pro`, BLE | 114 084 B (+864) | 5 424 882 B (82.8%, +21 384) |
+| `agentlink`, before | 68 000 B | 5 500 709 B (83.9%) |
+| `agentlink` (no BLE, the shared code) | 68 032 B (+32) | 5 502 371 B (84.0%, +1 662) |
+
+At run time, only while the radio is up: the NimBLE stack and controller, about 46.5 KB of internal
+RAM with the host in PSRAM (the page turner's measurement on this board, `RadioPolicy.h`); the
+reassembly buffer (4 KB) and the received-message ring (8 KB), in PSRAM. The link is the same 15.6 KB
+allocation as on USB, in PSRAM, made when a paired PC subscribes. Each start logs the internal heap
+before and after (`ble on as …: heap free a -> b`).
+
+### Untested
+
+There is no radio where this was written: nothing here has run on hardware. Not yet seen: the
+daemon finding and pairing the reader, the passkey screen on the panel (layout checked only as
+ASCII renders of the glyphs), notify back-pressure on a 4 KB snapshot, the hand-over between the
+page turner and agentlink BLE, the internal-heap figures (the stack's cost is the page turner's
+measurement of NimBLE on this board, not this build's), and the six-bond store with existing bonds.
+
 ## Panel updates
 
 Panel health comes first: the Agents screens update the panel as rarely as they can, and the reader
@@ -226,7 +337,7 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 
 ## Deferred
 
-- BLE (phase 3), the text capability (core issue `20261205-7dce`), C61 boards and touch-first
+- BLE on the X4/X3 (see [BLE](#ble-x4-pro)), the text capability (core issue `20261205-7dce`), C61 boards and touch-first
   layouts. S3 builds only as `agentlink-x4pro`; other S3 boards need their own env.
 - Session `q`/`rp` replies, quick replies (`welcome.replies`), dictation, answer-window countdown.
 - More than 2 waiting requests: the third is not held; when one clears the device re-handshakes and
@@ -240,12 +351,15 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 cmake -S lib/AgentLink/test -B build/al && cmake --build build/al && ctest --test-dir build/al
 ```
 
-35 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
+50 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
 demux (CMD lines between frames, damaged and over-long chunks), the CBOR reader on every vector,
 the link against every vector in core's `protocol/vectors/base` and `ext` (decoding the daemon's
 messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `cmd_approve`,
 `cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync, the version not
-bumping on updates nothing shows, and the repaint gate. The vectors and
+bumping on updates nothing shows, and the repaint gate. 14 more for BLE (`BleFragTest.cpp`): ble.md's
+`hello_sim` worked example fragment by fragment, round trips at every fragment size up to 4096
+bytes, seq wrapping, each of the four reassembly rules, the message ring, the transport choice, and
+the link speaking bare envelopes over a message port (a lost message asks for a resync). The vectors and
 `agentlink_names.h` come from core through `lib/AgentLink/tools/sync_core.py <core>` (pinned in
 `lib/AgentLink/CORE_REV`).
 
