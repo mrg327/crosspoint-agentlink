@@ -83,6 +83,9 @@ class Link {
   uint32_t peerMinor() const { return minor; }
   uint8_t privacy() const { return privacyLevel; }
   uint32_t lastRxMs() const { return lastRx; }
+  // The daemon's clock (unix seconds) from the welcome's time sync, run forward on the device
+  // clock; 0 before a welcome.
+  uint32_t unixNow() const { return syncUnix ? syncUnix + (now - syncMs) / 1000 : 0; }
   // Bumped when something the screens show may have changed; not by session tool, tst, sub or ctx
   // alone, nor by a request re-sent unchanged.
   uint32_t version() const { return ver; }
@@ -149,6 +152,8 @@ class Link {
   uint32_t minor = 0;
   uint8_t privacyLevel = AL_PRIVACY_PREVIEW;
   char host[33] = {};
+  uint32_t syncUnix = 0;
+  uint32_t syncMs = 0;
   uint32_t ver = 1;
   uint32_t bad = 0;
 };

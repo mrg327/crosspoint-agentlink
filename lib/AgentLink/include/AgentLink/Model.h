@@ -22,6 +22,11 @@ constexpr size_t DETAIL_MAX = 4096;
 // Returns false when the text was cut.
 bool copyText(char* dst, size_t cap, const char* src, size_t len);
 
+// What a tool call did, for the session screen's step glyphs. Device-side: from the tool name.
+enum class Step : uint8_t { None, Edit, Run, Read, Search, Web, Other };
+Step stepOf(const char* tool);
+constexpr size_t MAX_STEPS = 3;
+
 struct Session {
   uint32_t sid = 0;
   uint32_t tst = 0;  // last state change (unix)
@@ -29,6 +34,11 @@ struct Session {
   uint8_t state = AL_SESS_STATE_IDLE;
   uint8_t sub = 0;  // input_sub when state == input
   uint8_t ctx = 255;
+  uint16_t n = 0;  // tool steps in the current turn (key 15)
+  // The last steps, newest first, recorded on the device as tool calls arrive; stepAt is unix
+  // seconds (0 = unknown).
+  Step steps[MAX_STEPS] = {};
+  uint32_t stepAt[MAX_STEPS] = {};
   char repo[33] = {};
   char tool[25] = {};
   char sum[81] = {};
@@ -67,6 +77,9 @@ struct Attention {
 
   bool offers(const uint8_t action) const { return action < 8 && (acts & (1u << action)) != 0; }
 };
+
+// Records a step at the front of the session's history.
+void pushStep(Session& s, Step step, uint32_t atUnix);
 
 // Higher sorts first in the session list: waiting, failed, working, finished, idle.
 int sessionRank(const Session& s);

@@ -24,6 +24,7 @@ enum : uint16_t {
   P_HN = 1 << 7,
   P_Q = 1 << 8,
   P_CTX = 1 << 9,
+  P_N = 1 << 10,
 };
 
 bool readSmall(CborReader& r, uint32_t& out) {
@@ -491,6 +492,20 @@ bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
       if (!r.readArray(count) || count != 2 || !r.readUint(major) || !r.readUint(minorV)) return false;
       minor = static_cast<uint32_t>(minorV);
       sawProto = true;
+    } else if (key == 2) {
+      size_t fields;
+      if (!r.readMap(fields)) return false;
+      for (size_t f = 0; f < fields; ++f) {
+        uint64_t fk, v;
+        if (!r.readUint(fk)) return false;
+        if (fk == 0) {
+          if (!r.readUint(v)) return false;
+          syncUnix = static_cast<uint32_t>(v);
+          syncMs = now;
+        } else if (!r.skip()) {
+          return false;
+        }
+      }
     } else if (key == 1 || key == 3) {
       size_t fields;
       if (!r.readMap(fields)) return false;
@@ -579,6 +594,11 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
         ok = readTextInto(r, in.tool, sizeof(in.tool));
         present |= P_TOOL;
         break;
+      case 15:
+        ok = r.readUint(v);
+        in.n = static_cast<uint16_t>(v > 0xFFFF ? 0xFFFF : v);
+        present |= P_N;
+        break;
       case 8:
         ok = readSmall(r, in.tst);
         present |= P_TST;
@@ -608,8 +628,20 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
   if (!hasSid) return false;
   Session* slot = mdl.sessionFor(in.sid, true, sessionRank(in));
   if (!slot) return false;
+  // A new tool call (the step count moved, or another tool) goes to the front of the history.
+  const bool newStep =
+      (present & P_TOOL) && in.tool[0] && (((present & P_N) && in.n != slot->n) || strcmp(in.tool, slot->tool) != 0);
   if (full) {
+    Step steps[MAX_STEPS];
+    uint32_t stepAt[MAX_STEPS];
+    memcpy(steps, slot->steps, sizeof(steps));
+    memcpy(stepAt, slot->stepAt, sizeof(stepAt));
+    const bool same = slot->sid == in.sid;
     *slot = in;
+    if (same) {
+      memcpy(slot->steps, steps, sizeof(steps));
+      memcpy(slot->stepAt, stepAt, sizeof(stepAt));
+    }
   } else {
     if (present & P_AGENT) slot->agent = in.agent;
     if (present & P_STATE) slot->state = in.state;
@@ -621,7 +653,9 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (present & P_HN) memcpy(slot->hostName, in.hostName, sizeof(in.hostName));
     if (present & P_Q) memcpy(slot->q, in.q, sizeof(in.q));
     if (present & P_CTX) slot->ctx = in.ctx;
+    if (present & P_N) slot->n = in.n;
   }
+  if (newStep) pushStep(*slot, stepOf(in.tool), unixNow());
   mdl.markSeen(slot);
   return true;
 }

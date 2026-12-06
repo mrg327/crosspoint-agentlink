@@ -727,6 +727,41 @@ TEST(Link, InvisibleSessionDeltasDoNotBumpTheVersion) {
   EXPECT_NE(fx.link->version(), v3);
 }
 
+TEST(Link, ToolCallsBuildTheStepHistory) {
+  Fixture fx;
+  fx.linkUp();
+  ASSERT_NE(fx.link->unixNow(), 0u);  // the welcome's time sync
+  const uint32_t t0 = fx.link->unixNow();
+  fx.deliver("base/snapshot_two");
+  const Model& m = fx.link->model();
+  const auto& s = m.session(0);
+  ASSERT_EQ(s.sid, 1u);
+  const Step before = s.steps[0];
+
+  fx.now += 5000;
+  fx.sessionUpd(1, 6, "Bash");
+  EXPECT_EQ(s.steps[0], Step::Run);
+  EXPECT_EQ(s.stepAt[0], t0 + 5);
+  EXPECT_EQ(s.steps[1], before);
+  fx.sessionUpd(1, 6, "Bash");  // the same tool again, no step count: no new step
+  EXPECT_EQ(s.steps[1], before);
+  fx.sessionUpd(1, 15, nullptr, 7);  // a step count alone is not a call
+  fx.sessionUpd(1, 6, "Edit");
+  fx.sessionUpd(1, 6, "Grep");
+  EXPECT_EQ(s.steps[0], Step::Search);
+  EXPECT_EQ(s.steps[1], Step::Edit);
+  EXPECT_EQ(s.steps[2], Step::Run);
+  fx.deliver("base/snapshot_two");  // its tool differs from Grep: one more step, history kept
+  EXPECT_EQ(s.steps[1], Step::Search);
+  EXPECT_EQ(s.steps[2], Step::Edit);
+  fx.deliver("base/snapshot_two");  // the same snapshot again: nothing new
+  EXPECT_EQ(s.steps[1], Step::Search);
+  EXPECT_EQ(stepOf("WebFetch"), Step::Web);
+  EXPECT_EQ(stepOf("Read"), Step::Read);
+  EXPECT_EQ(stepOf("mcp__x__y"), Step::Other);
+  EXPECT_EQ(stepOf(""), Step::None);
+}
+
 TEST(Link, RequestResentUnchangedDoesNotBumpTheVersion) {
   Fixture fx;
   fx.linkUp();

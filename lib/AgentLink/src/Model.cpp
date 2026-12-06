@@ -6,6 +6,26 @@
 
 namespace agentlink {
 
+Step stepOf(const char* tool) {
+  if (!tool || !tool[0]) return Step::None;
+  const auto is = [tool](const char* name) { return strcmp(tool, name) == 0; };
+  if (is("Edit") || is("MultiEdit") || is("Write") || is("NotebookEdit")) return Step::Edit;
+  if (is("Bash") || is("BashOutput") || is("KillShell")) return Step::Run;
+  if (is("Read") || is("NotebookRead")) return Step::Read;
+  if (is("Grep") || is("Glob") || is("LS")) return Step::Search;
+  if (is("WebFetch") || is("WebSearch")) return Step::Web;
+  return Step::Other;
+}
+
+void pushStep(Session& s, const Step step, const uint32_t atUnix) {
+  for (size_t i = MAX_STEPS - 1; i > 0; --i) {
+    s.steps[i] = s.steps[i - 1];
+    s.stepAt[i] = s.stepAt[i - 1];
+  }
+  s.steps[0] = step;
+  s.stepAt[0] = atUnix;
+}
+
 bool copyText(char* dst, const size_t cap, const char* src, size_t len) {
   if (cap == 0) return false;
   bool whole = true;
