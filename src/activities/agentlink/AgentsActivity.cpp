@@ -226,7 +226,8 @@ void AgentsActivity::render(RenderLock&&) {
     }
     // On the black tile the white disc keeps its "!" knocked out in black.
     agentscreens::drawGlyph(renderer, *t.glyph, gx, gy, !black);
-    const int nameDy = (nameH - renderer.getLineHeight(nameFont)) / 2;
+    // Same baseline in every tile, whichever font the name needed.
+    const int nameDy = renderer.getFontAscenderSize(NOTOSANS_16_FONT_ID) - renderer.getFontAscenderSize(nameFont);
     renderer.drawText(nameFont, b.x + (b.w - nameW) / 2, ny + nameDy, name.c_str(), !black, EpdFontFamily::BOLD);
     if (t.age[0]) renderer.drawText(UI_10_FONT_ID, b.x + (b.w - ageW) / 2, ay, t.age, !black);
   }
