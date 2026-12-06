@@ -118,6 +118,37 @@ const agentglyph::Glyph& stepGlyph(const Step step) {
   }
 }
 
+std::vector<std::string> wrapLines(const GfxRenderer& renderer, const int fontId, const std::string& text,
+                                   const int width, const int maxLines) {
+  std::vector<std::string> lines;
+  size_t start = 0;
+  while (start <= text.size() && static_cast<int>(lines.size()) < maxLines) {
+    size_t end = text.find('\n', start);
+    if (end == std::string::npos) end = text.size();
+    const std::string para = text.substr(start, end - start);
+    if (para.empty()) {
+      lines.emplace_back();
+    } else {
+      for (auto& l : renderer.wrappedText(fontId, para.c_str(), width, maxLines - static_cast<int>(lines.size()))) {
+        lines.push_back(std::move(l));
+      }
+    }
+    start = end + 1;
+  }
+  return lines;
+}
+
+bool canType(const agentlink::Link& link, const uint32_t sid) {
+  if (!link.keysOffered() || link.state() != agentlink::LinkState::Linked) return false;
+  const agentlink::Model& m = link.model();
+  if (m.attentionForSession(sid)) return false;
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    const Session& s = m.session(i);
+    if (s.sid == sid) return s.state != AL_SESS_STATE_INPUT && s.state != AL_SESS_STATE_ENDED;
+  }
+  return false;
+}
+
 std::string middleCut(const GfxRenderer& renderer, const int fontId, const char* text, const int maxWidth,
                       const bool bold) {
   const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;

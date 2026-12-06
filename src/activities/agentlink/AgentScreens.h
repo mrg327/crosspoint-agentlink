@@ -8,9 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "AgentGlyphs.h"
 #include "agentlink/AgentLinkService.h"
+#include "fontIds.h"
 
 class GfxRenderer;
 class MappedInputManager;
@@ -74,6 +76,18 @@ bool isClaude(const agentlink::Session* s);
 // `text` cut in the middle to fit `maxWidth` ("crossp…agentlink"), so names sharing a prefix stay
 // apart.
 std::string middleCut(const GfxRenderer& renderer, int fontId, const char* text, int maxWidth, bool bold);
+
+// Body text, the reader's default book size (its text boxes and the message pages).
+constexpr int BODY_FONT_ID = NOTOSANS_14_FONT_ID;
+
+// `text` wrapped to `width`, its line breaks kept (an empty line for a blank one), at most
+// `maxLines` lines.
+std::vector<std::string> wrapLines(const GfxRenderer& renderer, int fontId, const std::string& text, int width,
+                                   int maxLines);
+
+// The keyboard can type into session `sid` now: the daemon offers keys, the session is there and
+// nothing is waiting on it (the daemon refuses typing while a request is open or the agent asks).
+bool canType(const agentlink::Link& link, uint32_t sid);
 
 // Diagonal lines over a box: content that is no longer live (link lost).
 void drawHatch(const GfxRenderer& renderer, const Box& box);

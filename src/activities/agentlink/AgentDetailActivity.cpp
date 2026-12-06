@@ -5,11 +5,13 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
+#include "AgentKeysActivity.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
@@ -149,7 +151,10 @@ void AgentDetailActivity::rebuild() {
       steps[i] = s ? s->steps[i] : agentlink::Step::None;
       agentscreens::formatAge(stepAge[i], sizeof(stepAge[i]), now, s ? s->stepAt[i] : 0);
     }
-    add(Kind::Focus, Shape::Big, tr(STR_AGENTS_OPEN_ON_PC), 0);
+    // Glyphs alone when the two share the row; Open on PC keeps its label when alone.
+    const bool keys = agentscreens::canType(*link, sid);
+    if (keys) add(Kind::Keys, Shape::Big, "", 0, true);
+    add(Kind::Focus, Shape::Big, keys ? "" : tr(STR_AGENTS_OPEN_ON_PC), 0);
   }
   if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
   layoutWidth = 0;  // re-wrap
@@ -224,7 +229,10 @@ void AgentDetailActivity::hashScreen() {
   urgent.add(static_cast<uint32_t>(requestCount));
   urgent.add(feedback);
   urgent.add(feedbackMsg);
-  for (int i = 0; i < buttonCount; ++i) urgent.add(buttons[i].label);
+  for (int i = 0; i < buttonCount; ++i) {
+    urgent.byte(static_cast<uint8_t>(buttons[i].kind));
+    urgent.add(buttons[i].label);
+  }
   if (rid) {
     urgent.add(title.c_str());
     urgent.add(body.c_str());
@@ -262,14 +270,40 @@ void AgentDetailActivity::repaint() {
   requestUpdate();
 }
 
-void AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) {
+void AgentDetailActivity::openKeys() {
+  auto screen = makeUniqueNoThrow<AgentKeysActivity>(renderer, mappedInput, sid);
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: keyboard screen (%u bytes)", static_cast<unsigned>(sizeof(AgentKeysActivity)));
+    return;
+  }
+  startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
+}
+
+void AgentDetailActivity::returned() {
+  // The activity manager repaints this screen now; mark what it will show.
+  feedback = nullptr;
+  feedbackMsg[0] = '\0';
+  {
+    RenderLock lock(*this);
+    rebuild();
+    layout();
+  }
+  hashScreen();
+  gate.show(wantUrgent, wantAll, millis());
+}
+
+bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) {
   Link* link = agentlinksvc::link();
-  if (!link) return;
+  if (!link) return false;
+  if (button.kind == Kind::Keys) {
+    openKeys();
+    return true;
+  }
   if (button.holdMs && heldMs < button.holdMs) {
     // Let go too early: nothing is sent; say the answer needs a hold.
     feedback = tr(STR_AGENTS_HOLD);
     feedbackMsg[0] = '\0';
-    return;
+    return false;
   }
   uint32_t id = 0;
   switch (button.kind) {
@@ -287,17 +321,17 @@ void AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       break;
     case Kind::Toggle: {
       const Attention* a = link->model().attentionFor(rid);
-      if (!a || button.a >= a->questionCount) return;
+      if (!a || button.a >= a->questionCount) return false;
       const uint8_t bit = static_cast<uint8_t>(1u << button.b);
       picks[button.a] = a->questions[button.a].multi ? static_cast<uint8_t>(picks[button.a] ^ bit) : bit;
       RenderLock lock(*this);
       rebuild();
       layout();
-      return;
+      return false;
     }
     case Kind::Send: {
       const Attention* a = link->model().attentionFor(rid);
-      if (!a) return;
+      if (!a) return false;
       id = link->answer(rid, picks, a->questionCount, heldMs);
       break;
     }
@@ -307,6 +341,8 @@ void AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     case Kind::Focus:
       id = link->focus(sid, rid);
       break;
+    case Kind::Keys:
+      break;  // opened above
   }
   pendingCmd = id;
   pendingAnswers = button.kind != Kind::Focus;
@@ -314,6 +350,7 @@ void AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
           static_cast<unsigned>(sid), static_cast<unsigned>(rid));
   feedback = id ? tr(STR_AGENTS_SENT) : tr(STR_AGENTS_REFUSED);
   feedbackMsg[0] = '\0';
+  return false;
 }
 
 bool AgentDetailActivity::switchRequest(const int step) {
@@ -424,7 +461,7 @@ void AgentDetailActivity::loop() {
     const bool wasHolding = holding;
     holding = false;
     armed = false;
-    if (wasHolding && button) activate(*button, held);
+    if (wasHolding && button && activate(*button, held)) return;
     {
       RenderLock lock(*this);
       rebuild();
@@ -512,7 +549,7 @@ bool AgentDetailActivity::handleTouch() {
     touchHolding = false;
     armed = false;
     // A finger that slid off the button (or swiped) sends nothing.
-    if (button && touchOnButton) activate(*button, held);
+    if (button && touchOnButton && activate(*button, held)) return true;
     {
       RenderLock lock(*this);
       rebuild();
@@ -633,11 +670,17 @@ void AgentDetailActivity::render(RenderLock&&) {
       case Kind::Focus:
         g = b.shape == Shape::Big ? &agentglyph::monitor34 : &agentglyph::monitor28;
         break;
+      case Kind::Keys:
+        g = &agentglyph::keyboard44;
+        break;
       default:
         break;
     }
     const int lh = renderer.getLineHeight(UI_12_FONT_ID);
-    if (b.shape == Shape::Big && g && rid) {
+    if (g && b.label[0] == '\0') {
+      // A glyph alone.
+      agentscreens::drawGlyph(renderer, *g, r.x + (r.w - g->size) / 2, r.y + (r.h - g->size) / 2, !black);
+    } else if (b.shape == Shape::Big && g && rid) {
       // Glyph over a small label.
       const int lw = renderer.getTextWidth(UI_12_FONT_ID, b.label, EpdFontFamily::BOLD);
       const int top = r.y + (r.h - (g->size + 6 + lh)) / 2;

@@ -20,7 +20,8 @@
 // With several waiting, a chip shows which and the side keys switch.
 //
 // Without one: the state glyph and how long since it changed, the last three steps as glyphs
-// (newest black), and Open on PC.
+// (newest black), and Open on PC. The keyboard button (AgentKeysActivity) sits beside Open on PC
+// while the daemon offers keys and the session can take input.
 //
 // Buttons repaint at once; so does a change to the request. The session's state and steps never
 // repaint on their own (agentlink::RepaintGate).
@@ -34,7 +35,7 @@ class AgentDetailActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus };
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Keys };
   enum class Shape : uint8_t { Big, Small, Row };
   struct Button {
     Kind kind = Kind::Focus;
@@ -55,7 +56,11 @@ class AgentDetailActivity final : public Activity {
   void hashScreen();
   void repaint();
   void repaintAfterActivate();
-  void activate(const Button& button, uint32_t heldMs);
+  // Returns true when it opened another screen (nothing to repaint here).
+  bool activate(const Button& button, uint32_t heldMs);
+  void openKeys();
+  // Back from the keyboard: rebuild and mark what the panel will show.
+  void returned();
   // Moves to the waiting request `step` places on (side keys); false when there is no other.
   bool switchRequest(int step);
   bool handleTouch();

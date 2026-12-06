@@ -1,0 +1,459 @@
+#if defined(CROSSPOINT_AGENTLINK)
+#include "AgentKeysActivity.h"
+
+#include <GfxRenderer.h>
+#include <I18n.h>
+#include <Logging.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+
+#include "MappedInputManager.h"
+#include "agentlink/AgentLinkService.h"
+#include "fontIds.h"
+
+using agentlink::Link;
+using agentscreens::Box;
+
+namespace {
+constexpr int SIDE = 16;
+constexpr int BOX_H = 150;
+constexpr int BOX_MIN_H = 90;
+constexpr int STRIP_H = 56;
+constexpr int KEY_W = 44;
+constexpr int KEY_H = 62;
+constexpr int KEY_MIN_H = 40;
+constexpr int KEY_GAP = 3;
+constexpr int ROW_GAP = 8;
+constexpr int BOTTOM = 16;
+// A repaint waits this long after the last tap (and only when what it shows changed).
+constexpr unsigned long PAUSE_MS = 500;
+// The daemon reads a stroke whose extent stays under 18 px as a tap; anything longer here is a
+// swipe, which this keyboard does not offer.
+constexpr int TAP_SLOP = 18;
+
+const char* const LETTERS[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+// The symbols layer: digits and what PROTOCOL §6a types literally.
+const char* const SYMBOLS[3] = {"1234567890", "-_./:~=+@", "#%&*?!'"};
+
+bool isLetter(const uint16_t cp) { return cp >= 'a' && cp <= 'z'; }
+bool isSymbol(const uint16_t cp) { return cp > 0x20 && cp < 0x7F && !isLetter(cp); }
+}  // namespace
+
+AgentKeysActivity::AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
+    : Activity("AgentKeys", renderer, mappedInput), sid(sid) {}
+
+void AgentKeysActivity::onEnter() {
+  Activity::onEnter();
+  // One kid per opening; a layer switch keeps it.
+  kid = (static_cast<uint32_t>(millis()) & 0xFFFFFFu) | 1u;
+  if (const Link* link = agentlinksvc::link()) {
+    welcomes = link->welcomeCount();
+    const agentlink::Model& m = link->model();
+    for (size_t i = 0; i < m.sessionCount(); ++i) {
+      if (m.session(i).sid == sid) repo = m.session(i).repo;
+    }
+  }
+  if (repo.empty()) repo = tr(STR_AGENTS);
+  {
+    RenderLock lock(*this);
+    buildLayout();
+  }
+  sendLayout();
+  repaint();  // the keyboard, once: a half refresh
+}
+
+void AgentKeysActivity::onExit() {
+  // Left without Back or Send (sleep, link change): keep what was typed, as Back does.
+  if (!closed) {
+    if (Link* link = agentlinksvc::link()) link->kbEnd(false);
+    closed = true;
+  }
+  Activity::onExit();
+}
+
+void AgentKeysActivity::buildLayout() {
+  const Box area = agentscreens::screenArea(renderer);
+  const int left = area.x + SIDE;
+  const int width = area.w - 2 * SIDE;
+  const int textTop = area.y + agentscreens::HEADER_H + 18;
+  const int fixed = (textTop - area.y) + 12 + STRIP_H + 16 + BOTTOM;
+  int keyH = KEY_H;
+  int boxH = std::min(BOX_H, area.h - fixed - (4 * keyH + 3 * ROW_GAP));
+  if (boxH < BOX_MIN_H) {  // landscape: shorter keys first, then the box
+    keyH = std::max(KEY_MIN_H, (area.h - fixed - BOX_MIN_H - 3 * ROW_GAP) / 4);
+    boxH = std::max(60, area.h - fixed - (4 * keyH + 3 * ROW_GAP));
+  }
+  textBox = Box{left, textTop, width, boxH};
+  stripBox = Box{left, textTop + boxH + 12, width, STRIP_H};
+
+  const int keyW = std::min(KEY_W, (area.w - 8 - 9 * KEY_GAP) / 10);
+  const int wideW = keyW * 3 / 2;
+  const int rowW = 10 * keyW + 9 * KEY_GAP;
+  const int top = area.y + area.h - BOTTOM - (4 * keyH + 3 * ROW_GAP);
+  const char* const* rows = symbols ? SYMBOLS : LETTERS;
+  keyCount = 0;
+  const auto add = [this, keyH](const uint16_t cp, const int x, const int y, const int w) {
+    if (keyCount >= static_cast<int>(MAX_KEYS)) return;
+    keys[keyCount++] = Key{cp, Box{x, y, w, keyH}};
+  };
+  for (int r = 0; r < 3; ++r) {
+    const int n = static_cast<int>(strlen(rows[r]));
+    const int y = top + r * (keyH + ROW_GAP);
+    const int w = n * keyW + (n - 1) * KEY_GAP + (r == 2 ? 2 * (wideW + KEY_GAP) : 0);
+    int x = area.x + (area.w - w) / 2;
+    if (r == 2) {
+      add(agentlink::KB_CP_LAYER, x, y, wideW);
+      x += wideW + KEY_GAP;
+    }
+    for (int i = 0; i < n; ++i, x += keyW + KEY_GAP) add(static_cast<uint8_t>(rows[r][i]), x, y, keyW);
+    if (r == 2) add(agentlink::KB_CP_BACKSPACE, x, y, wideW);
+  }
+  // Space (wide) and Send, as wide together as the top row.
+  const int y = top + 3 * (keyH + ROW_GAP);
+  const int sendW = rowW * 130 / 466;
+  const int x = area.x + (area.w - rowW) / 2;
+  add(agentlink::KB_CP_SPACE, x, y, rowW - 6 - sendW);
+  add(CP_SEND, x + rowW - sendW, y, sendW);
+}
+
+bool AgentKeysActivity::sendLayout() {
+  Link* link = agentlinksvc::link();
+  if (!link) return false;
+  agentlink::KeyRect rects[MAX_KEYS];
+  size_t n = 0;
+  for (int i = 0; i < keyCount; ++i) {
+    if (keys[i].cp == CP_SEND) continue;  // a hold, sent as kb_send: not a key the daemon reads
+    const Box& b = keys[i].box;
+    rects[n++] = agentlink::KeyRect{keys[i].cp, static_cast<int16_t>(b.x), static_cast<int16_t>(b.y),
+                                    static_cast<uint16_t>(b.w), static_cast<uint16_t>(b.h)};
+  }
+  const uint32_t id = link->kbStart(kid, sid, rects, n);
+  LOG_INF("ALINK", "keys open: kid %u sid %u, %u keys%s -> %u", static_cast<unsigned>(kid), static_cast<unsigned>(sid),
+          static_cast<unsigned>(n), symbols ? " (symbols)" : "", static_cast<unsigned>(id));
+  return id != 0;
+}
+
+void AgentKeysActivity::apply(const agentlink::KbCands& c) {
+  // The key of the tap this answers.
+  const uint16_t cp = c.seq >= 1 && c.seq <= seq && seq - c.seq < PENDING ? pendingCp[c.seq % PENDING] : 0;
+  if (c.err == AL_RESULT_ERR_UNSUPPORTED) {
+    err = Err::Unsupported;  // not a terminal the daemon can type into (Kitty only today)
+    return;
+  }
+  if (c.err != agentlink::KB_ERR_NONE) {
+    // Denied: a request is open (or a question waits), nothing was typed. Stale: the daemon lost
+    // the keyboard; open it again.
+    err = Err::Denied;
+    if (c.err == AL_RESULT_ERR_STALE) sendLayout();
+    return;
+  }
+  err = Err::None;
+  const auto takeCands = [this, &c]() {
+    candCount = c.count;
+    for (uint8_t i = 0; i < agentlink::KB_MAX_CANDS; ++i) cands[i] = i < c.count ? c.cands[i] : "";
+    typed = c.typed;
+  };
+  if (cp == agentlink::KB_CP_SPACE) {
+    // Ends the word: the next letter starts a new one. The candidates stay pickable.
+    tapOpen = false;
+    glue = false;
+    takeCands();
+    typed = agentlink::KB_ERR_NONE;
+    return;
+  }
+  if (cp == agentlink::KB_CP_BACKSPACE) {
+    // The daemon erases the last word.
+    if (!words.empty()) words.pop_back();
+    tapOpen = false;
+    glue = false;
+    prefix.clear();
+    candCount = 0;
+    typed = agentlink::KB_ERR_NONE;
+    return;
+  }
+  if (isSymbol(cp)) {
+    // Typed literally, glued to the word before it and the one after it.
+    const std::string joined = (words.empty() ? std::string() : words.back()) + static_cast<char>(cp);
+    if (words.empty()) {
+      words.push_back(joined);
+    } else {
+      words.back() = joined;
+    }
+    tapOpen = false;
+    prefix = joined;
+    glue = true;
+    candCount = 0;
+    typed = agentlink::KB_ERR_NONE;
+    return;
+  }
+  if (!isLetter(cp)) return;  // the layer key types nothing
+  takeCands();
+  if (c.typed == agentlink::KB_ERR_NONE) return;
+  // The tap-run's best spelling replaces the word it typed before; a new run appends.
+  const bool joins = (tapOpen && !words.empty()) || glue;
+  const std::string full = (joins ? prefix : std::string()) + c.cands[c.typed];
+  if (joins) {
+    words.back() = full;
+  } else {
+    prefix.clear();
+    words.push_back(full);
+  }
+  glue = false;
+  tapOpen = true;
+}
+
+void AgentKeysActivity::onPicked(const uint8_t index) {
+  if (index >= candCount || words.empty()) return;
+  words.back() = prefix + cands[index];
+  typed = index;
+  tapOpen = false;
+}
+
+std::string AgentKeysActivity::composed() const {
+  std::string out;
+  for (const auto& w : words) {
+    if (!out.empty()) out += ' ';
+    out += w;
+  }
+  return out;
+}
+
+uint32_t AgentKeysActivity::contentHash() const {
+  agentlink::Fnv h;
+  h.add(composed().c_str());
+  h.byte(candCount);
+  for (uint8_t i = 0; i < candCount; ++i) h.add(cands[i].c_str());
+  h.byte(typed);
+  h.byte(static_cast<uint8_t>(err));
+  h.byte(holdHint ? 1 : 0);
+  h.byte(symbols ? 1 : 0);
+  return h.value();
+}
+
+void AgentKeysActivity::repaint() {
+  shownHash = contentHash();
+  requestUpdate();
+}
+
+void AgentKeysActivity::close(const bool sent) {
+  if (Link* link = agentlinksvc::link()) {
+    if (!closed) link->kbEnd(false);  // keep what was typed
+  }
+  closed = true;
+  LOG_INF("ALINK", "keys closed: kid %u, %s, %u words", static_cast<unsigned>(kid), sent ? "sent" : "back",
+          static_cast<unsigned>(words.size()));
+  ActivityResult r;
+  r.isCancelled = !sent;
+  setResult(std::move(r));
+  finish();
+}
+
+int AgentKeysActivity::keyAt(const int x, const int y) const {
+  for (int i = 0; i < keyCount; ++i) {
+    if (keys[i].box.contains(x, y)) return i;
+  }
+  return -1;
+}
+
+int AgentKeysActivity::candAt(const int x, const int y) const {
+  if (!stripBox.contains(x, y)) return -1;
+  return (x - stripBox.x) * static_cast<int>(agentlink::KB_MAX_CANDS) / stripBox.w;
+}
+
+void AgentKeysActivity::handleTouch() {
+  if (!mappedInput.hasTouch()) return;
+  Link* link = agentlinksvc::link();
+  int x = 0, y = 0;
+  if (!down && mappedInput.wasScreenTouchPressed(x, y)) {
+    down = true;
+    downX = lastX = x;
+    downY = lastY = y;
+    downAt = millis();
+    downKey = keyAt(x, y);
+    downCand = candAt(x, y);
+  }
+  if (down && mappedInput.isScreenTouchHeld(x, y)) {
+    lastX = x;
+    lastY = y;
+  }
+  if (!down || !mappedInput.wasScreenTouchReleased()) return;
+  down = false;
+  const unsigned long held = millis() - downAt;
+  lastTapAt = millis();
+  if (!link) return;
+  if (downKey >= 0) {
+    const Key& k = keys[downKey];
+    const bool stillOn = k.box.contains(lastX, lastY);
+    if (k.cp == CP_SEND) {
+      if (!stillOn) return;
+      if (held >= agentlink::KB_SEND_HOLD_MS) {
+        holdHint = false;
+        sendCmd = link->kbSend(static_cast<uint32_t>(held));
+      } else {
+        holdHint = true;  // let go too early: nothing sent; the strip says to hold
+      }
+      return;
+    }
+    if (err == Err::Unsupported) return;  // the keys are off
+    if (!stillOn || std::abs(lastX - downX) >= TAP_SLOP || std::abs(lastY - downY) >= TAP_SLOP) return;
+    if (k.cp == agentlink::KB_CP_LAYER) {
+      symbols = !symbols;
+      {
+        RenderLock lock(*this);
+        buildLayout();
+      }
+      sendLayout();
+      return;
+    }
+    holdHint = false;
+    const agentlink::StrokePoint pts[2] = {
+        {static_cast<int16_t>(downX), static_cast<int16_t>(downY), 0},
+        {static_cast<int16_t>(lastX), static_cast<int16_t>(lastY), static_cast<uint16_t>(std::min(held, 65535UL))}};
+    if (link->kbStroke(seq + 1, pts, 2)) {
+      ++seq;
+      pendingCp[seq % PENDING] = k.cp;
+    }
+    return;
+  }
+  if (downCand >= 0 && candAt(lastX, lastY) == downCand && downCand < candCount && err == Err::None) {
+    holdHint = false;
+    pickIndex = static_cast<uint8_t>(downCand);
+    pickCmd = link->kbPick(pickIndex);
+  }
+}
+
+void AgentKeysActivity::loop() {
+  Link* link = agentlinksvc::link();
+  if (!link) {
+    closed = true;  // nothing to close it on
+    finish();
+    return;
+  }
+  // A re-handshake: the daemon may have dropped the keyboard; open it again (same kid, so a
+  // keyboard it kept keeps its words).
+  if (link->welcomeCount() != welcomes && link->state() == agentlink::LinkState::Linked) {
+    welcomes = link->welcomeCount();
+    sendLayout();
+  }
+  const agentlink::CmdOutcome& out = link->lastOutcome();
+  bool sent = false;
+  if (consumed != link->kbCandsReceived() || (pickCmd && out.id == pickCmd) || (sendCmd && out.id == sendCmd)) {
+    RenderLock lock(*this);  // render() reads the composition
+    // Every answer in order: the composition is rebuilt from them.
+    while (consumed < link->kbCandsReceived()) {
+      if (const agentlink::KbCands* c = link->kbCands(consumed)) apply(*c);
+      ++consumed;
+    }
+    if (pickCmd && out.id == pickCmd) {
+      pickCmd = 0;
+      if (out.ok) {
+        onPicked(pickIndex);
+      } else {
+        err = out.err == AL_RESULT_ERR_UNSUPPORTED ? Err::Unsupported : Err::Denied;
+      }
+    }
+    if (sendCmd && out.id == sendCmd) {
+      sendCmd = 0;
+      sent = out.ok;
+      if (!out.ok) err = out.err == AL_RESULT_ERR_UNSUPPORTED ? Err::Unsupported : Err::Denied;
+    }
+  }
+  if (sent) {
+    close(true);
+    return;
+  }
+
+  // Back: the key, the header chevron (its release ends a touch) or the edge swipe.
+  if (agentscreens::wentBack(mappedInput, backBox)) {
+    close(false);
+    return;
+  }
+  handleTouch();
+
+  // No feedback per tap: the box and the candidates repaint once the taps pause.
+  if (!down && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
+}
+
+void AgentKeysActivity::render(RenderLock&&) {
+  renderer.clearScreen();
+  backBox = agentscreens::drawHeader(renderer, repo.c_str(), &agentglyph::keyboard28);
+
+  // What is typed: the last lines that fit, the word a pick would replace bold and underlined.
+  renderer.drawRoundedRect(textBox.x, textBox.y, textBox.w, textBox.h, 2, 12, true);
+  const int font = agentscreens::BODY_FONT_ID;
+  const int lineH = renderer.getLineHeight(font);
+  const int innerW = textBox.w - 32;
+  const int maxLines = std::max(1, (textBox.h - 28) / lineH);
+  const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, composed(), innerW, 64);
+  const int first = std::max(0, static_cast<int>(lines.size()) - maxLines);
+  int y = textBox.y + 14;
+  for (int i = first; i < static_cast<int>(lines.size()); ++i, y += lineH) {
+    const std::string& line = lines[i];
+    const bool last = i + 1 == static_cast<int>(lines.size());
+    const size_t cut = line.rfind(' ');
+    if (!last || candCount == 0 || words.empty()) {
+      renderer.drawText(font, textBox.x + 16, y, line.c_str());
+      continue;
+    }
+    const std::string head = cut == std::string::npos ? std::string() : line.substr(0, cut + 1);
+    const std::string word = cut == std::string::npos ? line : line.substr(cut + 1);
+    const int hx = textBox.x + 16;
+    const int wx = hx + (head.empty() ? 0 : renderer.getTextWidth(font, head.c_str()));
+    if (!head.empty()) renderer.drawText(font, hx, y, head.c_str());
+    renderer.drawText(font, wx, y, word.c_str(), true, EpdFontFamily::BOLD);
+    const int ww = renderer.getTextWidth(font, word.c_str(), EpdFontFamily::BOLD);
+    renderer.fillRect(wx, y + renderer.getFontAscenderSize(font) + 4, ww, 3, true);
+  }
+
+  // The candidates, or why there are none.
+  const Box& s = stripBox;
+  renderer.drawRoundedRect(s.x, s.y, s.w, s.h, 2, 12, true);
+  if (err == Err::Unsupported) {
+    agentscreens::drawGlyph(renderer, agentglyph::monitor_off28, s.x + (s.w - 28) / 2, s.y + (s.h - 28) / 2);
+  } else if (err == Err::Denied) {
+    agentscreens::drawGlyph(renderer, agentglyph::cross36, s.x + (s.w - 36) / 2, s.y + (s.h - 36) / 2);
+  } else if (holdHint) {
+    const char* hold = tr(STR_AGENTS_HOLD);
+    const int w = renderer.getTextWidth(UI_12_FONT_ID, hold, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, s.x + (s.w - w) / 2, s.y + (s.h - renderer.getLineHeight(UI_12_FONT_ID)) / 2, hold,
+                      true, EpdFontFamily::BOLD);
+  } else {
+    const int cellW = s.w / static_cast<int>(agentlink::KB_MAX_CANDS);
+    const int ch = renderer.getLineHeight(UI_12_FONT_ID);
+    for (uint8_t i = 0; i < candCount; ++i) {
+      const bool isTyped = i == typed;
+      const auto style = isTyped ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      const std::string t = renderer.truncatedText(UI_12_FONT_ID, cands[i].c_str(), cellW - 12, style);
+      const int tw = renderer.getTextWidth(UI_12_FONT_ID, t.c_str(), style);
+      const int cx = s.x + i * cellW;
+      renderer.drawText(UI_12_FONT_ID, cx + (cellW - tw) / 2, s.y + (s.h - ch) / 2, t.c_str(), true, style);
+      if (isTyped) renderer.fillRect(cx + 6, s.y + s.h - 6, cellW - 12, 4, true);
+    }
+  }
+
+  // The keys.
+  const int lh = renderer.getLineHeight(UI_12_FONT_ID);
+  for (int i = 0; i < keyCount; ++i) {
+    const Key& k = keys[i];
+    const Box& b = k.box;
+    if (k.cp == CP_SEND) {
+      renderer.fillRoundedRect(b.x, b.y, b.w, b.h, 8, Color::Black);
+      agentscreens::drawGlyph(renderer, agentglyph::send34, b.x + (b.w - 34) / 2, b.y + (b.h - 34) / 2, false);
+      continue;
+    }
+    renderer.drawRoundedRect(b.x, b.y, b.w, b.h, 2, 8, true);
+    if (k.cp == agentlink::KB_CP_BACKSPACE) {
+      agentscreens::drawGlyph(renderer, agentglyph::backspace30, b.x + (b.w - 30) / 2, b.y + (b.h - 30) / 2);
+    } else if (k.cp != agentlink::KB_CP_SPACE) {
+      char label[4] = {static_cast<char>(k.cp), '\0', '\0', '\0'};
+      if (k.cp == agentlink::KB_CP_LAYER) snprintf(label, sizeof(label), "%s", symbols ? "abc" : "?12");
+      const int w = renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, b.x + (b.w - w) / 2, b.y + (b.h - lh) / 2, label, true, EpdFontFamily::BOLD);
+    }
+    if (err == Err::Unsupported) agentscreens::drawHatch(renderer, Box{b.x + 3, b.y + 3, b.w - 6, b.h - 6});
+  }
+  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+}
+#endif
