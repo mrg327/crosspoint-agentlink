@@ -52,6 +52,18 @@ def rect_stroke(x0, y0, w, h, sw):
     return poly([(x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h), (x0, y0)], sw)
 
 
+def round_rect_stroke(x0, y0, w, h, r, sw):
+    # Distance to the outline of a rectangle with corners of radius r.
+    cx, cy, hx, hy = x0 + w / 2, y0 + h / 2, w / 2 - r, h / 2 - r
+
+    def f(x, y):
+        qx, qy = abs(x - cx) - hx, abs(y - cy) - hy
+        outside = math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0)
+        return abs(outside - r) <= sw / 2
+
+    return f
+
+
 def fill_poly(points):
     def f(x, y):
         inside = False
@@ -155,6 +167,26 @@ SHAPES = {
     "spark": fill_poly([(12, 2), (14.8, 9.2), (22, 12), (14.8, 14.8), (12, 22), (9.2, 14.8), (2, 12), (9.2, 9.2)]),
     # Pairing (BLE): the Bluetooth rune, and the passkey's digits.
     "bt": poly([(6.5, 7.5), (17, 16.5), (12, 21), (12, 3), (17, 7.5), (6.5, 16.5)], 2.2),
+    # The last message and the keyboard (design canvas frames 9-11).
+    "bubble": union(
+        poly([(3, 5), (21, 5), (21, 16), (10, 16), (5, 20), (5, 16), (3, 16), (3, 5)], 2.2),
+        seg(7, 9, 17, 9, 2),
+        seg(7, 12.5, 13, 12.5, 2),
+    ),
+    "keyboard": union(
+        round_rect_stroke(2, 6, 20, 12, 2, 2.2),
+        disc(6, 10, 1.2),
+        disc(10, 10, 1.2),
+        disc(14, 10, 1.2),
+        disc(18, 10, 1.2),
+        seg(8, 14, 16, 14, 2.4),
+    ),
+    "backspace": union(
+        poly([(8, 5), (21, 5), (21, 19), (8, 19), (2, 12), (8, 5)], 2),
+        seg(12, 9, 17, 15, 2),
+        seg(17, 9, 12, 15, 2),
+    ),
+    "send": union(poly([(20, 5), (20, 13), (6, 13)], 2.4), poly([(10, 9), (6, 13), (10, 17)], 2.4)),
     **{f"digit{d}_": shape for d, shape in enumerate(DIGITS)},
 }
 
@@ -177,6 +209,12 @@ GLYPHS = [
     ("search", 48),
     ("web", 48),
     ("other", 48),
+    ("edit", 36),  # session steps beside the last message (72 px tiles)
+    ("run", 36),
+    ("read", 36),
+    ("search", 36),
+    ("web", 36),
+    ("other", 36),
     ("run", 34),  # request kind
     ("question", 34),
     ("check", 36),  # answers
@@ -192,6 +230,12 @@ GLYPHS = [
     ("spark", 28),
     ("bt", 28),  # pairing
     ("bt", 96),
+    ("bubble", 28),  # the message reader's header
+    ("bubble", 30),  # the message card
+    ("keyboard", 28),  # the keyboard's header
+    ("keyboard", 44),  # the keyboard button
+    ("backspace", 30),  # keys
+    ("send", 34),
 ] + [(f"digit{d}_", 80) for d in range(10)]
 
 
