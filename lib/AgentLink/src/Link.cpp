@@ -129,12 +129,22 @@ void Link::feed(const uint8_t* data, const size_t len, const uint32_t nowMs) {
 
 void Link::tick(const uint32_t nowMs) {
   now = nowMs;
-  uint8_t buf[128];
-  // Bounded per pass so a flood cannot starve the main loop; the port buffers the rest.
-  for (int i = 0; i < 64; ++i) {
-    const size_t n = port.read(buf, sizeof(buf));
-    if (n == 0) break;
-    demux.feed(buf, n);
+  if (port.messageFramed()) {
+    // Whole envelopes; chunkBuf (the COBS chunk, unused here) holds one. Bounded per pass.
+    for (int i = 0; i < 8; ++i) {
+      const size_t n = port.read(chunkBuf, MAX_PAYLOAD);
+      if (n == 0) break;
+      handleFrame(chunkBuf, n);
+    }
+    if (port.takeLoss()) onBad(this);
+  } else {
+    uint8_t buf[128];
+    // Bounded per pass so a flood cannot starve the main loop; the port buffers the rest.
+    for (int i = 0; i < 64; ++i) {
+      const size_t n = port.read(buf, sizeof(buf));
+      if (n == 0) break;
+      demux.feed(buf, n);
+    }
   }
   if (linkState == LinkState::Linked && now - lastRx >= SILENCE_REHELLO_MS) {
     linkState = LinkState::Searching;
@@ -169,6 +179,11 @@ bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bo
   w.uint(K_BODY);
   if (!w.ok() || w.size() + bodyLen > sizeof(payload)) return false;
   memcpy(payload + w.size(), body, bodyLen);
+  if (port.messageFramed()) {
+    port.write(payload, w.size() + bodyLen);
+    idOut = id;
+    return true;
+  }
   const size_t n = encodeFrame(payload, w.size() + bodyLen, txBuf, sizeof(txBuf));
   if (n == 0) return false;
   port.write(txBuf, n);

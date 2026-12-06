@@ -23,13 +23,13 @@ include(GoogleTest)
 
 get_filename_component(AGENTLINK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(AGENTLINK_SOURCES ${AGENTLINK_ROOT}/src/Frame.cpp ${AGENTLINK_ROOT}/src/Cbor.cpp ${AGENTLINK_ROOT}/src/Model.cpp
-                      ${AGENTLINK_ROOT}/src/Link.cpp)
+                      ${AGENTLINK_ROOT}/src/Link.cpp ${AGENTLINK_ROOT}/src/BleFrag.cpp)
 
 add_library(agentlink_core STATIC ${AGENTLINK_SOURCES})
 target_include_directories(agentlink_core PUBLIC ${AGENTLINK_ROOT}/include)
 target_compile_options(agentlink_core PRIVATE -Wall -Wextra -Werror)
 
-add_executable(AgentLinkTest AgentLinkTest.cpp)
+add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp)
 target_include_directories(AgentLinkTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(AgentLinkTest PRIVATE agentlink_core GTest::gtest_main)
 target_compile_options(AgentLinkTest PRIVATE -Wall -Wextra)

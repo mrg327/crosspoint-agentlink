@@ -6,8 +6,8 @@
 #include "AgentLink/Frame.h"
 #include "AgentLink/Model.h"
 
-// One AgentLink link over a byte stream (USB serial): handshake, liveness, the session model and
-// the device's commands. Single-threaded: call everything from one task.
+// One AgentLink link over a byte stream (USB serial) or a message port (BLE): handshake, liveness,
+// the session model and the device's commands. Single-threaded: call everything from one task.
 namespace agentlink {
 
 constexpr uint32_t PROTO_MAJOR = 0;
@@ -22,9 +22,17 @@ constexpr uint32_t GRANT_HOLD_MS = 1500;
 class LinkPort {
  public:
   virtual ~LinkPort() = default;
-  // Non-blocking: up to `cap` bytes that are already there.
+  // Non-blocking: up to `cap` bytes that are already there. A message port returns one whole
+  // message per call.
   virtual size_t read(uint8_t* buf, size_t cap) = 0;
+  // A byte port takes a COBS frame; a message port takes one whole envelope.
   virtual void write(const uint8_t* data, size_t len) = 0;
+  // A message port (BLE, protocol/transport/ble.md) carries whole envelopes: no COBS, no CRC and
+  // no text lines; the port does its own framing.
+  virtual bool messageFramed() const { return false; }
+  // A message port: whether a message was lost since the last call (a broken reassembly or a full
+  // queue). The link then asks for a fresh welcome and snapshot, as for a damaged USB frame.
+  virtual bool takeLoss() { return false; }
 };
 
 struct LinkConfig {
