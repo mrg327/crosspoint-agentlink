@@ -61,7 +61,7 @@ What differs from the X4/X3:
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
   USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
   right corner. Left/Right and touch reach it like the other tabs.
-- **Memory.** The 15.6 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
+- **Memory.** The 18 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
   (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
 
 ## Run the daemon
@@ -89,7 +89,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
   a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
-  reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
+  reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7, so no minor bump) on a
+  touch screen (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes.
 - **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
   hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Reader UI** (design canvas "Reader agent flow", frames 1-8). Glyphs over words, black and
@@ -119,8 +120,44 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   - **Session.** The state glyph and its age, the last three steps as glyph tiles (edit, run, read,
     search, web, other; newest black) with their ages, and Open on PC. No command text or summary.
     The steps are recorded on the device from the session's tool as calls arrive (`Model`
-    `Session::steps`), so a session seen only after a reboot starts with none.
-- **Memory.** The 15.6 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
+    `Session::steps`), so a session seen only after a reboot starts with none. When the daemon
+    offers keys (`welcome.keys`) and the session can take input (no open request, not `input`), a
+    black keyboard button sits beside Open on PC, both glyph only.
+  - **Last message** (frames 9-11; core PROTOCOL.md §6e, proto 0.18). The session keys 36-38 (`lm`,
+    `ll`, `lp`) are kept per session. With a message (`lm` ≠ 0) the session screen puts the steps
+    on one row of 72 px tiles beside the state and age, and below them a 300 px card: the bubble,
+    "1 / N" (the reader's estimated pages for `ll` bytes) and a chevron, then the 160-byte preview
+    in the body font (NotoSans 14, the reader's default book size), cut with an ellipsis. Under
+    privacy meta (`lp` empty, `ll` > 0) the card shows the bubble alone and does nothing. Below:
+    keyboard (black) and PC (outlined), glyph only.
+  - **Message reader** (frames 10, 10b). A tap on the card fetches the whole text (`cmd detail
+    {sid, arg: off}` without a rid; `detail` chunks are kept only for that sid and `lm`; a missing
+    chunk is asked for again from where the text stopped, up to three times; a new `lm` mid-fetch
+    restarts it, `lm` 0 ends it as stale; `denied` under privacy meta) and lays it out as pages in
+    NotoSans 14, wrapped as the request box is (`agentscreens::wrapLines`). Header: back, project,
+    battery, bubble. The side keys and a swipe left or right turn pages; page dots at the bottom
+    ("3 / 9" past seven pages) and the side tabs. The last page holds the black keyboard button
+    above the dots (a page of its own when the text fills it). The text is never logged (sizes
+    only: `message sid 3: in, 1834 bytes, 4 pages`).
+  - **Keyboard** (frame 11; core PROTOCOL.md §6a, KEYS). Tap only: no swipe, no per-key flash, no
+    repaint per tap. Header: back, project, battery, keyboard. A 150 px text box, the candidate
+    strip (four cells, the typed one bold and underlined; a tap is `kb_pick`), and QWERTY keys of
+    44 × 62 px with 3 px gaps: `qwertyuiop`, `asdfghjkl`, `?12 zxcvbnm ⌫`, then space and Send
+    (black, the return glyph). `?12` swaps in the symbols layer (`1234567890`, `-_./:~=+@`,
+    `#%&*?!'`, `abc` back) on the device, which sends `kb_start` again with the same kid. On entry
+    the geometry goes out in display px (`kb_start`, 29 keys; Send is not a key the daemon reads);
+    each tap is a `kb_stroke` of two points (touch-down and lift, inside the key; a finger that
+    moves 18 px or leaves the key sends nothing). The daemon spells the tapped word, types it into
+    the terminal (Kitty) and answers `kb_cands`; the text box is the device's mirror of the
+    daemon's words (keys.rs): a letter tap's typed candidate replaces the current word while the
+    tap run is open, a new run appends, space ends the word, `⌫` (0x08) drops the last word, a
+    symbol glues to the word before and after, a pick swaps the last word. The current word is
+    bold and underlined. Send: held 1 s (the daemon's guard; let go sooner and nothing is sent, the
+    strip says "Hold" at the next repaint); on `result ok` the keyboard closes with `kb_end` 0
+    (keep) and the screen goes back to the session (from the message reader too). Errors: `denied`
+    (a request is open, a question waits) shows a cross in the strip; `unsupported` (not Kitty)
+    the crossed-out PC, and the keys are hatched and off. Back sends `kb_end` 0 and leaves.
+- **Memory.** The 18 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
   (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
 
 ## Run the daemon
@@ -148,7 +185,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
   a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
-  reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
+  reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7, so no minor bump) on a
+  touch screen (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes.
 - **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
   hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Agents** (home menu, last row, and the reader menu): one row per session, waiting ones first,
@@ -173,8 +211,9 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   (EPUB, TXT and XTC).
   The home menu row reads `Agents  ! <n>`. Agents from the reader menu is pushed over the book;
   Back returns to the same page.
-- **Memory.** The link is one allocation of `sizeof(Link)` = 15.6 KB (4.1 KB frame buffer, 4.1 KB
-  request text, 6.4 KB model: 8 sessions, 2 requests), made when USB comes up and freed when it goes.
+- **Memory.** The link is one allocation of `sizeof(Link)` = 18.1 KB (4.1 KB frame buffer, 4.1 KB
+  detail text, shared by a request's full text and a last message, one at a time; 7.9 KB model: 8
+  sessions with their 160-byte previews, 2 requests; 0.9 KB for the keyboard's last 8 `kb_cands`), made when USB comes up and freed when it goes.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
 
@@ -287,7 +326,7 @@ default again removes it. A full-flash `firmware.factory.bin` erases it. While t
 
 At run time, only while the radio is up: the NimBLE stack and controller, about 46.5 KB of internal
 RAM with the host in PSRAM (the page turner's measurement on this board, `RadioPolicy.h`); the
-reassembly buffer (4 KB) and the received-message ring (8 KB), in PSRAM. The link is the same 15.6 KB
+reassembly buffer (4 KB) and the received-message ring (8 KB), in PSRAM. The link is the same 18 KB
 allocation as on USB, in PSRAM, made when a paired PC subscribes. Each start logs the internal heap
 before and after (`ble on as …: heap free a -> b`).
 
@@ -328,6 +367,22 @@ still sleeps:
 - **Sleep.** The screens keep the reader awake only while a request waits. Otherwise the normal
   auto-sleep applies, even on USB; a button press restarts its timer.
 
+The last message and the keyboard (frames 9-11):
+
+- **Session screen.** A message arriving or going (`lm`) changes the layout, so it repaints on its
+  own once (the 3 s floor still applies); the preview and the page estimate ride along.
+- **Message reader.** One half refresh on entry, after waiting up to 700 ms for the text, so a quick
+  link costs one paint; a slower one paints the preview with "…" first and repaints once when the
+  text is in. Never per chunk. Then one fast refresh per page turn, a half refresh every N.
+- **Keyboard.** One half refresh on entry draws everything. After that taps change nothing on the
+  panel: the text box and the strip repaint only once 500 ms have passed since the last tap and
+  what they show changed (one fast refresh for a burst of taps, a layer switch, a pick or an
+  error). The renderer has no region update (the SDK's `FreeInkDisplay::displayWindow` is marked
+  experimental and not exposed through `HalDisplay` or `GfxRenderer`), so it is a full-screen fast
+  refresh; the fast waveform is differential, so only the changed pixels of the box and strip are
+  driven. Send held long enough costs no refresh of its own: `result ok` closes the screen.
+- Typing a sentence, about one fast refresh per word (each pause), plus one when leaving.
+
 Measured before this, with Agents open during agent work: about two fast refreshes per tool call
 (PreToolUse and PostToolUse), and no sleep while linked.
 
@@ -343,8 +398,12 @@ Measured before this, with Agents open during agent work: about two fast refresh
 | `agentlink`, with the X4 Pro work | 67 936 B | 5 481 581 B (83.6%) |
 | `x4pro`              | 113 140 B  | 5 363 866 B (81.8%) |
 | `agentlink-x4pro`    | 113 164 B  | 5 385 034 B (82.2%, +21 168) |
+| `agentlink-x4pro` at `6cc32a4` (BLE) | 114 148 B | 5 427 390 B (82.8%) |
+| `agentlink-x4pro`, last message and keyboard | 114 148 B (+0) | 5 446 414 B (83.1%, +19 024) |
 
-The link itself is heap (above), so static RAM barely moves. Heap free with the link allocated has
+The link itself is heap (above), so static RAM barely moves. The last message and the keyboard add
+no static RAM: the link grows by 2.5 KB of heap (PSRAM on the X4 Pro), and the screens allocate
+when opened (the message's lines, at most 4 KB of text). Heap free with the link allocated has
 not yet been measured on a device; the service logs it (`ALINK`) each time it allocates.
 
 ## Deferred
@@ -352,6 +411,8 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 - BLE on the X4/X3 (see [BLE](#ble-x4-pro)), the text capability (core issue `20261205-7dce`), C61 boards and touch-first
   layouts. S3 builds only as `agentlink-x4pro`; other S3 boards need their own env.
 - Session `q`/`rp` replies, quick replies (`welcome.replies`), dictation, answer-window countdown.
+- The keyboard: swipes (the daemon decodes them; the owner chose taps only), capitals, a shift or
+  a character backspace (the daemon's `⌫` erases a word). A screen-region refresh.
 - More than 2 waiting requests: the third is not held; when one clears the device re-handshakes and
   the daemon re-sends what is still open.
 - Hardware runs on X4, X3 and X4 Pro (all four orientations, button remapping) and heap numbers on the
@@ -363,12 +424,18 @@ not yet been measured on a device; the service logs it (`ALINK`) each time it al
 cmake -S lib/AgentLink/test -B build/al && cmake --build build/al && ctest --test-dir build/al
 ```
 
-36 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
+43 host tests: CRC check value, the transport doc's ping frame, COBS edge lengths, the frame/text
 demux (CMD lines between frames, damaged and over-long chunks), the CBOR reader on every vector,
 the link against every vector in core's `protocol/vectors/base` and `ext` (decoding the daemon's
 messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `cmd_approve`,
 `cmd_approve_rule`, `cmd_focus`, `cmd_answer`), the hold floors, timers and resync, the version not
-bumping on updates nothing shows, and the repaint gate. 18 more for BLE (`BleFragTest.cpp`): ble.md's
+bumping on updates nothing shows, and the repaint gate; the last message (keys 36-38 from
+`session_last_message`, privacy meta and a clear; a fetch assembled from four chunks while other
+sessions', messages' and requests' chunks are dropped; a missing chunk asked for again from 1024;
+`stale`, `denied`, a new `lm` mid-fetch restarting it and `lm` 0 ending it) and the keyboard
+(`welcome.keys`, `feature_keys` in hello, `kb_start` / `kb_stroke` / `kb_pick` / `kb_send` /
+`kb_end` byte for byte against core's `ext/keys` vectors, the send hold floor, `kb_cands` and
+`kb_cands_denied` decoded, the candidate ring, candidates dropped once closed or for another kid). 18 more for BLE (`BleFragTest.cpp`): ble.md's
 `hello_sim` worked example fragment by fragment, round trips at every fragment size up to 4096
 bytes, seq wrapping, each of the four reassembly rules, the message ring, the transport choice
 (with the fallback from a silent USB host), and the link speaking bare envelopes over a message
@@ -386,3 +453,50 @@ uv run lib/AgentLink/tools/usb_e2e.py --core <agentlink> --device build/al/agent
 It checks: link up, the session list, a request with its full text, a 400 ms hold refused on the
 device, a 1.2 s approve reaching the hook as allow, a deny reaching it as deny, and the link staying
 up past 12 s on pings.
+
+## PC test session: the last message and the keyboard
+
+Not run on hardware yet. On the X4 Pro with the daemon (core with proto 0.18 and KEYS) and Claude
+Code in **Kitty**, watch the serial log (`ALINK`) and count panel refreshes:
+
+1. **Long reply.** Ask the agent for a reply over 2 KB (e.g. "explain the pairing flow in detail").
+   When it finishes, open Agents and the session: the steps sit as three 72 px tiles beside the
+   done glyph, the card shows the start of the reply ending in "…", "1 / N" and a chevron, and the
+   keyboard and PC buttons sit at the bottom. One refresh to open the session.
+2. **Reading.** Tap the card: `message sid S: in, B bytes, P pages` in the log with B equal to the
+   reply's `ll`, and one half refresh showing page 1 (no preview flash on USB). The text matches
+   the reply as the daemon cleans it (markdown gone), with line breaks kept.
+3. **Paging.** Side keys Down/Right and a swipe left go forward, Up/Left and a swipe right back;
+   one fast refresh per turn, none at either end; a half refresh every N turns (the reader's
+   "Refresh frequency"). Dots follow the page; past seven pages they read "3 / 9". The last page
+   shows the black keyboard button above the dots. Back (key, header chevron or edge swipe)
+   returns to the session with one refresh.
+4. **Privacy meta.** Set the daemon's privacy to meta and let the agent finish another turn: the
+   card shows the bubble only, no "1 / N", and a tap does nothing. The keyboard and PC buttons still
+   work.
+5. **Typing a sentence.** From the session (or the last page), tap the keyboard: one half refresh
+   draws it (`keys open: kid K sid S, 29 keys -> id` in the log). Tap "sounds good thanks" a letter
+   at a time without pausing: nothing changes on the panel while tapping; the words appear in the
+   Kitty terminal as they are spelled; about 0.5 s after each pause one fast refresh shows the text
+   box (current word bold and underlined) and the four candidates (the typed one bold and
+   underlined). Tap space between words.
+6. **Candidate swap.** After a word, tap another candidate: the terminal's last word changes to it,
+   and at the next pause the box shows it and the strip underlines it.
+7. **Backspace.** Tap `⌫`: the last whole word goes from the terminal and, at the pause, from the
+   box; the strip empties.
+8. **Symbols.** Tap `?12`: at the pause the keys show the symbols layer (a fast refresh; the log
+   shows `keys open: ... (symbols)` with the same kid). Type `check_dram.py` as `check` `_` `dram`
+   `.` `py`: the terminal shows it as one word. `abc` goes back.
+9. **Send with hold.** Tap Send and let go at once: nothing is sent; at the pause the strip says
+   "Hold". Hold Send over 1 s and let go: Enter reaches the terminal, the prompt goes to the agent,
+   the keyboard closes (`keys closed: kid K, sent, n words`) and the session screen comes back (one
+   refresh); from the message reader it goes back to the session too.
+10. **Denied while a request is open.** Open the keyboard, then make the agent ask for a permission
+    (the banner or a request opens over it, or answer it later): taps then answer `kb_cands` with
+    `err: denied`; at the pause the strip shows a cross and the terminal is untouched. After the
+    request is answered, a tap types again and the cross goes.
+11. **Not Kitty.** In a session in another terminal, the first tap answers `unsupported`: the strip
+    shows the crossed-out PC and the keys are hatched and do nothing; Back still works.
+12. **Back.** With words typed and not sent, Back: `kb_end` with arg 0 (`keys closed: ..., back`),
+    the words stay in the terminal, and the session screen comes back with one refresh.
+
