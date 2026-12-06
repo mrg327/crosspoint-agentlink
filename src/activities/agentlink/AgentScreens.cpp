@@ -4,6 +4,7 @@
 #include <GfxRenderer.h>
 
 #include <cstdio>
+#include <vector>
 
 #include "MappedInputManager.h"
 #include "fontIds.h"
@@ -102,6 +103,26 @@ const agentglyph::Glyph& stepGlyph(const Step step) {
     default:
       return other48;
   }
+}
+
+std::string middleCut(const GfxRenderer& renderer, const int fontId, const char* text, const int maxWidth,
+                      const bool bold) {
+  const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+  const std::string all(text);
+  if (renderer.getTextWidth(fontId, text, style) <= maxWidth) return all;
+  // Character starts, so a cut never splits a UTF-8 sequence.
+  std::vector<size_t> starts;
+  for (size_t i = 0; i < all.size(); ++i) {
+    if ((static_cast<uint8_t>(all[i]) & 0xC0) != 0x80) starts.push_back(i);
+  }
+  const size_t n = starts.size();
+  for (size_t keep = n > 1 ? n - 1 : 0; keep > 0; --keep) {
+    const size_t head = (keep + 1) / 2;
+    const size_t tail = keep - head;
+    std::string out = all.substr(0, starts[head]) + "\xE2\x80\xA6" + (tail ? all.substr(starts[n - tail]) : "");
+    if (renderer.getTextWidth(fontId, out.c_str(), style) <= maxWidth) return out;
+  }
+  return "\xE2\x80\xA6";
 }
 
 bool isClaude(const Session* s) { return s && s->agent == AL_AGENT_CLAUDE; }

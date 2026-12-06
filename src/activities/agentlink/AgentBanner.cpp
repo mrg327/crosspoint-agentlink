@@ -23,6 +23,8 @@ using agentscreens::Box;
 constexpr uint32_t DELAY_MS = 2000;  // the daemon's terminal window
 constexpr int BANNER_H = 56;
 constexpr int DOT = 14;
+constexpr int TAP_SLOP = 16;
+constexpr int SWIPE_SLOP = 56;
 
 // What the page shows: a banner for `rid`, a dot, or nothing. Written on the main loop under the
 // render lock, read by draw().
@@ -112,7 +114,7 @@ void draw(const GfxRenderer& renderer) {
     agentscreens::drawGlyph(renderer, agentglyph::next24, nx, b.y + (b.h - 24) / 2, false);
     const int tx = gx + 32 + 14;
     const int lineH = renderer.getLineHeight(NOTOSANS_16_FONT_ID);
-    const std::string name = renderer.truncatedText(NOTOSANS_16_FONT_ID, shown.repo, nx - 12 - tx, EpdFontFamily::BOLD);
+    const std::string name = agentscreens::middleCut(renderer, NOTOSANS_16_FONT_ID, shown.repo, nx - 12 - tx, true);
     renderer.drawText(NOTOSANS_16_FONT_ID, tx, b.y + (b.h - lineH) / 2, name.c_str(), false, EpdFontFamily::BOLD);
   } else if (shown.dot) {
     const Box area = agentscreens::screenArea(renderer);
@@ -122,11 +124,17 @@ void draw(const GfxRenderer& renderer) {
 
 Touch touch(const GfxRenderer& renderer, const MappedInputManager& input, uint32_t& sid) {
   if (!shown.rid || !input.hasTouch()) return Touch::None;
-  const Box b = bannerBox(renderer);
+  // Touch boxes larger than the drawn banner: a finger aimed at a 56 px strip lands a little low,
+  // and a swipe meant for it would otherwise turn the page. While the banner shows, a sideways
+  // swipe that starts anywhere in the top band (to SWIPE_SLOP below it) hides it.
+  const Box drawn = bannerBox(renderer);
+  const Box area = agentscreens::screenArea(renderer);
+  const Box band{area.x, area.y, area.w, drawn.y + drawn.h + SWIPE_SLOP - area.y};
+  const Box b{drawn.x - TAP_SLOP, area.y, drawn.w + 2 * TAP_SLOP, drawn.y + drawn.h + TAP_SLOP - area.y};
   int sx = 0, sy = 0;
   const auto swipe = input.wasSwipe(&sx, &sy);
   if ((swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) &&
-      b.contains(sx, sy)) {
+      band.contains(sx, sy)) {
     for (uint32_t& d : dismissed) {
       if (d == 0) {
         d = shown.rid;

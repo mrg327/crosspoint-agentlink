@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "AgentGlyphs.h"
 #include "agentlink/AgentLinkService.h"
@@ -69,6 +70,10 @@ const agentglyph::Glyph& stateGlyph(const agentlink::Session& s, bool waiting, b
 const agentglyph::Glyph& stepGlyph(agentlink::Step step);
 // Whether the agent is Claude (the spark in the header).
 bool isClaude(const agentlink::Session* s);
+
+// `text` cut in the middle to fit `maxWidth` ("crossp…agentlink"), so names sharing a prefix stay
+// apart.
+std::string middleCut(const GfxRenderer& renderer, int fontId, const char* text, int maxWidth, bool bold);
 
 // Diagonal lines over a box: content that is no longer live (link lost).
 void drawHatch(const GfxRenderer& renderer, const Box& box);

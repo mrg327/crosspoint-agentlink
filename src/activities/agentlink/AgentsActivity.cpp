@@ -202,7 +202,7 @@ void AgentsActivity::render(RenderLock&&) {
     }
     const int gy = b.y + (b.h - (52 + 10 + nameH + 4 + ageH)) / 2;
     const int gx = b.x + (b.w - 52) / 2;
-    const std::string name = renderer.truncatedText(NOTOSANS_16_FONT_ID, t.name, b.w - 24, EpdFontFamily::BOLD);
+    const std::string name = agentscreens::middleCut(renderer, NOTOSANS_16_FONT_ID, t.name, b.w - 24, true);
     const int nameW = renderer.getTextWidth(NOTOSANS_16_FONT_ID, name.c_str(), EpdFontFamily::BOLD);
     const int ageW = renderer.getTextWidth(UI_10_FONT_ID, t.age);
     const int ny = gy + 52 + 10;
