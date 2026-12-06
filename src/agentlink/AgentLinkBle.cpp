@@ -39,9 +39,10 @@ constexpr uint32_t NOTIFY_RETRY_MS = 10;
 constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
 constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
 // A pairing that fails this soon after the passkey was shown had nobody typing it (a central with no
-// pairing agent): further pairings are refused for a while, doubling, so one cannot pop the passkey
-// screen over a book every few seconds.
-constexpr uint32_t FAST_FAIL_MS = 3000;
+// pairing agent fails in ~100 ms): further pairings are refused for a while, doubling, so one cannot
+// pop the passkey screen over a book every few seconds. A person cancelling on the PC takes longer,
+// so a cancel and an immediate retry are not refused.
+constexpr uint32_t FAST_FAIL_MS = 1000;
 constexpr uint32_t QUIET_FIRST_MS = 60000;
 constexpr uint32_t QUIET_MAX_MS = 15 * 60000;
 // end(): how long to wait for the host task to report the disconnect before tearing NimBLE down.
