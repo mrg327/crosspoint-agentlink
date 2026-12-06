@@ -58,6 +58,8 @@ NimBLECharacteristic* txChr = nullptr;
 std::atomic<uint16_t> conn{NO_CONN};
 std::atomic<bool> subscribed{false};
 std::atomic<bool> secure{false};
+// The connection's ATT MTU from NimBLE's MTU event; 23 until an exchange has happened.
+std::atomic<uint16_t> mtuNow{BLE_ATT_MTU_DFLT};
 std::atomic<bool> pairActive{false};
 std::atomic<uint32_t> passkey{0};
 std::atomic<uint32_t> pairSeq{0};
@@ -98,6 +100,7 @@ bool seenReady = false;
 bool seenPairActive = false;
 uint32_t reconnectCount = 0;
 bool everReady = false;
+uint16_t seenMtu = BLE_ATT_MTU_DFLT;
 
 void* bigAlloc(const size_t n) {
   // PSRAM where there is some: internal RAM is what the controller needs.
@@ -131,10 +134,15 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     conn.store(h);
     subscribed.store(false);
     secure.store(false);
+    mtuNow.store(BLE_ATT_MTU_DFLT);
     connects.fetch_add(1);
     // The link setup the StopWatch does: 2M PHY, long link-layer packets.
     s->updatePhy(h, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
     s->setDataLen(h, DATA_LEN_OCTETS);
+    // NimBLE's ATT MTU stays 23 until an MTU exchange; a central may run it late (after encryption)
+    // or not at all, so the reader asks for PREFERRED_MTU itself. BLE_HS_EALREADY when the central
+    // asked first; either way onMTUChange reports the result.
+    ble_gattc_exchange_mtu(h, nullptr, nullptr);
     // Ask the central to encrypt: pairing with the reader's passkey the first time, the bond after
     // that (a Security Request; a write without response cannot ask for it).
     NimBLEDevice::startSecurity(h);
@@ -145,10 +153,15 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     conn.store(NO_CONN);
     subscribed.store(false);
     secure.store(false);
+    mtuNow.store(BLE_ATT_MTU_DFLT);
     lastReason.store(reason);
     endPairing(false);
     if (rasm) rasm->reset();
     disconnects.fetch_add(1);
+  }
+
+  void onMTUChange(const uint16_t mtu, NimBLEConnInfo& info) override {
+    if (info.getConnHandle() == conn.load()) mtuNow.store(mtu);
   }
 
   uint32_t onPassKeyDisplay() override {
@@ -239,6 +252,8 @@ void resetState() {
   conn.store(NO_CONN);
   subscribed.store(false);
   secure.store(false);
+  mtuNow.store(BLE_ATT_MTU_DFLT);
+  seenMtu = BLE_ATT_MTU_DFLT;
   pairActive.store(false);
   pairEnd.store(static_cast<uint8_t>(PairEnd::None));
   lost.store(false);
@@ -352,6 +367,8 @@ void end() {
 
 bool running() { return up; }
 
+bool connected() { return up && conn.load() != NO_CONN; }
+
 bool ready() { return up && conn.load() != NO_CONN && subscribed.load() && secure.load(); }
 
 void tick(const uint32_t nowMs) {
@@ -395,6 +412,12 @@ void tick(const uint32_t nowMs) {
               static_cast<unsigned>(server ? server->getPeerMTU(conn.load()) : 0));
     }
   }
+  // The exchange can end before or after ready; send() reads the live value either way.
+  const uint16_t m = mtuNow.load();
+  if (m != seenMtu) {
+    seenMtu = m;
+    if (conn.load() != NO_CONN) LOG_INF("ALINK", "ble mtu %u", static_cast<unsigned>(m));
+  }
 
   // Advertising while no central holds the one connection.
   if (pausedUntil && static_cast<int32_t>(nowMs - pausedUntil) >= 0) {
@@ -412,6 +435,8 @@ void tick(const uint32_t nowMs) {
 bool send(const uint8_t* msg, const size_t len) {
   const uint16_t h = conn.load();
   if (!ready() || !txChr || len == 0 || len > agentlink::MAX_PAYLOAD) return false;
+  // NimBLE's live value (min of both sides once exchanged, 23 before): fragments grow as soon as the
+  // exchange is done, whichever side ran it.
   const uint16_t mtu = server->getPeerMTU(h);
   size_t maxFrag = mtu > 3 ? mtu - 3u : agentlink::FRAG_DEFAULT;
   if (maxFrag > agentlink::FRAG_MAX) maxFrag = agentlink::FRAG_MAX;

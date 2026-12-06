@@ -24,6 +24,8 @@ bool running();
 // Advertising (fast for 30 s after a start or a disconnect, then slow) and the event log.
 void tick(uint32_t nowMs);
 
+// A central holds the one connection (linked, pairing or about to subscribe).
+bool connected();
 // A central is connected, subscribed to tx, and the link is encrypted with an authenticated key.
 bool ready();
 // One whole message, cut into fragments of the connection's MTU. Waits up to 1 s for room.
