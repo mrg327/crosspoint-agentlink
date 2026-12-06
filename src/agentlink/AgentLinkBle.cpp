@@ -38,6 +38,11 @@ constexpr uint32_t CANCEL_PAUSE_MS = 30000;
 constexpr uint32_t NOTIFY_RETRY_MS = 10;
 constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
 constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
+// Connection parameters asked of the central once connected: 15-30 ms interval, no latency, and a 4 s
+// supervision timeout (BlueZ's default is 420 ms, which a busy 2.4 GHz desk drops as 0x208).
+constexpr uint16_t CONN_ITVL_MIN = 12, CONN_ITVL_MAX = 24;  // 1.25 ms units
+constexpr uint16_t CONN_LATENCY = 0;
+constexpr uint16_t CONN_TIMEOUT = 400;  // 10 ms units
 // A pairing that fails this soon after the passkey was shown had nobody typing it (a central with no
 // pairing agent fails in ~100 ms): further pairings are refused for a while, doubling, so one cannot
 // pop the passkey screen over a book every few seconds. A person cancelling on the PC takes longer,
@@ -71,6 +76,12 @@ uint32_t quietNext = QUIET_FIRST_MS;
 std::atomic<uint32_t> quietFor{0};
 std::atomic<uint8_t> pairEnd{static_cast<uint8_t>(PairEnd::None)};
 std::atomic<uint32_t> connects{0};
+// The connection's parameters as last reported (interval 1.25 ms, timeout 10 ms units); tick() logs
+// each change.
+std::atomic<uint16_t> paramItvl{0};
+std::atomic<uint16_t> paramLatency{0};
+std::atomic<uint16_t> paramTimeout{0};
+std::atomic<uint32_t> paramSeq{0};
 std::atomic<uint32_t> disconnects{0};
 std::atomic<int> lastReason{0};
 std::atomic<bool> lost{false};
@@ -97,6 +108,7 @@ uint32_t fastUntil = 0;
 uint32_t pausedUntil = 0;
 uint32_t seenConnects = 0;
 uint32_t seenDisconnects = 0;
+uint32_t seenParamSeq = 0;
 bool seenReady = false;
 bool seenPairActive = false;
 uint32_t reconnectCount = 0;
@@ -144,6 +156,8 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     // or not at all, so the reader asks for PREFERRED_MTU itself. BLE_HS_EALREADY when the central
     // asked first; either way onMTUChange reports the result.
     ble_gattc_exchange_mtu(h, nullptr, nullptr);
+    noteParams(info);
+    s->updateConnParams(h, CONN_ITVL_MIN, CONN_ITVL_MAX, CONN_LATENCY, CONN_TIMEOUT);
     // Ask the central to encrypt: pairing with the reader's passkey the first time, the bond after
     // that (a Security Request; a write without response cannot ask for it).
     NimBLEDevice::startSecurity(h);
@@ -159,6 +173,17 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     endPairing(false);
     if (rasm) rasm->reset();
     disconnects.fetch_add(1);
+  }
+
+  void onConnParamsUpdate(NimBLEConnInfo& info) override {
+    if (info.getConnHandle() == conn.load()) noteParams(info);
+  }
+
+  static void noteParams(const NimBLEConnInfo& info) {
+    paramItvl.store(info.getConnInterval());
+    paramLatency.store(info.getConnLatency());
+    paramTimeout.store(info.getConnTimeout());
+    paramSeq.fetch_add(1);
   }
 
   void onMTUChange(const uint16_t mtu, NimBLEConnInfo& info) override {
@@ -383,6 +408,13 @@ void tick(const uint32_t nowMs) {
     if (everReady) ++reconnectCount;
     LOG_INF("ALINK", "ble connect (handle %u, reconnects %u)", static_cast<unsigned>(conn.load()),
             static_cast<unsigned>(reconnectCount));
+  }
+  const uint32_t ps = paramSeq.load();
+  if (ps != seenParamSeq) {
+    seenParamSeq = ps;
+    const unsigned itvl = paramItvl.load();
+    LOG_INF("ALINK", "ble params: interval %u.%02u ms, latency %u, timeout %u ms", itvl * 125 / 100, itvl * 125 % 100,
+            static_cast<unsigned>(paramLatency.load()), static_cast<unsigned>(paramTimeout.load()) * 10);
   }
   const uint32_t d = disconnects.load();
   if (d != seenDisconnects) {
