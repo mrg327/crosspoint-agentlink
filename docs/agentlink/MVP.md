@@ -102,8 +102,8 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   - **Request.** Header (back, project, the Claude spark), the kind glyph and the title, the text in
     a box (swipe up/down pages it), then the answers: Allow (black) and Deny as big buttons, Always
     and Open on PC below. Allow and Always need a 1 s / 1.5 s hold (the daemon refuses shorter
-    holds); the button inverts once held long enough, and a short tap sends nothing and says
-    "Hold". Option and question requests list their choices as rows. Answered here or on the PC, the
+    holds); held long enough, it buzzes (no refresh; with vibration off the button inverts
+    instead), and a short tap sends nothing and says "Hold". Option and question requests list their choices as rows. Answered here or on the PC, the
     next waiting request opens, otherwise the screen closes: back to the page from the banner. With
     two waiting, a "1 / 2" chip and side tabs show, and the side keys switch.
   - **Agents.** Tiles, two across, three down: state glyph, project, time since the last state

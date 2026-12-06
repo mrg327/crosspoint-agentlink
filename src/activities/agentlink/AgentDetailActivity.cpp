@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "fontIds.h"
@@ -497,8 +498,14 @@ bool AgentDetailActivity::handleTouch() {
   if (mappedInput.isScreenTouchHeld(tx, ty)) touchOnButton = buttonAt(tx, ty) == selected;
   const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
   if (button && button->holdMs && !armed && touchOnButton && millis() - holdStart >= button->holdMs) {
-    armed = true;  // one repaint: the button inverts, let go to send
-    repaint();
+    armed = true;
+    // Held long enough: a buzz says let go to send, saving the panel a refresh. With vibration off,
+    // the button inverts instead (one repaint).
+    if (SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF) {
+      haptic_feedback::touchAction(true);
+    } else {
+      repaint();
+    }
   }
   if (mappedInput.wasScreenTouchReleased()) {
     const uint32_t held = static_cast<uint32_t>(millis() - holdStart);

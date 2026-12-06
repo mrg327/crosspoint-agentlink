@@ -40,10 +40,8 @@ Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph:
   }
   const int titleX = back.x + back.w + 4;
   const int lineH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-  const std::string t =
-      renderer.truncatedText(NOTOSANS_18_FONT_ID, title, titleRight - titleX, EpdFontFamily::BOLD);
-  renderer.drawText(NOTOSANS_18_FONT_ID, titleX, area.y + (HEADER_H - lineH) / 2, t.c_str(), true,
-                    EpdFontFamily::BOLD);
+  const std::string t = renderer.truncatedText(NOTOSANS_18_FONT_ID, title, titleRight - titleX, EpdFontFamily::BOLD);
+  renderer.drawText(NOTOSANS_18_FONT_ID, titleX, area.y + (HEADER_H - lineH) / 2, t.c_str(), true, EpdFontFamily::BOLD);
   renderer.fillRect(area.x, area.y + HEADER_H - 2, area.w, 2, true);
   return back;
 }
