@@ -11,7 +11,7 @@
 namespace agentlink {
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 26;
+constexpr uint32_t PROTO_MINOR = 27;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -41,6 +41,24 @@ constexpr size_t KB_MAX_POINTS = 8;
 constexpr size_t KB_MAX_CANDS = 4;
 constexpr size_t KB_CANDS_RING = 8;
 constexpr uint8_t KB_ERR_NONE = 0xFF;
+// Proto 0.27 (core PROTOCOL.md §6a, Editing): kb_cands.line, kb_del with arg 1 (one character), a
+// kb_cands after each kb_pick / kb_del / kb_send that succeeded, and one kb_cands for strokes that
+// queued up. The daemon gates them on the device's minor (KEYS_EDIT_MINOR) and the device sends
+// arg 1 only to a daemon this new.
+constexpr uint32_t KB_EDIT_MINOR = 27;
+constexpr size_t KB_LINE_MAX = 120;  // kb_cands.line: the composition's last ≤ 120 bytes
+// Backspace held this long erases the whole word; a shorter tap one character.
+constexpr uint32_t KB_DEL_WORD_MS = 600;
+
+// What kb_del erases.
+enum class KbDel : uint8_t { Char, Word };
+// What a tap on the backspace key does: below 0.27 a stroke on the 0x08 key (the daemon erases the
+// last word); from 0.27 kb_del, one character, or the word when held KB_DEL_WORD_MS.
+enum class KbBackspace : uint8_t { Stroke, Char, Word };
+constexpr KbBackspace kbBackspace(const uint32_t heldMs, const uint32_t peerMinor) {
+  return peerMinor < KB_EDIT_MINOR ? KbBackspace::Stroke
+                                   : (heldMs >= KB_DEL_WORD_MS ? KbBackspace::Word : KbBackspace::Char);
+}
 
 class LinkPort {
  public:
@@ -121,6 +139,7 @@ struct KbCands {
   uint8_t typed = KB_ERR_NONE;        // index of the candidate now in the terminal; KB_ERR_NONE = none
   uint8_t err = KB_ERR_NONE;          // a result err (denied, unsupported, stale); KB_ERR_NONE = none
   char cands[KB_MAX_CANDS][25] = {};  // each ≤ 24 chars (ext/keys.cddl), cut on a UTF-8 boundary
+  bool hasLine = false;               // carried `line` (proto 0.27): the latest one's is Link::kbLine()
 };
 
 class Link {
@@ -184,7 +203,11 @@ class Link {
   uint32_t kbStart(uint32_t kid, uint32_t sid, const KeyRect* keys, size_t count);
   uint32_t kbStroke(uint32_t seq, const StrokePoint* pts, size_t count);
   uint32_t kbPick(uint8_t index);
-  uint32_t kbDel();
+  // One character needs a daemon with proto ≥ 0.27 (0, not sent, below: an older one would erase
+  // the word); the word is arg 0 there and no arg below.
+  uint32_t kbDel(KbDel what);
+  // The daemon takes kb_del arg 1 and sends kb_cands.line (proto ≥ 0.27).
+  bool kbEditing() const { return minor >= KB_EDIT_MINOR; }
   // 0 (not sent) under KB_SEND_HOLD_MS.
   uint32_t kbSend(uint32_t holdMs);
   // Closes the keyboard; `erase` asks the daemon to erase what it typed and did not send.
@@ -194,6 +217,9 @@ class Link {
   // KB_CANDS_RING newer ones arrive (kbCands returns nullptr then, or for one not yet here).
   uint32_t kbCandsReceived() const { return kbCandsN; }
   const KbCands* kbCands(uint32_t index) const;
+  // The composed text from the latest kb_cands when it carried `line` (its last ≤ KB_LINE_MAX
+  // bytes); nullptr when the latest had none (a daemon below 0.27) or none came yet.
+  const char* kbLine() const;
 
   static uint32_t ruleHash(const char* rule, uint8_t scope, bool wide);
 
@@ -234,6 +260,7 @@ class Link {
   uint32_t kbSid = 0;
   uint32_t kbCandsN = 0;
   KbCands kbRing[KB_CANDS_RING];
+  char kbLineText[KB_LINE_MAX + 1] = {};  // only the latest kb_cands' line is kept
 
   uint8_t chunkBuf[MAX_CHUNK];
   char lineBuf[256];

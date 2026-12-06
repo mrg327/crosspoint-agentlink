@@ -54,6 +54,13 @@ bool readTextInto(CborReader& r, char* dst, const size_t cap) {
   return true;
 }
 
+// The end of a text, its last cap - 1 bytes at most, starting on a UTF-8 character boundary.
+void copyTail(char* dst, const size_t cap, const char* src, const size_t len) {
+  size_t start = len > cap - 1 ? len - (cap - 1) : 0;
+  while (start < len && (static_cast<uint8_t>(src[start]) & 0xC0) == 0x80) ++start;
+  copyText(dst, cap, src + start, len - start);
+}
+
 bool decodeQuestion(CborReader& r, Question& q) {
   size_t n;
   if (!r.readMap(n)) return false;
@@ -136,6 +143,7 @@ void Link::reset() {
   kbOpenKid = 0;
   kbSid = 0;
   kbCandsN = 0;
+  kbLineText[0] = '\0';
   changed();
 }
 
@@ -276,7 +284,7 @@ void Link::sendHello() {
   w.uint(AL_FEATURE_ACK);
   w.uint(AL_FEATURE_APPROVE);
   w.uint(AL_FEATURE_REPLY);
-  if (cfg.keys) w.uint(AL_FEATURE_KEYS);  // 8: inside feats' 0..8, gated by proto >= 0.7 (we say 0.26)
+  if (cfg.keys) w.uint(AL_FEATURE_KEYS);  // 8: inside feats' 0..8, gated by proto >= 0.7 (we say 0.27)
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
@@ -470,7 +478,11 @@ uint32_t Link::kbPick(const uint8_t index) {
   return sendKbCmd(AL_CMD_OP_KB_PICK, index, 0);
 }
 
-uint32_t Link::kbDel() { return sendKbCmd(AL_CMD_OP_KB_DEL, -1, 0); }
+uint32_t Link::kbDel(const KbDel what) {
+  // An older daemon ignores arg and erases the word: never ask it for one character.
+  if (!kbEditing()) return what == KbDel::Word ? sendKbCmd(AL_CMD_OP_KB_DEL, -1, 0) : 0;
+  return sendKbCmd(AL_CMD_OP_KB_DEL, what == KbDel::Char ? 1 : 0, 0);
+}
 
 uint32_t Link::kbSend(const uint32_t holdMs) {
   if (holdMs < KB_SEND_HOLD_MS) return 0;
@@ -487,6 +499,11 @@ uint32_t Link::kbEnd(const bool erase) {
 const KbCands* Link::kbCands(const uint32_t index) const {
   if (index >= kbCandsN || kbCandsN - index > KB_CANDS_RING) return nullptr;
   return &kbRing[index % KB_CANDS_RING];
+}
+
+const char* Link::kbLine() const {
+  if (kbCandsN == 0 || !kbRing[(kbCandsN - 1) % KB_CANDS_RING].hasLine) return nullptr;
+  return kbLineText;
 }
 
 uint32_t Link::ruleHash(const char* rule, const uint8_t scope, const bool wide) {
@@ -1044,6 +1061,7 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
   size_t n;
   if (!r.readMap(n)) return false;
   KbCands c;
+  char line[KB_LINE_MAX + 1] = {};
   for (size_t i = 0; i < n; ++i) {
     uint64_t key, v;
     if (!r.readUint(key)) return false;
@@ -1076,6 +1094,14 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
         ok = r.readUint(v);
         c.err = static_cast<uint8_t>(v < KB_ERR_NONE ? v : KB_ERR_NONE - 1);
         break;
+      case 5: {  // line (proto 0.27): the end of the composition is what the text box shows
+        const char* t;
+        size_t tl;
+        ok = r.readText(t, tl);
+        if (ok) copyTail(line, sizeof(line), t, tl);
+        c.hasLine = ok;
+        break;
+      }
       default:
         ok = r.skip();
     }
@@ -1086,6 +1112,7 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
   if (c.typed != KB_ERR_NONE && c.typed >= c.count) c.typed = KB_ERR_NONE;
   kbRing[kbCandsN % KB_CANDS_RING] = c;
   ++kbCandsN;
+  if (c.hasLine) memcpy(kbLineText, line, sizeof(kbLineText));
   return true;
 }
 

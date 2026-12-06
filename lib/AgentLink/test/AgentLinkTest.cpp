@@ -398,10 +398,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 26], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 27], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1a"
+      "1b"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -427,7 +427,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0885"
       "0001020308");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181a"));  // still [0, 26]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181b"));  // [0, 27]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1029,8 +1029,11 @@ TEST(Keys, EncodeLikeTheVectorsAndDecodeCandidates) {
   EXPECT_EQ(fx.link->kbSend(999), 0u);  // under the daemon's hold
   ASSERT_NE(fx.link->kbSend(1250), 0u);
   EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_send").hex)));
-  ASSERT_NE(fx.link->kbDel(), 0u);
+  // proto 0.7: the word, without arg; one character is not sent (an older daemon would erase the word)
+  ASSERT_NE(fx.link->kbDel(KbDel::Word), 0u);
   EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a2000e0103"));
+  EXPECT_EQ(fx.link->kbDel(KbDel::Char), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
 
   EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
   fx.deliver("ext/keys/kb_cands");  // kid 5 seq 1: flash flask flashed slash, typed 0
@@ -1061,11 +1064,140 @@ TEST(Keys, EncodeLikeTheVectorsAndDecodeCandidates) {
   const uint32_t n = fx.link->kbCandsReceived();
   fx.deliver("ext/keys/kb_cands");  // the keyboard is closed: not kept
   EXPECT_EQ(fx.link->kbCandsReceived(), n);
-  EXPECT_EQ(fx.link->kbDel(), 0u);
+  EXPECT_EQ(fx.link->kbDel(KbDel::Word), 0u);
 
   // Candidates for another keyboard are not this one's.
   ASSERT_NE(fx.link->kbStart(6, 3, keys, 3), 0u);
   EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
   fx.deliver("ext/keys/kb_cands");  // kid 5
   EXPECT_EQ(fx.link->kbCandsReceived(), 0u);
+}
+
+// ---- the keyboard, proto 0.27: the line, kb_del by character -----------------------------------------
+
+namespace {
+// ext/keys/welcome_keys as a daemon with proto 0.27 sends it.
+void welcomeKeys27(Fixture& fx) {
+  std::string hex = vec("ext/keys/welcome_keys").hex;
+  const size_t at = hex.find("a60082000701");
+  ASSERT_NE(at, std::string::npos);
+  hex.replace(at, 12, "a6008200181b01");
+  const auto f = frameOf(unhex(hex.c_str()));
+  fx.link->feed(f.data(), f.size(), fx.now);
+  ASSERT_TRUE(fx.link->keysOffered());
+  ASSERT_EQ(fx.link->peerMinor(), 27u);
+}
+
+// A kb_cands for keyboard `kid` with no candidates and `line`.
+void kbCandsLine(Fixture& fx, const uint32_t kid, const uint32_t seq, const std::string& line) {
+  std::vector<uint8_t> buf(line.size() + 32);
+  CborWriter w(buf.data(), buf.size());
+  w.map(2);
+  w.uint(0);
+  w.uint(22);  // kb_cands
+  w.uint(3);
+  w.map(4);
+  w.uint(0);
+  w.uint(kid);
+  w.uint(1);
+  w.uint(seq);
+  w.uint(2);
+  w.array(0);
+  w.uint(5);
+  w.text(line.c_str());
+  ASSERT_TRUE(w.ok());
+  const auto f = frameOf({buf.data(), buf.data() + w.size()});
+  fx.link->feed(f.data(), f.size(), fx.now);
+}
+
+const KeyRect KEYS3[3] = {{'q', 33, 166, 40, 48}, {'w', 73, 166, 40, 48}, {KB_CP_SPACE, 153, 310, 160, 48}};
+}  // namespace
+
+TEST(Keys, LineIsTheLatestCandidatesText) {
+  Fixture fx;
+  fx.linkUp();
+  welcomeKeys27(fx);
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  EXPECT_EQ(fx.link->kbLine(), nullptr);  // nothing yet
+  fx.deliver("ext/keys/kb_cands_line");   // seq 5 answers taps 3-5: world would, typed 0
+  ASSERT_EQ(fx.link->kbCandsReceived(), 1u);
+  const KbCands* c = fx.link->kbCands(0);
+  ASSERT_NE(c, nullptr);
+  EXPECT_EQ(c->seq, 5u);
+  EXPECT_TRUE(c->hasLine);
+  ASSERT_EQ(c->count, 2);
+  EXPECT_STREQ(c->cands[0], "world");
+  EXPECT_EQ(c->typed, 0);
+  ASSERT_NE(fx.link->kbLine(), nullptr);
+  EXPECT_STREQ(fx.link->kbLine(), "hello world");
+
+  // "" is a line too: nothing composed (after a send or the last delete).
+  kbCandsLine(fx, 5, 5, "");
+  ASSERT_NE(fx.link->kbLine(), nullptr);
+  EXPECT_STREQ(fx.link->kbLine(), "");
+
+  // Longer than 120 bytes: its end, from a character boundary (é's second byte is skipped).
+  kbCandsLine(fx, 5, 6, std::string(5, 'x') + "\xC3\xA9" + std::string(119, 'b'));
+  ASSERT_NE(fx.link->kbLine(), nullptr);
+  EXPECT_EQ(std::string(fx.link->kbLine()), std::string(119, 'b'));
+  kbCandsLine(fx, 5, 7, std::string(4, 'x') + "\xC3\xA9" + std::string(118, 'b'));
+  EXPECT_EQ(std::string(fx.link->kbLine()), "\xC3\xA9" + std::string(118, 'b'));
+
+  // Another keyboard's line is not kept.
+  kbCandsLine(fx, 6, 1, "other");
+  EXPECT_EQ(std::string(fx.link->kbLine()), "\xC3\xA9" + std::string(118, 'b'));
+
+  // A kb_cands without a line (a daemon below 0.27): no line to show, the device rebuilds.
+  fx.deliver("ext/keys/kb_cands");
+  EXPECT_FALSE(fx.link->kbCands(fx.link->kbCandsReceived() - 1)->hasLine);
+  EXPECT_EQ(fx.link->kbLine(), nullptr);
+
+  // A new keyboard starts without one.
+  kbCandsLine(fx, 5, 8, "go");
+  ASSERT_NE(fx.link->kbStart(7, 3, KEYS3, 3), 0u);
+  EXPECT_EQ(fx.link->kbLine(), nullptr);
+}
+
+TEST(Keys, DeleteArgFollowsTheDaemonsMinor) {
+  // Below 0.27 (welcome_keys says 0.7): the word only, without arg, as before.
+  {
+    Fixture fx;
+    fx.linkUp();
+    fx.deliver("ext/keys/welcome_keys");
+    ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+    fx.port.sent();
+    EXPECT_FALSE(fx.link->kbEditing());
+    EXPECT_EQ(fx.link->kbDel(KbDel::Char), 0u);
+    EXPECT_TRUE(fx.port.sent().empty());
+    ASSERT_NE(fx.link->kbDel(KbDel::Word), 0u);
+    EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a2000e0103"));
+  }
+  // 0.27: one character is arg 1 (cmd_kb_del_char), the word arg 0.
+  Fixture fx;
+  fx.linkUp();
+  welcomeKeys27(fx);
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  fx.port.sent();
+  EXPECT_TRUE(fx.link->kbEditing());
+  ASSERT_NE(fx.link->kbDel(KbDel::Char), 0u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(fx.port.sent()[0], &type), bodyOf(unhex(vec("ext/keys/cmd_kb_del_char").hex)));
+  EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_CMD));
+  ASSERT_NE(fx.link->kbDel(KbDel::Word), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3000e01030300"));
+  // A re-handshake with an older daemon takes arg 1 back.
+  fx.deliver("ext/keys/welcome_keys");
+  EXPECT_FALSE(fx.link->kbEditing());
+}
+
+TEST(Keys, BackspaceTapIsACharacterAndAHoldTheWord) {
+  // Below 0.27 the backspace key stays a stroke on 0x08, however long it is held.
+  EXPECT_EQ(kbBackspace(0, 26), KbBackspace::Stroke);
+  EXPECT_EQ(kbBackspace(2000, 26), KbBackspace::Stroke);
+  EXPECT_EQ(kbBackspace(0, 0), KbBackspace::Stroke);
+  // From 0.27: a tap erases one character, a press of 600 ms or more the word.
+  EXPECT_EQ(kbBackspace(80, 27), KbBackspace::Char);
+  EXPECT_EQ(kbBackspace(KB_DEL_WORD_MS - 1, 27), KbBackspace::Char);
+  EXPECT_EQ(kbBackspace(KB_DEL_WORD_MS, 27), KbBackspace::Word);
+  EXPECT_EQ(kbBackspace(1500, 28), KbBackspace::Word);
 }
