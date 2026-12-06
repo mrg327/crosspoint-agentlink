@@ -16,4 +16,6 @@ class RenderLock {
   bool ownsLock() const { return isLocked; }
   void unlock();
   static bool peek();
+  // The task holding the lock, by name ("none" when free): for the stall report.
+  static const char* holderName();
 };

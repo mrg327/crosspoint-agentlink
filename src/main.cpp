@@ -57,6 +57,7 @@
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #if defined(CROSSPOINT_AGENTLINK)
 #include "agentlink/AgentLinkService.h"
+#include "agentlink/StallGuard.h"
 #if defined(CROSSPOINT_AGENTLINK_BLE)
 #include "activities/agentlink/AgentPairActivity.h"
 #endif
@@ -668,6 +669,9 @@ void setupDisplayAndFonts(bool seamless = false) {
   display.begin(seamless);
   renderer.begin();
   activityManager.begin();
+#if defined(CROSSPOINT_AGENTLINK)
+  stallguard::begin();
+#endif
   LOG_DBG("MAIN", "Display initialized");
 
   // Initialize font decompressor for compressed reader fonts
@@ -1012,6 +1016,12 @@ static void handleSerialLine(String& line, bool& remoteActed) {
     cmd.trim();
     if (cmd == "SCREENSHOT") {
       const uint32_t bufferSize = display.getBufferSize();
+      // After idle, the SOF watchdog can flap at the low-power clock and leave HWCDC reading
+      // "disconnected": write() then queues through its drop-oldest policy and keeps only the last
+      // 256 bytes of the frame (the first screenshot after idle failed). Full speed, and up to
+      // 200 ms for the host to take an IN packet: each `logSerial` check re-arms that interrupt.
+      powerManager.setPowerSaving(false);
+      for (const unsigned long start = millis(); !logSerial && millis() - start < 200;) delay(1);
       logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
       uint8_t* buf = display.getFrameBuffer();
       logSerial.write(buf, bufferSize);
@@ -1119,6 +1129,12 @@ void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
+#if defined(CROSSPOINT_AGENTLINK)
+  {
+    const agentlink::Link* link = agentlinksvc::link();
+    stallguard::loopBeat(link && link->state() == agentlink::LinkState::Linked);
+  }
+#endif
 
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
   mappedInputManager.update();

@@ -35,6 +35,9 @@
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/StallGuard.h"
+#endif
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -82,6 +85,9 @@ void ActivityManager::renderTaskLoop() {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
+#if defined(CROSSPOINT_AGENTLINK)
+    stallguard::renderBegin();  // from before the lock: a render task stuck waiting for it counts
+#endif
     RenderLock lock;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
@@ -92,6 +98,9 @@ void ActivityManager::renderTaskLoop() {
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
+#if defined(CROSSPOINT_AGENTLINK)
+    stallguard::renderEnd();
+#endif
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&activityManagerSpinlock);
@@ -559,4 +568,9 @@ void RenderLock::unlock() {
  * @return true if renderingMutex is busy, otherwise false.
  *
  */
+const char* RenderLock::holderName() {
+  const TaskHandle_t holder = xSemaphoreGetMutexHolder(activityManager.renderingMutex);
+  return holder ? pcTaskGetName(holder) : "none";
+}
+
 bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };
