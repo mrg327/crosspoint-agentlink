@@ -337,6 +337,11 @@ void HomeActivity::freeCoverBuffer() {
 void HomeActivity::loop() {
 #if defined(CROSSPOINT_AGENTLINK)
   if (agentlinksvc::waitingCount() != shownAgentWaiting) requestUpdate();
+  // A swipe up from the bottom edge opens Agents, as in the reader.
+  if (mappedInput.hasTouch() && mappedInput.wasReaderMenuSwipeUp()) {
+    onAgentsOpen();
+    return;
+  }
 #endif
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();

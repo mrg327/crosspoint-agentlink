@@ -7,14 +7,23 @@
 #include <string>
 #include <vector>
 
+#include "AgentScreens.h"
 #include "activities/Activity.h"
 
-// One agent session and, when it has one, its waiting request: the request text (the full text
-// through cmd detail) paged with the side buttons, and the answers as rows picked with the front
-// buttons. Approve-class rows commit on a Confirm hold of at least 1 s (1.5 s for a lasting grant);
-// the measured hold goes to the daemon. Closes itself when the request is answered or cleared.
-// Buttons repaint at once; so does a change to the request (or its full text arriving). The session's
-// state and summary never repaint on their own (agentlink::RepaintGate).
+// One agent session (design canvas frames 2, 2b, 6).
+//
+// With a waiting request: what it asks (a kind glyph, its title, its text in a box) and the
+// answers as big buttons, Allow and Deny on top, Always and Open on PC below; an option or a
+// question request lists its choices as rows instead. Allow and Always need the finger (or Confirm)
+// held 1 s / 1.5 s: the daemon refuses shorter holds. When the request is answered here or on the
+// PC, the next waiting request opens, or the screen closes (back to the book from the banner).
+// With several waiting, a chip shows which and the side keys switch.
+//
+// Without one: the state glyph and how long since it changed, the last three steps as glyphs
+// (newest black), and Open on PC.
+//
+// Buttons repaint at once; so does a change to the request. The session's state and steps never
+// repaint on their own (agentlink::RepaintGate).
 class AgentDetailActivity final : public Activity {
  public:
   AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
@@ -25,27 +34,34 @@ class AgentDetailActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  enum class RowKind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus };
-  struct Row {
-    RowKind kind;
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus };
+  enum class Shape : uint8_t { Big, Small, Row };
+  struct Button {
+    Kind kind = Kind::Focus;
+    Shape shape = Shape::Row;
     uint8_t a = 0;  // option index, or question index for Toggle
     uint8_t b = 0;  // option index within the question for Toggle
     uint16_t holdMs = 0;
-    char label[72] = {};
+    bool filled = false;  // the primary answer: black
+    agentscreens::Box box;
+    char label[56] = {};
   };
-  static constexpr size_t MAX_ROWS = 20;
+  static constexpr size_t MAX_BUTTONS = 20;
 
   // Rebuilds the copies the render task draws from; call under the render lock.
   void rebuild();
   void layout();
   // Hashes what render() draws into wantUrgent/wantAll.
   void hashScreen();
-  // Asks for a repaint of the current content.
   void repaint();
-  void activate(const Row& row, uint32_t heldMs);
-  const Row* selectedRow() const;
+  void repaintAfterActivate();
+  void activate(const Button& button, uint32_t heldMs);
+  // Moves to the waiting request `step` places on (side keys); false when there is no other.
+  bool switchRequest(int step);
+  bool handleTouch();
+  int buttonAt(int x, int y) const;
 
-  const uint32_t sid;
+  uint32_t sid;
   uint32_t rid = 0;
   uint32_t scannedVersion = 0;
   agentlink::RepaintGate gate;
@@ -54,42 +70,49 @@ class AgentDetailActivity final : public Activity {
   int paintsUntilHalf = 1;  // the first paint is a half refresh
   bool detailRequested = false;
 
+  // What render() draws.
+  std::string repo;
+  bool claude = false;
+  // Request.
   std::string title;
-  std::string subtitle;
   std::string body;
+  bool question = false;
+  int requestIndex = 0;  // 1-based place among the waiting; 0 = none
+  int requestCount = 0;
   std::vector<std::string> lines;
   int linesPerPage = 1;
   int page = 0;
   int layoutWidth = 0;
+  agentscreens::Box textBox;
+  // Session.
+  const agentglyph::Glyph* stateGlyph = nullptr;
+  char stateAge[8] = {};
+  agentlink::Step steps[agentlink::MAX_STEPS] = {};
+  char stepAge[agentlink::MAX_STEPS][8] = {};
 
-  Row rows[MAX_ROWS];
-  int rowCount = 0;
-  int selected = 0;
+  Button buttons[MAX_BUTTONS];
+  int buttonCount = 0;
+  int selected = 0;  // button boards: the one Confirm acts on
   uint8_t picks[agentlink::MAX_QUESTIONS] = {};
+  agentscreens::Box backBox;
 
   uint32_t pendingCmd = 0;
+  // The command answers the request: once accepted, the request's clear closes the screen (or opens
+  // the next), so "Done" is not painted unless the clear is late (ANSWER_CLEAR_MS).
+  bool pendingAnswers = false;
+  static constexpr unsigned long ANSWER_CLEAR_MS = 1500;
   // After a command is sent the screen waits up to CMD_FOLD_MS for its result, so a quick answer
-  // costs one refresh ("Done") instead of two ("Sent", then "Done"). 0: not waiting.
+  // costs one refresh instead of two. 0: not waiting.
   static constexpr unsigned long CMD_FOLD_MS = 300;
   unsigned long foldUntil = 0;
-  void repaintAfterActivate();
   const char* feedback = nullptr;  // a tr() string, or nullptr
   char feedbackMsg[48] = {};
 
+  // A press on a hold button: by Confirm or by finger.
   bool holding = false;
+  bool touchHolding = false;
+  bool touchOnButton = false;
   bool armed = false;
   unsigned long holdStart = 0;
-  // Touch (X4 Pro): the answer rows as last drawn, for hit-testing; a finger on a row acts like
-  // Confirm on it (a tap runs it, a hold row needs the finger held as long as Confirm).
-  int rowsTopPx = 0;
-  int rowHPx = 0;
-  int rowLeftPx = 0;
-  int rowWidthPx = 0;
-  int firstRowShown = 0;
-  int shownRowsN = 0;
-  bool touchHolding = false;
-  bool touchOnRow = false;
-  int rowAt(int x, int y) const;
-  bool handleTouch();
 };
 #endif

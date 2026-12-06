@@ -91,6 +91,62 @@ daemon holds the port, a serial monitor cannot; close one to use the other.
   reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
 - **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
   hooks) are split out of the stream and handled as before; logs go out between frames.
+- **Reader UI** (design canvas "Reader agent flow", frames 1-8). Glyphs over words, black and
+  white only, touch for small gestures; the side keys mean previous / next on every Agents screen.
+  - **Banner.** A request still waiting 2 s after it arrived (a request answered at the terminal
+    inside the daemon's window never shows) puts a black 56 px banner over the page's top lines,
+    with no reflow: the needs-you disc, the project and a chevron. One fast refresh; it goes by
+    itself when the request is answered anywhere. A tap opens the request; a swipe left or right
+    that starts on it hides it and leaves a 14 px dot in the top right corner. Swipes elsewhere still
+    turn pages. EPUB only for now; TXT and XTC keep the dot.
+  - **Request.** Header (back, project, the Claude spark), the kind glyph and the title, the text in
+    a box (swipe up/down pages it), then the answers: Allow (black) and Deny as big buttons, Always
+    and Open on PC below. Allow and Always need a 1 s / 1.5 s hold (the daemon refuses shorter
+    holds); the button inverts once held long enough, and a short tap sends nothing and says
+    "Hold". Option and question requests list their choices as rows. Answered here or on the PC, the
+    next waiting request opens, otherwise the screen closes: back to the page from the banner. With
+    two waiting, a "1 / 2" chip and side tabs show, and the side keys switch.
+  - **Agents.** Tiles, two across, three down: state glyph, project, time since the last state
+    change (from the welcome's clock). Sorted needs you, error, working, done, idle; ended sessions
+    drop off. The needs-you tile is black and opens its request; any other opens the session screen.
+    More than six: the side keys or a swipe up/down page. Link lost: the tiles stay, hatched and
+    inert, under a crossed-out PC. No sessions: one PC-with-check glyph. Reached by a swipe up from
+    the bottom edge (book or home; in the reader only while that swipe is not set to open the reader
+    menu), the home menu row and the reader menu.
+  - **Session.** The state glyph and its age, the last three steps as glyph tiles (edit, run, read,
+    search, web, other; newest black) with their ages, and Open on PC. No command text or summary.
+    The steps are recorded on the device from the session's tool as calls arrive (`Model`
+    `Session::steps`), so a session seen only after a reboot starts with none.
+- **Memory.** The 15.6 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
+  (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
+
+## Run the daemon
+
+Core agentlink with the generic USB transport (core commit `ec2e50f` or later; until it reaches
+core's main it is on branch `claude/current-overview-status-3her9f`), on the PC the reader is
+plugged into:
+
+```sh
+git -C <agentlink> fetch origin claude/current-overview-status-3her9f && git -C <agentlink> checkout FETCH_HEAD
+cd <agentlink>/daemon && cargo build --release -p agentlinkd -p agentlink-hook -p agentlink
+AGENTLINK_USB_PORT=/dev/ttyACM0 target/release/agentlinkd    # or let it find 303A:1001 itself
+```
+
+The reader enumerates as the ESP USB Serial/JTAG (`303A:1001`); core serves it as a desk device
+("served by core" in the log). Install the Claude Code hooks as core's README says. To run a StopWatch from the same daemon, build
+the StopWatch repo's `agentlinkd` from its branch `feat/core-usb` instead: it claims the watch and
+leaves the reader to core. While the
+daemon holds the port, a serial monitor cannot; close one to use the other.
+
+## What works
+
+- **Link.** While USB is connected the main loop runs the link: hello every 3 s until welcomed,
+  pong to the daemon's 5 s pings, a new hello after 12 s of silence, and a fresh hello (so a fresh
+  welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
+  a connection check per loop pass. hello: proto `[0, 26]`, class desk, feats focus, ack, approve,
+  reply; `uid` is the chip MAC (6 bytes) then two zero bytes.
+- **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
+  hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Agents** (home menu, last row, and the reader menu): one row per session, waiting ones first,
   with a state glyph (filled disc with `!` waiting, filled disc with `×` error, half-filled ring
   working, ring with a check done, ring idle, dot ended). The header shows `• <host>  ! <n>` when
@@ -138,8 +194,10 @@ still sleeps:
   - any button press repaints at once (selection, paging, the hold bar), as before.
   - a command waits up to 300 ms for its result, so a quick answer costs one repaint ("Done"
     or "Not accepted") instead of two.
-- **List.** Until the next repaint, the list keeps the rows on the panel, so Confirm and taps
-  act on the row the user sees.
+- **Tiles.** Until the next repaint, the tiles on the panel stay what taps act on. Urgent there:
+  the link, which sessions exist, which wait. Ages and states ride along.
+- **Answering.** An accepted answer paints nothing more: the request's clear closes the screen (or
+  opens the next), so banner, request, back on the page is three refreshes.
 - **Ghosting.** Fast refreshes, with a half refresh every N paints, N being the reader's "Refresh
   frequency" setting (default 15), as page turns do. Both screens open with a half refresh.
 - **Sleep.** The screens keep the reader awake only while a request waits. Otherwise the normal

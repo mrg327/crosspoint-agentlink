@@ -1,0 +1,126 @@
+#if defined(CROSSPOINT_AGENTLINK)
+#include "AgentScreens.h"
+
+#include <GfxRenderer.h>
+
+#include <cstdio>
+
+#include "MappedInputManager.h"
+#include "fontIds.h"
+
+namespace agentscreens {
+
+using agentlink::Session;
+using agentlink::Step;
+
+Box screenArea(const GfxRenderer& renderer) {
+  int top = 0, right = 0, bottom = 0, left = 0;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return Box{left, top, renderer.getScreenWidth() - left - right, renderer.getScreenHeight() - top - bottom};
+}
+
+void drawGlyph(const GfxRenderer& renderer, const agentglyph::Glyph& g, const int x, const int y, const bool black) {
+  const int rowBytes = (g.size + 7) / 8;
+  for (int row = 0; row < g.size; ++row) {
+    const uint8_t* line = g.bits + row * rowBytes;
+    for (int col = 0; col < g.size; ++col) {
+      if (((line[col >> 3] >> (7 - (col & 7))) & 1) == 0) renderer.drawPixel(x + col, y + row, black);
+    }
+  }
+}
+
+Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph::Glyph* right) {
+  const Box area = screenArea(renderer);
+  const Box back{area.x + 4, area.y, 56, HEADER_H};
+  drawGlyph(renderer, agentglyph::back28, back.x + (back.w - 28) / 2, area.y + (HEADER_H - 28) / 2);
+  int titleRight = area.x + area.w - 16;
+  if (right) {
+    titleRight -= right->size + 12;
+    drawGlyph(renderer, *right, area.x + area.w - 16 - right->size, area.y + (HEADER_H - right->size) / 2);
+  }
+  const int titleX = back.x + back.w + 4;
+  const int lineH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
+  const std::string t =
+      renderer.truncatedText(NOTOSANS_18_FONT_ID, title, titleRight - titleX, EpdFontFamily::BOLD);
+  renderer.drawText(NOTOSANS_18_FONT_ID, titleX, area.y + (HEADER_H - lineH) / 2, t.c_str(), true,
+                    EpdFontFamily::BOLD);
+  renderer.fillRect(area.x, area.y + HEADER_H - 2, area.w, 2, true);
+  return back;
+}
+
+bool wentBack(const MappedInputManager& input, const Box& backBox) {
+  if (input.wasReleased(MappedInputManager::Button::Back)) return true;
+  if (!input.hasTouch()) return false;
+  if (input.wasBackGesture()) return true;
+  int x = 0, y = 0;
+  return input.wasScreenTapped(x, y) && backBox.contains(x, y);
+}
+
+void formatAge(char* out, const size_t cap, const uint32_t nowUnix, const uint32_t thenUnix) {
+  if (cap == 0) return;
+  out[0] = '\0';
+  if (nowUnix == 0 || thenUnix == 0) return;
+  const uint32_t s = nowUnix > thenUnix ? nowUnix - thenUnix : 0;
+  if (s < 60) {
+    snprintf(out, cap, "now");
+  } else if (s < 3600) {
+    snprintf(out, cap, "%um", static_cast<unsigned>(s / 60));
+  } else if (s < 86400) {
+    snprintf(out, cap, "%uh", static_cast<unsigned>(s / 3600));
+  } else {
+    snprintf(out, cap, "%ud", static_cast<unsigned>(s / 86400));
+  }
+}
+
+const agentglyph::Glyph& stateGlyph(const Session& s, const bool waiting, const bool large) {
+  using namespace agentglyph;
+  if (waiting || s.state == AL_SESS_STATE_INPUT) return large ? wait44 : wait52;
+  switch (s.state) {
+    case AL_SESS_STATE_ERROR:
+      return large ? error44 : error52;
+    case AL_SESS_STATE_WORK:
+    case AL_SESS_STATE_START:
+      return large ? work44 : work52;
+    case AL_SESS_STATE_DONE:
+      return large ? done44 : done52;
+    default:
+      return large ? idle44 : idle52;
+  }
+}
+
+const agentglyph::Glyph& stepGlyph(const Step step) {
+  using namespace agentglyph;
+  switch (step) {
+    case Step::Edit:
+      return edit48;
+    case Step::Run:
+      return run48;
+    case Step::Read:
+      return read48;
+    case Step::Search:
+      return search48;
+    case Step::Web:
+      return web48;
+    default:
+      return other48;
+  }
+}
+
+bool isClaude(const Session* s) { return s && s->agent == AL_AGENT_CLAUDE; }
+
+void drawHatch(const GfxRenderer& renderer, const Box& box) {
+  // 45° lines every 8 px, one pixel wide.
+  for (int y = box.y; y < box.y + box.h; ++y) {
+    for (int x = box.x + ((8 - ((y - box.y) & 7)) & 7); x < box.x + box.w; x += 8) renderer.drawPixel(x, y, true);
+  }
+}
+
+void drawSideTabs(const GfxRenderer& renderer) {
+  const Box area = screenArea(renderer);
+  const int y = area.y + area.h * 380 / 800;
+  renderer.fillRoundedRect(area.x, y, 10, 64, 5, false, true, false, true, Color::Black);
+  renderer.fillRoundedRect(area.x + area.w - 10, y, 10, 64, 5, true, false, true, false, Color::Black);
+}
+
+}  // namespace agentscreens
+#endif

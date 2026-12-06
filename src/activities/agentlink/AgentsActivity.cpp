@@ -1,156 +1,84 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentsActivity.h"
 
-#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <utility>
 
 #include "AgentDetailActivity.h"
-#include "AgentGlyphs.h"
-#include "AgentScreens.h"
+#include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
-#include "components/UITheme.h"
+#include "fontIds.h"
 
-namespace fui = freeink::ui;
 using agentlink::Session;
-
-namespace {
-const freeink::Icon& glyphFor(const Session& s, const bool waiting) {
-  if (waiting) return agent_glyph_wait;
-  switch (s.state) {
-    case AL_SESS_STATE_INPUT:
-      return agent_glyph_wait;
-    case AL_SESS_STATE_ERROR:
-      return agent_glyph_error;
-    case AL_SESS_STATE_WORK:
-    case AL_SESS_STATE_START:
-      return agent_glyph_work;
-    case AL_SESS_STATE_DONE:
-      return agent_glyph_done;
-    case AL_SESS_STATE_ENDED:
-      return agent_glyph_ended;
-    default:
-      return agent_glyph_idle;
-  }
-}
-
-const char* agentName(const uint8_t agent) {
-  switch (agent) {
-    case AL_AGENT_CLAUDE:
-      return "Claude";
-    case AL_AGENT_COPILOT:
-      return "Copilot";
-    case AL_AGENT_CLOUD:
-      return "Cloud";
-    case AL_AGENT_SHELL:
-      return "$";
-    case AL_AGENT_PI:
-      return "pi";
-    default:
-      return "?";
-  }
-}
-}  // namespace
+using agentscreens::Box;
 
 AgentsActivity::AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("Agents", renderer, mappedInput) {}
-
-void AgentsActivity::onEnter() {
-  {
-    RenderLock lock;
-    scan(true);
-  }
-  gate.show(wantUrgent, wantAll, millis());
-  UiListActivity::onEnter();
-}
+    : Activity("Agents", renderer, mappedInput) {}
 
 bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting(); }
+
+void AgentsActivity::onEnter() {
+  Activity::onEnter();
+  show();
+}
 
 void AgentsActivity::scan(const bool store) {
   const agentlink::Link* link = agentlinksvc::link();
   scannedVersion = link ? link->version() : 0;
+  const bool isLive = link && link->state() == agentlink::LinkState::Linked;
+  scannedLive = isLive;
   agentlink::Fnv urgent;
   agentlink::Fnv all;
-  char statusBuf[sizeof(status)];
-  if (!link) {
-    snprintf(statusBuf, sizeof(statusBuf), "%s", tr(STR_AGENTS_NO_USB));
-  } else if (link->state() == agentlink::LinkState::Linked) {
-    // "• host  ! 2": the dot marks the link, the count is the waiting requests.
-    const size_t waiting = link->model().waitingCount();
-    if (waiting > 0) {
-      snprintf(statusBuf, sizeof(statusBuf), "\xE2\x80\xA2 %s  ! %u", link->hostName(), static_cast<unsigned>(waiting));
-    } else {
-      snprintf(statusBuf, sizeof(statusBuf), "\xE2\x80\xA2 %s", link->hostName());
-    }
-  } else {
-    snprintf(statusBuf, sizeof(statusBuf), "%s", tr(STR_AGENTS_SEARCHING));
+  urgent.byte(isLive ? 1 : 0);
+  if (!isLive) {
+    // The last tiles stay, hatched: nothing to read from the link.
+    for (int i = 0; i < tileCount; ++i) urgent.add(tiles[i].sid);
+    all.add(urgent.value());
+    all.add(static_cast<uint32_t>(page));
+    wantUrgent = urgent.value();
+    wantAll = all.value();
+    if (store) live = false;
+    return;
   }
-  // Urgent: the link state (in the status), which requests wait, and (below) which rows show "!".
-  urgent.add(statusBuf);
-  if (link) {
-    const agentlink::Model& m = link->model();
-    for (size_t i = 0; i < m.attentionCount(); ++i) urgent.add(m.attention(i).rid);
+  const agentlink::Model& m = link->model();
+  const uint32_t now = link->unixNow();
+  uint8_t order[agentlink::MAX_SESSIONS];
+  const size_t n = m.ordered(order, agentlink::MAX_SESSIONS);
+  int count = 0;
+  for (size_t i = 0; i < n; ++i) {
+    const Session& s = m.session(order[i]);
+    if (s.state == AL_SESS_STATE_ENDED) continue;
+    Tile t;
+    t.sid = s.sid;
+    t.waiting = m.attentionForSession(s.sid) != nullptr;
+    t.glyph = &agentscreens::stateGlyph(s, t.waiting, false);
+    snprintf(t.name, sizeof(t.name), "%s", s.repo[0] ? s.repo : "?");
+    agentscreens::formatAge(t.age, sizeof(t.age), now, s.tst);
+    // Urgent: which sessions there are and which wait for the user.
+    urgent.add(t.sid);
+    urgent.byte(t.waiting ? 1 : 0);
+    all.add(t.name);
+    all.add(t.age);
+    const uintptr_t glyphId = reinterpret_cast<uintptr_t>(t.glyph);
+    all.add(&glyphId, sizeof(glyphId));
+    if (store) tiles[count] = t;
+    ++count;
   }
-
-  const bool linked = link && link->state() == agentlink::LinkState::Linked;
-  const char* emptyLabel = linked ? tr(STR_AGENTS_NO_SESSIONS) : nullptr;  // nullptr: the status
-  if (store) {
-    memcpy(status, statusBuf, sizeof(status));
-    rowCount = 0;
-  }
-  if (link) {
-    const agentlink::Model& m = link->model();
-    uint8_t order[ROWS];
-    const size_t n = m.ordered(order, ROWS);
-    for (size_t i = 0; i < n; ++i) {
-      const Session& s = m.session(order[i]);
-      const bool waiting = m.attentionForSession(s.sid) != nullptr;
-      char labelBuf[sizeof(rowLabel[0])];
-      char subtitleBuf[sizeof(rowSubtitle[0])];
-      char* label = store ? rowLabel[i] : labelBuf;
-      char* subtitle = store ? rowSubtitle[i] : subtitleBuf;
-      snprintf(label, sizeof(labelBuf), "%s", s.repo[0] ? s.repo : agentName(s.agent));
-      // The question or summary only: the state glyph shows activity, a tool name would change on
-      // every call.
-      const char* detail = s.q[0] ? s.q : s.sum;
-      snprintf(subtitle, sizeof(subtitleBuf), "%s%s%s%s%s", agentName(s.agent), detail[0] ? " \xC2\xB7 " : "", detail,
-               s.hostName[0] ? " @" : "", s.hostName);
-      const freeink::Icon& glyph = glyphFor(s, waiting);
-      // A "!" row asks for the user, so it appearing or going (state change, session gone) is
-      // urgent like a request: a stale "!" would read as something still waiting.
-      if (&glyph == &agent_glyph_wait) urgent.add(s.sid);
-      all.add(label);
-      all.add(subtitle);
-      const uintptr_t glyphId = reinterpret_cast<uintptr_t>(&glyph);
-      all.add(&glyphId, sizeof(glyphId));
-      all.byte(waiting ? 1 : 0);  // bold
-      if (!store) continue;
-      rowSid[i] = s.sid;
-      rowIcons[i] = fui::bitmapFromIcon(glyph);
-      fui::ListItem& item = rowItems[i];
-      item = fui::ListItem{};
-      item.label = rowLabel[i];
-      item.subtitle = rowSubtitle[i];
-      item.icon = rowIcons[i];
-      item.bold = waiting;
-      item.actionValue = static_cast<int16_t>(i);
-      rowCount = static_cast<int>(i + 1);
-    }
-  }
-  all.add(emptyLabel ? emptyLabel : statusBuf);
   all.add(urgent.value());
+  all.add(static_cast<uint32_t>(page));
   wantUrgent = urgent.value();
   wantAll = all.value();
   if (!store) return;
-  emptyItem = fui::ListItem{};
-  emptyItem.label = emptyLabel ? emptyLabel : status;
-  emptyItem.enabled = false;
+  live = true;
+  tileCount = count;
+  page = std::min(page, pages() - 1);
 }
 
 void AgentsActivity::show() {
@@ -158,39 +86,81 @@ void AgentsActivity::show() {
     RenderLock lock(*this);
     scan(true);
   }
-  LOG_INF("ALINK", "list repaint: urgent %08x all %08x", static_cast<unsigned>(wantUrgent),
+  LOG_INF("ALINK", "tiles repaint: urgent %08x all %08x", static_cast<unsigned>(wantUrgent),
           static_cast<unsigned>(wantAll));
   gate.show(wantUrgent, wantAll, millis());
   requestUpdate();
 }
 
+Box AgentsActivity::tileBox(const int slot) const {
+  const Box area = agentscreens::screenArea(renderer);
+  const int w = (area.w - 2 * PAD - GAP) / 2;
+  const int top = area.y + agentscreens::HEADER_H + PAD;
+  return Box{area.x + PAD + (slot % 2) * (w + GAP), top + (slot / 2) * (TILE_H + GAP), w, TILE_H};
+}
+
 void AgentsActivity::loop() {
   const agentlink::Link* link = agentlinksvc::link();
-  if ((link ? link->version() : 0) != scannedVersion) {
+  const bool isLive = link && link->state() == agentlink::LinkState::Linked;
+  if ((link ? link->version() : 0) != scannedVersion || isLive != scannedLive) {
     scan(false);
-    LOG_INF("ALINK", "list v%u: urgent %08x all %08x", static_cast<unsigned>(scannedVersion),
+    LOG_INF("ALINK", "tiles v%u: urgent %08x all %08x", static_cast<unsigned>(scannedVersion),
             static_cast<unsigned>(wantUrgent), static_cast<unsigned>(wantAll));
   }
   if (gate.due(wantUrgent, wantAll, millis())) show();
-  UiListActivity::loop();
-}
 
-void AgentsActivity::render(RenderLock&& lock) {
-  if (agentscreens::nextRefresh(paintsUntilHalf) == HalDisplay::HALF_REFRESH) {
-    renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+  if (agentscreens::wentBack(mappedInput, backBox)) {
+    finish();
+    return;
   }
-  UiListActivity::render(std::move(lock));
+
+  // The side keys (and the front ones on button boards) page; so does a swipe up or down.
+  int step = 0;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+      mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+    step = 1;
+  } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+             mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+    step = -1;
+  } else if (mappedInput.hasTouch()) {
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Up) step = 1;
+    if (swipe == MappedInputManager::SwipeDir::Down) step = -1;
+  }
+  if (step != 0) {
+    const int next = std::clamp(page + step, 0, pages() - 1);
+    if (next != page) {
+      page = next;
+      show();
+    }
+    return;
+  }
+
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && live && tileCount > 0) {
+    open(page * PER_PAGE);
+    return;
+  }
+
+  int x = 0, y = 0;
+  if (live && mappedInput.hasTouch() && mappedInput.wasScreenTapped(x, y)) {
+    for (int slot = 0; slot < PER_PAGE; ++slot) {
+      const int i = page * PER_PAGE + slot;
+      if (i < tileCount && tileBox(slot).contains(x, y)) {
+        open(i);
+        return;
+      }
+    }
+  }
 }
 
-void AgentsActivity::activateIndex(const int index) {
-  if (index < 0 || index >= rowCount) return;
-  app.clearTapFlash();
-  auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, rowSid[index]);
+void AgentsActivity::open(const int index) {
+  if (index < 0 || index >= tileCount) return;
+  auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, tiles[index].sid);
   if (!detail) {
     LOG_ERR("ALINK", "OOM: detail screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
     return;
   }
-  // Back from the session: the list repaints anyway, with what is current.
+  // Back from the session: the tiles repaint anyway, with what is current.
   startActivityForResult(std::move(detail), [this](const ActivityResult&) {
     {
       RenderLock lock(*this);
@@ -200,30 +170,61 @@ void AgentsActivity::activateIndex(const int index) {
   });
 }
 
-void AgentsActivity::drawChrome() {
-  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_AGENTS), status);
-}
+void AgentsActivity::render(RenderLock&&) {
+  renderer.clearScreen();
+  backBox =
+      agentscreens::drawHeader(renderer, tr(STR_AGENTS), live ? &agentglyph::monitor28 : &agentglyph::monitor_off28);
+  const Box area = agentscreens::screenArea(renderer);
 
-void AgentsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  if (tileCount == 0) {
+    if (live) {
+      const int top = area.y + agentscreens::HEADER_H;
+      agentscreens::drawGlyph(renderer, agentglyph::monitor_ok120, area.x + (area.w - 120) / 2,
+                              top + (area.y + area.h - top - 120) / 2);
+    }
+    renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+    return;
+  }
 
-  fui::ListProps props;
-  props.items = rowCount > 0 ? rowItems : &emptyItem;
-  props.count = static_cast<uint16_t>(listCount());
-  props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.iconSize = 24;
-  props.labelText = screen.theme().bodyText;
-  props.labelText.maxLines = 1;
-  props.subtitleText = screen.theme().smallText;
-  props.subtitleText.maxLines = 1;
-  syncListViewport(screen, props);
-  screen.list(props);
+  const int nameH = renderer.getLineHeight(NOTOSANS_16_FONT_ID);
+  const int ageH = renderer.getLineHeight(UI_10_FONT_ID);
+  for (int slot = 0; slot < PER_PAGE; ++slot) {
+    const int i = page * PER_PAGE + slot;
+    if (i >= tileCount) break;
+    const Tile& t = tiles[i];
+    const Box b = tileBox(slot);
+    const bool black = t.waiting && live;  // the needs-you tile
+    if (black) {
+      renderer.fillRoundedRect(b.x, b.y, b.w, b.h, 12, Color::Black);
+    } else {
+      renderer.drawRoundedRect(b.x, b.y, b.w, b.h, 2, 12, true);
+      if (!live) agentscreens::drawHatch(renderer, Box{b.x + 4, b.y + 4, b.w - 8, b.h - 8});
+    }
+    const int gy = b.y + (b.h - (52 + 10 + nameH + 4 + ageH)) / 2;
+    const int gx = b.x + (b.w - 52) / 2;
+    const std::string name = renderer.truncatedText(NOTOSANS_16_FONT_ID, t.name, b.w - 24, EpdFontFamily::BOLD);
+    const int nameW = renderer.getTextWidth(NOTOSANS_16_FONT_ID, name.c_str(), EpdFontFamily::BOLD);
+    const int ageW = renderer.getTextWidth(UI_10_FONT_ID, t.age);
+    const int ny = gy + 52 + 10;
+    const int ay = ny + nameH + 4;
+    if (!live) {
+      // Clear patches so the glyph and the text read over the hatch.
+      renderer.fillRect(gx - 4, gy - 4, 60, 60, false);
+      renderer.fillRect(b.x + (b.w - nameW) / 2 - 6, ny, nameW + 12, nameH, false);
+      if (t.age[0]) renderer.fillRect(b.x + (b.w - ageW) / 2 - 6, ay, ageW + 12, ageH, false);
+    }
+    // On the black tile the white disc keeps its "!" knocked out in black.
+    agentscreens::drawGlyph(renderer, *t.glyph, gx, gy, !black);
+    renderer.drawText(NOTOSANS_16_FONT_ID, b.x + (b.w - nameW) / 2, ny, name.c_str(), !black, EpdFontFamily::BOLD);
+    if (t.age[0]) renderer.drawText(UI_10_FONT_ID, b.x + (b.w - ageW) / 2, ay, t.age, !black);
+  }
+
+  if (pages() > 1) {
+    char pageText[12];
+    snprintf(pageText, sizeof(pageText), "%d / %d", page + 1, pages());
+    renderer.drawCenteredText(UI_10_FONT_ID, area.y + area.h - ageH - 16, pageText);
+    agentscreens::drawSideTabs(renderer);
+  }
+  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
 }
 #endif

@@ -1,12 +1,23 @@
 #pragma once
 
 #if defined(CROSSPOINT_AGENTLINK)
+#include <AgentLink/Model.h>
 #include <CrossPointSettings.h>
 #include <HalDisplay.h>
 
+#include <cstddef>
+#include <cstdint>
+
+#include "AgentGlyphs.h"
 #include "agentlink/AgentLinkService.h"
 
-// Shared by the Agents screens.
+class GfxRenderer;
+class MappedInputManager;
+
+// Shared by the Agents screens and the reader's request banner. The screens follow the design
+// canvas (docs/agentlink/MVP.md, "Reader UI"): glyphs over words, black and white only, touch for
+// the small gestures, and the same meaning for the side keys on every Agents screen (previous /
+// next item: request, or page of tiles).
 namespace agentscreens {
 
 // Fast refreshes with a half refresh every N paints to clear ghosting, N being the reader's
@@ -26,6 +37,44 @@ inline bool requestWaiting() {
   const agentlink::Link* link = agentlinksvc::link();
   return link && link->model().waitingCount() > 0;
 }
+
+struct Box {
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+  bool contains(const int px, const int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+constexpr int HEADER_H = 64;
+
+// The screen area clear of the bezel.
+Box screenArea(const GfxRenderer& renderer);
+
+// A one-colour glyph mask, ink in black (or white on a black ground).
+void drawGlyph(const GfxRenderer& renderer, const agentglyph::Glyph& g, int x, int y, bool black = true);
+
+// The Agents header: a back chevron, the title, and an optional glyph on the right. Returns the
+// back chevron's touch box.
+Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph::Glyph* right);
+
+// Back: the Back key, a tap on the header's chevron, or the left-edge swipe.
+bool wentBack(const MappedInputManager& input, const Box& backBox);
+
+// "now", "14m", "3h", "2d"; "" when either time is unknown.
+void formatAge(char* out, size_t cap, uint32_t nowUnix, uint32_t thenUnix);
+
+// The session's state glyph at 52 px (tiles) or 44 px (session screen).
+const agentglyph::Glyph& stateGlyph(const agentlink::Session& s, bool waiting, bool large);
+const agentglyph::Glyph& stepGlyph(agentlink::Step step);
+// Whether the agent is Claude (the spark in the header).
+bool isClaude(const agentlink::Session* s);
+
+// Diagonal lines over a box: content that is no longer live (link lost).
+void drawHatch(const GfxRenderer& renderer, const Box& box);
+
+// Black tabs beside the two side keys: they page here (previous / next).
+void drawSideTabs(const GfxRenderer& renderer);
 
 }  // namespace agentscreens
 #endif

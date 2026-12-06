@@ -42,6 +42,8 @@
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
 #if defined(CROSSPOINT_AGENTLINK)
+#include "activities/agentlink/AgentBanner.h"
+#include "activities/agentlink/AgentDetailActivity.h"
 #include "activities/agentlink/AgentsActivity.h"
 #include "agentlink/AgentLinkService.h"
 #endif
@@ -889,6 +891,10 @@ void EpubReaderActivity::loop() {
     requestUpdate();
     return;
   }
+
+#if defined(CROSSPOINT_AGENTLINK)
+  if (handleAgentInput()) return;
+#endif
 
   int selectionX = 0;
   int selectionY = 0;
@@ -2677,16 +2683,52 @@ void EpubReaderActivity::renderStatusBar() const {
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
 #if defined(CROSSPOINT_AGENTLINK)
-  // An agent request waits: a small dot in the top right corner, drawn only with a page the reader
-  // paints anyway (never its own refresh).
-  if (agentlinksvc::waitingCount() > 0) {
-    int top, right, bottom, left;
-    renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-    constexpr int dot = 10;
-    renderer.fillRoundedRect(renderer.getScreenWidth() - right - dot - 3, top + 3, dot, dot, dot / 2, Black);
-  }
+  // An agent request waits: the banner over the top lines, or the dot once it was swiped away.
+  agentbanner::draw(renderer);
 #endif
 }
+
+#if defined(CROSSPOINT_AGENTLINK)
+// The agent request banner and the way to Agents (design canvas frames 1, 1c, 5). Returns true when
+// it took this loop pass's input.
+bool EpubReaderActivity::handleAgentInput() {
+  // The banner shows or goes (fast refresh of the same page: only its pixels change).
+  if (agentbanner::poll()) requestUpdate();
+  uint32_t sid = 0;
+  switch (agentbanner::touch(renderer, mappedInput, sid)) {
+    case agentbanner::Touch::Dismissed:
+      agentbanner::poll();
+      requestUpdate();
+      return true;
+    case agentbanner::Touch::Open: {
+      // Over the book: acting on the request (or Back) returns straight to this page.
+      auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, sid);
+      if (!detail) {
+        LOG_ERR("ERS", "OOM: request screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
+        return true;
+      }
+      haptic_feedback::touchAction();
+      startActivityForResult(std::move(detail), [](const ActivityResult&) { agentbanner::poll(); });
+      return true;
+    }
+    case agentbanner::Touch::None:
+      break;
+  }
+  // A swipe up from the bottom edge opens Agents, unless it is set to open the reader menu.
+  if (mappedInput.hasTouch() && SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_SWIPE_UP &&
+      mappedInput.wasReaderMenuSwipeUp()) {
+    auto agents = makeUniqueNoThrow<AgentsActivity>(renderer, mappedInput);
+    if (!agents) {
+      LOG_ERR("ERS", "OOM: agents screen (%u bytes)", static_cast<unsigned>(sizeof(AgentsActivity)));
+      return true;
+    }
+    haptic_feedback::touchAction();
+    startActivityForResult(std::move(agents), [](const ActivityResult&) { agentbanner::poll(); });
+    return true;
+  }
+  return false;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Toolbar reader menu

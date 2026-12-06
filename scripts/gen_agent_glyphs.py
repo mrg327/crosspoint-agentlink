@@ -1,82 +1,180 @@
 #!/usr/bin/env python3
-"""Draws the AgentLink session-state glyphs as freeink::Icon bitmaps (24 px, 1 bpp, 1 = white).
+"""Draws the Agents screens' glyphs as 1 bpp masks (bit 0 = ink, MSB first, rows padded to bytes).
 
     python3 scripts/gen_agent_glyphs.py > src/activities/agentlink/AgentGlyphs.h
 
-Plain geometry, no source art: a filled disc means "needs you", a ring means "fine".
+Plain geometry on a 24-unit grid, rasterised at each size a screen uses. A mask has one colour:
+the screen picks black or white when it draws it (agentscreens::drawGlyph), so the same "needs
+you" disc is white on the black banner and black elsewhere. The shapes match the design canvas.
 """
 
 import math
 
-PX = 24
 SS = 4  # supersampling per axis
-C = (PX - 1) / 2
-R_OUT, R_IN = 11.0, 8.6
 
 
-def disc(x, y, r):
-    return math.hypot(x - C, y - C) <= r
+def disc(cx, cy, r):
+    return lambda x, y: math.hypot(x - cx, y - cy) <= r
 
 
-def ring(x, y):
-    d = math.hypot(x - C, y - C)
-    return R_IN <= d <= R_OUT
+def ring(cx, cy, r, w):
+    return lambda x, y: abs(math.hypot(x - cx, y - cy) - r) <= w / 2
 
 
-def seg(x, y, ax, ay, bx, by, w):
-    vx, vy = bx - ax, by - ay
-    t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
-    return math.hypot(x - (ax + t * vx), y - (ay + t * vy)) <= w / 2
+def ellipse_ring(cx, cy, rx, ry, w):
+    # Distance to an ellipse, to first order: the implicit function over its gradient.
+    def f(x, y):
+        u, v = (x - cx) / rx, (y - cy) / ry
+        r = math.hypot(u, v)
+        if r == 0:
+            return False
+        grad = math.hypot(u / rx, v / ry) / r
+        return abs(r - 1) / grad <= w / 2
+
+    return f
 
 
-def wait(x, y):  # filled disc, white "!"
-    mark = seg(x, y, C, 5.5, C, 13.0, 2.8) or disc(x, y - 5.0, 0) or math.hypot(x - C, y - 17.2) <= 1.7
-    return disc(x, y, R_OUT) and not mark
+def seg(ax, ay, bx, by, w):
+    def f(x, y):
+        vx, vy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
+        return math.hypot(x - (ax + t * vx), y - (ay + t * vy)) <= w / 2
+
+    return f
 
 
-def error(x, y):  # filled disc, white X
-    k = 4.6
-    mark = seg(x, y, C - k, C - k, C + k, C + k, 2.6) or seg(x, y, C - k, C + k, C + k, C - k, 2.6)
-    return disc(x, y, R_OUT) and not mark
+def poly(points, w):
+    parts = [seg(*points[i], *points[i + 1], w) for i in range(len(points) - 1)]
+    return lambda x, y: any(p(x, y) for p in parts)
 
 
-def work(x, y):  # ring, left half filled
-    return ring(x, y) or (disc(x, y, R_IN) and x <= C)
+def rect_stroke(x0, y0, w, h, sw):
+    return poly([(x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h), (x0, y0)], sw)
 
 
-def done(x, y):  # ring with a check
-    return ring(x, y) or seg(x, y, 6.8, 12.0, 10.2, 15.6, 2.4) or seg(x, y, 10.2, 15.6, 16.8, 8.2, 2.4)
+def fill_poly(points):
+    def f(x, y):
+        inside = False
+        j = len(points) - 1
+        for i in range(len(points)):
+            xi, yi = points[i]
+            xj, yj = points[j]
+            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+                inside = not inside
+            j = i
+        return inside
+
+    return f
 
 
-def idle(x, y):  # ring
-    return ring(x, y)
+def union(*fs):
+    return lambda x, y: any(f(x, y) for f in fs)
 
 
-def ended(x, y):  # small dot
-    return disc(x, y, 3.0)
+def minus(a, *bs):
+    return lambda x, y: a(x, y) and not any(b(x, y) for b in bs)
 
 
-def raster(fn):
+BANG = union(seg(12, 6.2, 12, 13.2, 2.8), disc(12, 17.4, 1.7))
+X_MARK = union(seg(8, 8, 16, 16, 2.6), seg(16, 8, 8, 16, 2.6))
+MONITOR = union(rect_stroke(2, 4, 20, 13, 2.2), seg(8, 21, 16, 21, 2.2), seg(12, 17, 12, 21, 2.2))
+
+SHAPES = {
+    # Session states.
+    "wait": minus(disc(12, 12, 11), BANG),
+    "error": minus(disc(12, 12, 11), X_MARK),
+    "work": union(ring(12, 12, 10, 2.2), lambda x, y: x >= 12 and math.hypot(x - 12, y - 12) <= 10),
+    "done": union(ring(12, 12, 10, 2.2), poly([(7.5, 12.5), (10.5, 15.5), (16.5, 9)], 2.4)),
+    "idle": ring(12, 12, 10, 2.2),
+    # Steps.
+    "edit": union(
+        poly([(14, 3), (6, 3), (6, 21), (18, 21), (18, 7), (14, 3)], 2),
+        poly([(14, 3), (14, 7), (18, 7)], 2),
+        seg(9, 13, 15, 13, 2),
+        seg(9, 17, 13, 17, 2),
+    ),
+    "run": union(rect_stroke(2.5, 4.5, 19, 15, 2), poly([(6, 9), (9, 12), (6, 15)], 2), seg(11, 15, 17, 15, 2)),
+    "read": union(poly([(12, 6), (3, 4), (3, 18), (12, 20), (21, 18), (21, 4), (12, 6)], 2), seg(12, 6, 12, 20, 2)),
+    "search": union(ring(10.5, 10.5, 6.5, 2.2), seg(15.5, 15.5, 20.5, 20.5, 2.8)),
+    "web": union(ring(12, 12, 9.5, 2), ellipse_ring(12, 12, 4, 9.5, 2), seg(2.5, 12, 21.5, 12, 2)),
+    "other": union(disc(5.5, 12, 2.2), disc(12, 12, 2.2), disc(18.5, 12, 2.2)),
+    "question": union(
+        ring(12, 12, 10, 2),
+        poly([(9, 9.5), (9.6, 7.4), (12, 6.4), (14.4, 7.4), (15, 9.4), (14, 11.2), (12, 12.6), (12, 14.4)], 2.2),
+        disc(12, 17.6, 1.5),
+    ),
+    # Answers.
+    "check": poly([(4, 12.5), (9, 17.5), (20, 6.5)], 3),
+    "cross": union(seg(6, 6, 18, 18, 3), seg(18, 6, 6, 18, 3)),
+    "always": union(poly([(2, 12.5), (6, 16.5), (14, 8.5)], 2.4), poly([(9, 15.5), (10, 16.5), (21, 6)], 2.4)),
+    # Chrome.
+    "monitor": MONITOR,
+    "monitor_off": union(minus(MONITOR, seg(3, 2, 21, 20, 5.5)), seg(3, 2, 21, 20, 2.2)),
+    "monitor_ok": union(
+        rect_stroke(2, 4, 20, 13, 1.2),
+        seg(8, 21, 16, 21, 1.2),
+        seg(12, 17, 12, 21, 1.2),
+        poly([(8.5, 10.5), (11, 13), (15.5, 8.5)], 1.2),
+    ),
+    "back": poly([(15, 5), (8, 12), (15, 19)], 2.6),
+    "next": poly([(9, 5), (16, 12), (9, 19)], 2.6),
+    "spark": fill_poly([(12, 2), (14.8, 9.2), (22, 12), (14.8, 14.8), (12, 22), (9.2, 14.8), (2, 12), (9.2, 9.2)]),
+}
+
+# (shape, size in px): only the sizes the screens draw.
+GLYPHS = [
+    ("wait", 32),  # banner
+    ("wait", 52),  # tiles
+    ("error", 52),
+    ("work", 52),
+    ("done", 52),
+    ("idle", 52),
+    ("work", 44),  # session screen state
+    ("done", 44),
+    ("error", 44),
+    ("idle", 44),
+    ("wait", 44),
+    ("edit", 48),  # session steps
+    ("run", 48),
+    ("read", 48),
+    ("search", 48),
+    ("web", 48),
+    ("other", 48),
+    ("run", 34),  # request kind
+    ("question", 34),
+    ("check", 36),  # answers
+    ("cross", 36),
+    ("always", 28),
+    ("monitor", 28),
+    ("monitor", 34),
+    ("monitor_off", 28),
+    ("monitor_ok", 120),
+    ("back", 28),
+    ("next", 24),
+    ("spark", 28),
+]
+
+
+def raster(fn, px):
+    k = 24.0 / px
     rows = []
-    for y in range(PX):
+    for y in range(px):
         row = []
-        for x in range(PX):
-            hits = sum(
-                fn(x + (i + 0.5) / SS - 0.5, y + (j + 0.5) / SS - 0.5) for i in range(SS) for j in range(SS)
-            )
+        for x in range(px):
+            hits = sum(fn((x + (i + 0.5) / SS) * k, (y + (j + 0.5) / SS) * k) for i in range(SS) for j in range(SS))
             row.append(hits * 2 >= SS * SS)
         rows.append(row)
     return rows
 
 
-def pack(rows):
+def pack(rows, px):
     data = []
     for row in rows:
-        for xb in range(0, PX, 8):
+        for xb in range(0, px, 8):
             byte = 0
             for b in range(8):
-                black = row[xb + b]
-                byte |= (0 if black else 1) << (7 - b)
+                ink = xb + b < px and row[xb + b]
+                byte |= (0 if ink else 1) << (7 - b)
             data.append(byte)
     return data
 
@@ -84,15 +182,26 @@ def pack(rows):
 def main():
     print("#pragma once")
     print()
-    print('#include "Icon.h"')
+    print("#include <cstdint>")
     print()
     print("// Generated by scripts/gen_agent_glyphs.py. Do not edit.")
-    for name, fn in [("wait", wait), ("error", error), ("work", work), ("done", done), ("idle", idle),
-                     ("ended", ended)]:
-        data = pack(raster(fn))
-        body = ", ".join(f"0x{b:02X}" for b in data)
-        print(f"static const uint8_t agent_glyph_{name}_bits[] = {{{body}}};")
-        print(f"static const freeink::Icon agent_glyph_{name} = {{{PX}, {PX}, {PX // 2}, agent_glyph_{name}_bits}};")
+    print("namespace agentglyph {")
+    print()
+    print("struct Glyph {")
+    print("  uint8_t size;         // square, px")
+    print("  const uint8_t* bits;  // bit 0 = ink, MSB first, rows padded to bytes")
+    print("};")
+    print()
+    for name, px in GLYPHS:
+        data = pack(raster(SHAPES[name], px), px)
+        ident = f"{name}{px}"
+        print(f"static const uint8_t {ident}_bits[] = {{")
+        for i in range(0, len(data), 18):
+            print("    " + ", ".join(f"0x{b:02X}" for b in data[i : i + 18]) + ",")
+        print("};")
+        print(f"static constexpr Glyph {ident} = {{{px}, {ident}_bits}};")
+    print()
+    print("}  // namespace agentglyph")
 
 
 if __name__ == "__main__":
