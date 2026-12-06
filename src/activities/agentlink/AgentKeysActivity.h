@@ -19,10 +19,19 @@
 // the same kid. Send is held 1 s (the daemon's guard); accepted, the keyboard closes keeping what
 // was typed (kb_end 0) and the screen goes back to the session. Back closes it the same way.
 //
+// Backspace: from proto 0.27 a tap erases one character (cmd kb_del arg 1) and a press of 600 ms
+// or more the word (arg 0); below, it is a stroke on the 0x08 key, which erases the word.
+//
+// A request or question open for the session (the daemon then refuses typing) puts the needs-you
+// disc in the candidate strip; a tap on the strip opens the request (AgentDetailActivity) over
+// the keyboard, which comes back once it is answered.
+//
 // The panel: the keyboard is drawn once on entry (a half refresh). Taps give no feedback of their
 // own: the text box and the candidates repaint (one fast refresh) only once ~500 ms have passed
-// since the last tap and what they show changed. The text box mirrors the daemon's composition,
-// rebuilt from each kb_cands in order (the daemon owns the words; the device never sends text).
+// since the last tap and what they show changed. The text box shows the daemon's composition:
+// kb_cands.line from a daemon with proto 0.27 (the latest only: queued taps are answered once),
+// otherwise rebuilt from each kb_cands in order (the daemon owns the words; the device never
+// sends text).
 class AgentKeysActivity final : public Activity {
  public:
   AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
@@ -48,6 +57,11 @@ class AgentKeysActivity final : public Activity {
   // Mirrors one kb_cands into the composition.
   void apply(const agentlink::KbCands& c);
   void onPicked(uint8_t index);
+  // Takes a command's refusal (kb_pick, kb_del, kb_send).
+  void refused(const agentlink::CmdOutcome& out);
+  void openRequest();
+  // Back from the request: what the panel will show.
+  void returned();
   void handleTouch();
   void close(bool sent);
   int keyAt(int x, int y) const;
@@ -55,6 +69,7 @@ class AgentKeysActivity final : public Activity {
   uint32_t contentHash() const;
   void repaint();
   std::string composed() const;
+  size_t wordCount() const;
 
   uint32_t sid;
   uint32_t kid = 0;
@@ -64,8 +79,11 @@ class AgentKeysActivity final : public Activity {
   bool symbols = false;
   uint16_t pendingCp[PENDING] = {};
 
-  // The composition as the daemon keeps it (keys.rs): its words, whether the next letter tap
-  // extends the last word, and the symbol-glued prefix a pick keeps.
+  // The composition as the daemon sends it (proto 0.27): kb_cands.line. `hasLine` once one came.
+  bool hasLine = false;
+  std::string line;
+  // Below 0.27, the composition as the daemon keeps it (keys.rs), rebuilt here: its words,
+  // whether the next letter tap extends the last word, and the symbol-glued prefix a pick keeps.
   std::vector<std::string> words;
   bool tapOpen = false;
   bool glue = false;
@@ -75,15 +93,18 @@ class AgentKeysActivity final : public Activity {
   uint8_t typed = agentlink::KB_ERR_NONE;
   Err err = Err::None;
   bool holdHint = false;  // Send let go before 1 s
+  bool needsYou = false;  // a request or question waits for this session: taps are refused
 
   uint32_t pickCmd = 0;
   uint8_t pickIndex = 0;
   uint32_t sendCmd = 0;
+  uint32_t delCmd = 0;
 
   // Touch.
   bool down = false;
   int downKey = -1;
   int downCand = -1;
+  bool downStrip = false;
   int downX = 0, downY = 0, lastX = 0, lastY = 0;
   unsigned long downAt = 0;
   unsigned long lastTapAt = 0;

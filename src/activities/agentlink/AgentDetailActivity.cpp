@@ -44,8 +44,9 @@ const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t si
 }
 }  // namespace
 
-AgentDetailActivity::AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
-    : Activity("AgentDetail", renderer, mappedInput), sid(sid) {}
+AgentDetailActivity::AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid,
+                                         const bool requestOnly)
+    : Activity("AgentDetail", renderer, mappedInput), sid(sid), requestOnly(requestOnly) {}
 
 bool AgentDetailActivity::preventAutoSleep() { return agentscreens::requestWaiting(); }
 
@@ -53,6 +54,10 @@ void AgentDetailActivity::onEnter() {
   Activity::onEnter();
   if (const Link* link = agentlinksvc::link()) {
     if (const Attention* a = link->model().attentionForSession(sid)) rid = a->rid;
+  }
+  if (requestOnly && rid == 0) {
+    finish();  // answered meanwhile: back to the keyboard
+    return;
   }
   {
     RenderLock lock;
@@ -428,6 +433,10 @@ void AgentDetailActivity::loop() {
   Link* link = agentlinksvc::link();
   if (!link) {
     finish();  // USB gone
+    return;
+  }
+  if (requestOnly && rid == 0) {
+    finish();
     return;
   }
   // The request was answered here or on the PC, or it expired: the next one, or back.

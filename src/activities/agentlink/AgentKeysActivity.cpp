@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "AgentDetailActivity.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "fontIds.h"
@@ -155,6 +156,11 @@ void AgentKeysActivity::apply(const agentlink::KbCands& c) {
     for (uint8_t i = 0; i < agentlink::KB_MAX_CANDS; ++i) cands[i] = i < c.count ? c.cands[i] : "";
     typed = c.typed;
   };
+  if (c.hasLine) {
+    // Proto 0.27: the daemon's own state; the text is its line (Link::kbLine, taken in loop()).
+    takeCands();
+    return;
+  }
   if (cp == agentlink::KB_CP_SPACE) {
     // Ends the word: the next letter starts a new one. The candidates stay pickable.
     tapOpen = false;
@@ -211,13 +217,24 @@ void AgentKeysActivity::onPicked(const uint8_t index) {
   tapOpen = false;
 }
 
+void AgentKeysActivity::refused(const agentlink::CmdOutcome& out) {
+  err = out.err == AL_RESULT_ERR_UNSUPPORTED ? Err::Unsupported : Err::Denied;
+}
+
 std::string AgentKeysActivity::composed() const {
+  if (hasLine) return line;
   std::string out;
   for (const auto& w : words) {
     if (!out.empty()) out += ' ';
     out += w;
   }
   return out;
+}
+
+size_t AgentKeysActivity::wordCount() const {
+  const std::string text = composed();
+  if (text.empty()) return 0;
+  return 1 + static_cast<size_t>(std::count(text.begin(), text.end(), ' '));
 }
 
 uint32_t AgentKeysActivity::contentHash() const {
@@ -228,6 +245,7 @@ uint32_t AgentKeysActivity::contentHash() const {
   h.byte(typed);
   h.byte(static_cast<uint8_t>(err));
   h.byte(holdHint ? 1 : 0);
+  h.byte(needsYou ? 1 : 0);
   h.byte(symbols ? 1 : 0);
   return h.value();
 }
@@ -243,11 +261,30 @@ void AgentKeysActivity::close(const bool sent) {
   }
   closed = true;
   LOG_INF("ALINK", "keys closed: kid %u, %s, %u words", static_cast<unsigned>(kid), sent ? "sent" : "back",
-          static_cast<unsigned>(words.size()));
+          static_cast<unsigned>(wordCount()));
   ActivityResult r;
   r.isCancelled = !sent;
   setResult(std::move(r));
   finish();
+}
+
+void AgentKeysActivity::openRequest() {
+  auto screen = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, sid, true);
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: request screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
+    return;
+  }
+  LOG_INF("ALINK", "keys: request of sid %u opened", static_cast<unsigned>(sid));
+  startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
+}
+
+void AgentKeysActivity::returned() {
+  down = false;
+  const Link* link = agentlinksvc::link();
+  RenderLock lock(*this);
+  needsYou = link && link->model().attentionForSession(sid) != nullptr;
+  if (!needsYou && err == Err::Denied) err = Err::None;  // answered: taps type again
+  shownHash = contentHash();                             // the activity manager repaints this screen now
 }
 
 int AgentKeysActivity::keyAt(const int x, const int y) const {
@@ -273,6 +310,7 @@ void AgentKeysActivity::handleTouch() {
     downAt = millis();
     downKey = keyAt(x, y);
     downCand = candAt(x, y);
+    downStrip = stripBox.contains(x, y);
   }
   if (down && mappedInput.isScreenTouchHeld(x, y)) {
     lastX = x;
@@ -308,6 +346,14 @@ void AgentKeysActivity::handleTouch() {
       return;
     }
     holdHint = false;
+    if (k.cp == agentlink::KB_CP_BACKSPACE) {
+      // From 0.27 a command: one character, or the word when held; below, a stroke like a letter.
+      const agentlink::KbBackspace what = agentlink::kbBackspace(static_cast<uint32_t>(held), link->peerMinor());
+      if (what != agentlink::KbBackspace::Stroke) {
+        delCmd = link->kbDel(what == agentlink::KbBackspace::Word ? agentlink::KbDel::Word : agentlink::KbDel::Char);
+        return;
+      }
+    }
     const agentlink::StrokePoint pts[2] = {
         {static_cast<int16_t>(downX), static_cast<int16_t>(downY), 0},
         {static_cast<int16_t>(lastX), static_cast<int16_t>(lastY), static_cast<uint16_t>(std::min(held, 65535UL))}};
@@ -315,6 +361,11 @@ void AgentKeysActivity::handleTouch() {
       ++seq;
       pendingCp[seq % PENDING] = k.cp;
     }
+    return;
+  }
+  // A request waits: the strip (the needs-you disc) opens it.
+  if (downStrip && needsYou && stripBox.contains(lastX, lastY)) {
+    openRequest();
     return;
   }
   if (downCand >= 0 && candAt(lastX, lastY) == downCand && downCand < candCount && err == Err::None) {
@@ -338,26 +389,42 @@ void AgentKeysActivity::loop() {
     sendLayout();
   }
   const agentlink::CmdOutcome& out = link->lastOutcome();
+  const bool waits = link->model().attentionForSession(sid) != nullptr;
   bool sent = false;
-  if (consumed != link->kbCandsReceived() || (pickCmd && out.id == pickCmd) || (sendCmd && out.id == sendCmd)) {
+  if (consumed != link->kbCandsReceived() || (pickCmd && out.id == pickCmd) || (sendCmd && out.id == sendCmd) ||
+      (delCmd && out.id == delCmd) || waits != needsYou) {
     RenderLock lock(*this);  // render() reads the composition
-    // Every answer in order: the composition is rebuilt from them.
-    while (consumed < link->kbCandsReceived()) {
-      if (const agentlink::KbCands* c = link->kbCands(consumed)) apply(*c);
-      ++consumed;
+    if (waits != needsYou) {
+      needsYou = waits;
+      if (!waits && err == Err::Denied) err = Err::None;  // answered: taps type again
+    }
+    if (consumed != link->kbCandsReceived()) {
+      // Every answer in order: below 0.27 the composition is rebuilt from them. From 0.27 the
+      // latest carries the line (queued taps get one answer, for the latest seq).
+      while (consumed < link->kbCandsReceived()) {
+        if (const agentlink::KbCands* c = link->kbCands(consumed)) apply(*c);
+        ++consumed;
+      }
+      const char* l = link->kbLine();
+      hasLine = l != nullptr;
+      if (l) line = l;
     }
     if (pickCmd && out.id == pickCmd) {
       pickCmd = 0;
-      if (out.ok) {
-        onPicked(pickIndex);
-      } else {
-        err = out.err == AL_RESULT_ERR_UNSUPPORTED ? Err::Unsupported : Err::Denied;
+      if (!out.ok) {
+        refused(out);
+      } else if (!hasLine) {
+        onPicked(pickIndex);  // from 0.27 the kb_cands before the result already says so
       }
+    }
+    if (delCmd && out.id == delCmd) {
+      delCmd = 0;
+      if (!out.ok) refused(out);
     }
     if (sendCmd && out.id == sendCmd) {
       sendCmd = 0;
       sent = out.ok;
-      if (!out.ok) err = out.err == AL_RESULT_ERR_UNSUPPORTED ? Err::Unsupported : Err::Denied;
+      if (!out.ok) refused(out);
     }
   }
   if (sent) {
@@ -386,14 +453,16 @@ void AgentKeysActivity::render(RenderLock&&) {
   const int lineH = renderer.getLineHeight(font);
   const int innerW = textBox.w - 32;
   const int maxLines = std::max(1, (textBox.h - 28) / lineH);
-  const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, composed(), innerW, 64);
+  const std::string text = composed();
+  const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, text, innerW, 64);
   const int first = std::max(0, static_cast<int>(lines.size()) - maxLines);
   int y = textBox.y + 14;
   for (int i = first; i < static_cast<int>(lines.size()); ++i, y += lineH) {
     const std::string& line = lines[i];
     const bool last = i + 1 == static_cast<int>(lines.size());
     const size_t cut = line.rfind(' ');
-    if (!last || candCount == 0 || words.empty()) {
+    // The current word (after the last space) while a tap run or its candidates are open.
+    if (!last || candCount == 0 || text.empty()) {
       renderer.drawText(font, textBox.x + 16, y, line.c_str());
       continue;
     }
@@ -415,6 +484,9 @@ void AgentKeysActivity::render(RenderLock&&) {
   renderer.drawRoundedRect(s.x, s.y, s.w, s.h, 2, 12, true);
   if (err == Err::Unsupported) {
     agentscreens::drawGlyph(renderer, agentglyph::monitor_off28, s.x + (s.w - 28) / 2, s.y + (s.h - 28) / 2);
+  } else if (needsYou) {
+    // A request or question waits for this session: a tap here opens it.
+    agentscreens::drawGlyph(renderer, agentglyph::wait44, s.x + (s.w - 44) / 2, s.y + (s.h - 44) / 2);
   } else if (err == Err::Denied) {
     agentscreens::drawGlyph(renderer, agentglyph::cross36, s.x + (s.w - 36) / 2, s.y + (s.h - 36) / 2);
   } else if (holdHint) {

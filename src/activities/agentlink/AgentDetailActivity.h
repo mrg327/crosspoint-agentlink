@@ -25,11 +25,14 @@
 // (AgentMessageActivity). The keyboard button (AgentKeysActivity) sits beside Open on PC while
 // the daemon offers keys and the session can take input.
 //
+// Opened `requestOnly` (from the keyboard, whose taps a waiting request blocks) it shows the
+// request and closes once none waits, never the session.
+//
 // Buttons repaint at once; so does a change to the request. The session's state and steps never
 // repaint on their own (agentlink::RepaintGate).
 class AgentDetailActivity final : public Activity {
  public:
-  AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
+  AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid, bool requestOnly = false);
 
   void onEnter() override;
   void loop() override;
@@ -70,6 +73,7 @@ class AgentDetailActivity final : public Activity {
   int buttonAt(int x, int y) const;
 
   uint32_t sid;
+  bool requestOnly;
   uint32_t rid = 0;
   uint32_t scannedVersion = 0;
   agentlink::RepaintGate gate;
