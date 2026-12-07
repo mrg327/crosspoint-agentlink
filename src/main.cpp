@@ -179,8 +179,17 @@ static void logClock(const bool low) {
 // The EEGO A4 does this on every screen, as its stock firmware does: its panel
 // fuzzes and shows earlier screens when left powered. Its driver times the
 // power-off itself, 500 ms after the last refresh, whatever the input does.
+// AgentLink builds do it on every screen, 30 s after the last input and the last
+// frame: the Agents screens stay up linked for hours (docs/agentlink/research/power.md #6).
+// Under the render lock, so never mid-paint; the SDK waits out an async refresh first.
 static void idleDisplayWhileAwake() {
-  if (!BoardConfig::isEegoA4() && (!activityManager.preventAutoSleep() || millis() - lastInputTime < 30000)) return;
+  const unsigned long now = millis();
+#if defined(CROSSPOINT_AGENTLINK)
+  const bool idle = now - lastInputTime >= 30000 && now - activityManager.lastRenderAt() >= 30000;
+#else
+  const bool idle = activityManager.preventAutoSleep() && now - lastInputTime >= 30000;
+#endif
+  if (!BoardConfig::isEegoA4() && !idle) return;
   RenderLock lock(RenderLock::Mode::Try);
   if (lock.ownsLock()) display.controllerIdle();
 }

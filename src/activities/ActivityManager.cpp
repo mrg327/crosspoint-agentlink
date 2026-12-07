@@ -97,6 +97,7 @@ void ActivityManager::renderTaskLoop() {
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
+      renderedAt.store(millis(), std::memory_order_relaxed);
     }
 #if defined(CROSSPOINT_AGENTLINK)
     stallguard::renderEnd();
