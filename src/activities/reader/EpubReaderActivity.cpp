@@ -44,6 +44,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "activities/agentlink/AgentBanner.h"
 #include "activities/agentlink/AgentDetailActivity.h"
+#include "activities/agentlink/AgentMessageActivity.h"
 #include "activities/agentlink/AgentsActivity.h"
 #include "agentlink/AgentLinkService.h"
 #endif
@@ -2683,13 +2684,14 @@ void EpubReaderActivity::renderStatusBar() const {
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
 #if defined(CROSSPOINT_AGENTLINK)
-  // An agent request waits: the banner over the top lines, or the dot once it was swiped away.
+  // An agent request waits or a turn ended: a banner over the top lines, or the request's dot once
+  // it was swiped away.
   agentbanner::draw(renderer);
 #endif
 }
 
 #if defined(CROSSPOINT_AGENTLINK)
-// The agent request banner and the way to Agents (design canvas frames 1, 1c, 5). Returns true when
+// The agent request and done banners and the way to Agents (design canvas frames 1, 1c, 5). Returns true when
 // it took this loop pass's input.
 bool EpubReaderActivity::handleAgentInput() {
   // The banner shows or goes (fast refresh of the same page: only its pixels change).
@@ -2709,6 +2711,20 @@ bool EpubReaderActivity::handleAgentInput() {
       }
       haptic_feedback::touchAction();
       startActivityForResult(std::move(detail), [](const ActivityResult&) { agentbanner::poll(); });
+      return true;
+    }
+    case agentbanner::Touch::OpenMessage: {
+      // A finished turn: its last message over the book; Back returns to this page. The banner is
+      // already hidden (and acked), so the page comes back without it.
+      auto message = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, sid);
+      if (!message) {
+        LOG_ERR("ERS", "OOM: message screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
+        agentbanner::poll();
+        requestUpdate();
+        return true;
+      }
+      haptic_feedback::touchAction();
+      startActivityForResult(std::move(message), [](const ActivityResult&) { agentbanner::poll(); });
       return true;
     }
     case agentbanner::Touch::None:

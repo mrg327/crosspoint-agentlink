@@ -109,6 +109,29 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
     itself when the request is answered anywhere. A tap opens the request; a swipe left or right
     that starts on it hides it and leaves a 14 px dot in the top right corner. Swipes elsewhere still
     turn pages. EPUB only for now; TXT and XTC keep the dot.
+  - **Done banner.** When an agent's turn ends, the same 56 px slot shows a white banner with a 3 px
+    black rounded border: the done glyph (a ring with a check; the error glyph, a disc with ×, for
+    `error`), the project and the chevron. It shows for a session in `done` or `error` whose
+    `seen` (key 10) is false, when a session delta moved it there while this link was up and that
+    delta did not carry `hush` (key 26: the user was looking at that terminal). A waiting request
+    takes the slot first; the done banner comes back once the request is answered if the session
+    is still unseen. With several, the most recent finish shows; hide it and the next one shows. A
+    tap opens the agent's last message (Back returns to the page) and sends `ack`, so the session is
+    seen on every device; a sideways swipe hides it and sends `ack`, leaving no dot. It goes by itself
+    when `seen` turns true (acked anywhere), when the session leaves `done` / `error` (a new turn),
+    or when it ends. One fast refresh to show it, one to clear it. While it shows, a swiped-away
+    request's dot is under it and comes back with the page after.
+    - *No delay.* The request banner waits 2 s because the request may still be answered at the
+      terminal. A finish has nothing to wait for: a turn that ends in front of its terminal says so
+      on the same delta (`hush`), so the banner can show at once.
+    - *Snapshots never start one.* A snapshot carries no `hush`, and `seen` stays false for every
+      turn that ended at the PC with no device to ack it, so the snapshot after linking would pop
+      banners for turns already read on the PC. Only a delta into `done` / `error` for a session
+      the device already held counts (`Session::finished`, numbered by arrival, in `Link.cpp`); a
+      session first seen finished stays quiet, as core's done-buzz table has it. A snapshot keeps
+      a banner already counted while the session stays finished and unseen, and clears it once
+      `seen` is true. So a turn that ends while the link is down shows no banner after it; the
+      Agents tiles show it done.
   - **Request.** Header (back, project, the Claude spark), the kind glyph and the title, the text in
     a box (swipe up/down pages it), then the answers: Allow (black) and Deny as big buttons, Always
     and Open on PC below. Allow and Always need a 1 s / 1.5 s hold (the daemon refuses shorter
@@ -707,7 +730,10 @@ messages, ignoring extension messages, encoding cmd bodies byte-for-byte like `c
 bumping on updates nothing shows, and the repaint gate; the last message (keys 36-38 from
 `session_last_message`, privacy meta and a clear; a fetch assembled from four chunks while other
 sessions', messages' and requests' chunks are dropped; a missing chunk asked for again from 1024;
-`stale`, `denied`, a new `lm` mid-fetch restarting it and `lm` 0 ending it) and the keyboard
+`stale`, `denied`, a new `lm` mid-fetch restarting it and `lm` 0 ending it), the done banner's
+inputs (`seen` from snapshots and deltas, a delta into done / error numbered as a finish and kept
+until the session leaves it, `hush` from `session_hush` held for its finish only, and no finish for
+a session first seen finished or one a snapshot moves) and the keyboard
 (`welcome.keys`, `feature_keys` in hello, `kb_start` / `kb_stroke` / `kb_pick` / `kb_send` /
 `kb_end` byte for byte against core's `ext/keys` vectors, the send hold floor, `kb_cands` and
 `kb_cands_denied` decoded, the candidate ring, candidates dropped once closed or for another kid;
@@ -739,6 +765,30 @@ uv run lib/AgentLink/tools/usb_e2e.py --core <agentlink> --device build/al/agent
 It checks: link up, the session list, a request with its full text, a 400 ms hold refused on the
 device, a 1.2 s approve reaching the hook as allow, a deny reaching it as deny, and the link staying
 up past 12 s on pings.
+
+## Hardware test: the done banner
+
+On the X4 Pro, linked, a book open (EPUB), Claude Code on the PC; watch `ALINK banner:` lines:
+
+1. **Away from the terminal.** Prompt the agent, switch to another window, read. When the turn ends:
+   one fast refresh, the white banner with the done glyph and the project (`banner: kind 2`).
+2. **At the terminal.** Prompt again and keep its terminal focused until the turn ends: no banner
+   (`hush`), no refresh.
+3. **Tap.** On the banner from step 1: the last message opens, the watch (or `agentlink` status)
+   shows the session seen; Back returns to the page without the banner.
+4. **Swipe.** End another turn away from the terminal, swipe the banner sideways: it goes (one fast
+   refresh), no dot, the session is seen on the watch; the page did not turn.
+5. **Acked elsewhere.** End a turn, then ack it on the watch: the banner goes by itself, one fast
+   refresh.
+6. **New turn.** End a turn, then prompt the agent again from the PC: the banner goes when it works.
+7. **Error.** A turn that fails (or a job exiting non-zero): the banner with the error glyph; a tap
+   acks it and the session rests idle.
+8. **Request first.** With a done banner up, start a turn in another session that asks for
+   permission: after 2 s the black request banner replaces it; answer it on the PC and the done
+   banner comes back.
+9. **Two finishes.** End turns in two sessions: the later one shows; swipe it and the earlier one
+   shows.
+10. **Relink.** End a turn while the reader is unplugged (or BLE off), then link: no banner.
 
 ## PC test session: the last message and the keyboard
 

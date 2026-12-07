@@ -227,7 +227,9 @@ SHAPES = {
 
 # (shape, size in px): only the sizes the screens draw.
 GLYPHS = [
-    ("wait", 32),  # banner
+    ("wait", 32),  # banners: request, done, error
+    ("done", 32),
+    ("error", 32),
     ("wait", 52),  # tiles
     ("error", 52),
     ("work", 52),
