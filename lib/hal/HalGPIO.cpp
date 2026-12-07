@@ -192,8 +192,31 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+void HalGPIO::injectedAt(float& nx, float& ny) const {
+  nx = tapNx;
+  ny = tapNy;
+  if (swipeN < 2) return;
+  const unsigned long elapsed = millis() - tapDownMs;
+  const float f = (tapPhase != 1 || tapHoldMs == 0 || elapsed >= tapHoldMs)
+                      ? 1.0f
+                      : static_cast<float>(elapsed) / static_cast<float>(tapHoldMs);
+  const float pos = f * static_cast<float>(swipeN - 1);
+  const int i = static_cast<int>(pos);
+  if (i >= swipeN - 1) {
+    nx = swipeNx[swipeN - 1];
+    ny = swipeNy[swipeN - 1];
+    return;
+  }
+  const float t = pos - static_cast<float>(i);
+  nx = swipeNx[i] + (swipeNx[i + 1] - swipeNx[i]) * t;
+  ny = swipeNy[i] + (swipeNy[i + 1] - swipeNy[i]) * t;
+}
+#endif
+
 bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 2 && swipeN >= 2) return false;  // an injected swipe is not a tap
   if (tapPhase == 2) {
     nx = tapNx;
     ny = tapNy;
@@ -223,6 +246,7 @@ bool HalGPIO::wasTouchReleased() const {
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 1 && swipeN >= 2) return false;  // a moving finger
   if (tapPhase == 1) {
     nx = tapNx;
     ny = tapNy;
@@ -235,9 +259,9 @@ bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) c
 
 bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-  if (tapPhase == 1) {
-    nx = tapNx;
-    ny = tapNy;
+  // An injected swipe also reports its last point on the lift pass, so a drag ends exactly there.
+  if (tapPhase == 1 || (tapPhase == 2 && swipeN >= 2)) {
+    injectedAt(nx, ny);
     return true;
   }
 #endif
@@ -256,6 +280,19 @@ unsigned long HalGPIO::lastTouchHeldMs() const {
 }
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 2 && swipeN >= 2) {
+    // A flick, as the SDK classifies one by time (InputManager's TOUCH_SWIPE_MAX_MS, private;
+    // its 60 px distance floor is not modelled).
+    constexpr unsigned long SWIPE_MAX_MS = 700;
+    if (tapHoldMs > SWIPE_MAX_MS) return false;
+    nxStart = swipeNx[0];
+    nyStart = swipeNy[0];
+    nxEnd = swipeNx[swipeN - 1];
+    nyEnd = swipeNy[swipeN - 1];
+    return true;
+  }
+#endif
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 

@@ -1010,6 +1010,29 @@ static bool parseSerialNumber(const char* start, const char* end, long& value) {
   value = strtol(start, &next, 10);
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
+
+// A fraction (0..1) of the screen as it is shown, from the top left, to the panel's normalized
+// coordinates: the inverse of GfxRenderer::tapToLogical's orientation mapping.
+static void shownToPanel(const float fx, const float fy, float& nx, float& ny) {
+  nx = fx;
+  ny = fy;
+  switch (renderer.getOrientation()) {
+    case GfxRenderer::Portrait:
+      nx = fy;
+      ny = 1.0f - fx;
+      break;
+    case GfxRenderer::PortraitInverted:
+      nx = 1.0f - fy;
+      ny = fx;
+      break;
+    case GfxRenderer::LandscapeClockwise:
+      nx = 1.0f - fx;
+      ny = 1.0f - fy;
+      break;
+    default:
+      break;
+  }
+}
 #endif
 
 // One text line from the USB serial console: the CMD: screenshot and test hooks.
@@ -1069,29 +1092,45 @@ static void handleSerialLine(String& line, bool& remoteActed) {
           isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
           (args + afterY == end ||
            (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
-        // Inverse of GfxRenderer::tapToLogical's orientation mapping.
-        float nx = fx;
-        float ny = fy;
-        switch (renderer.getOrientation()) {
-          case GfxRenderer::Portrait:
-            nx = fy;
-            ny = 1.0f - fx;
-            break;
-          case GfxRenderer::PortraitInverted:
-            nx = 1.0f - fy;
-            ny = fx;
-            break;
-          case GfxRenderer::LandscapeClockwise:
-            nx = 1.0f - fx;
-            ny = 1.0f - fy;
-            break;
-          default:
-            break;
-        }
+        float nx = 0.0f;
+        float ny = 0.0f;
+        shownToPanel(fx, fy, nx, ny);
         logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
       } else {
         logSerial.print("TAP_ERR\n");
       }
+    } else if (cmd.startsWith("SWIPE ")) {
+      // CMD:SWIPE ms fx1 fy1 fx2 fy2 [… up to 16 points]: a finger down at the first point (fractions
+      // of the screen as shown, as for TAP), moved through the others over ms milliseconds (an equal
+      // share per segment, read every loop pass) and lifted at the last.
+      float nx[16];
+      float ny[16];
+      uint8_t count = 0;
+      const char* p = cmd.c_str() + 5;
+      char* next = nullptr;
+      const long holdMs = strtol(p, &next, 10);
+      bool ok = next != p && holdMs > 0 && holdMs <= 10000;
+      p = next;
+      while (ok) {
+        while (isspace(static_cast<unsigned char>(*p))) ++p;
+        if (*p == '\0') break;
+        const float fx = strtof(p, &next);
+        if (next == p) {
+          ok = false;
+          break;
+        }
+        p = next;
+        const float fy = strtof(p, &next);
+        if (next == p || count >= 16 || fx < 0 || fx > 1 || fy < 0 || fy > 1) {
+          ok = false;
+          break;
+        }
+        p = next;
+        shownToPanel(fx, fy, nx[count], ny[count]);
+        ++count;
+      }
+      ok = ok && count >= 2 && gpio.injectSwipe(nx, ny, count, static_cast<unsigned long>(holdMs));
+      logSerial.print(ok ? "SWIPE_OK\n" : "SWIPE_ERR\n");
 #if defined(CROSSPOINT_AGENTLINK)
     } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
       // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
