@@ -444,7 +444,11 @@ void AgentKeysActivity::handleTouch() {
     }
     if (tilesShown) return;               // space is off under the tiles
     if (err == Err::Unsupported) return;  // the keys are off
-    const agentlink::StrokeKind kind = agentlink::classifyStroke(downSwipeable, path.extent(), stillOn);
+    // Space has no gesture: a touch that starts on it is a space however the finger moved, sent as
+    // a tap where it went down. A space must always end the word (core issue 20261207-45b6).
+    const bool space = k.cp == agentlink::KB_CP_SPACE;
+    const agentlink::StrokeKind kind =
+        space ? agentlink::StrokeKind::Tap : agentlink::classifyStroke(downSwipeable, path.extent(), stillOn);
     if (kind == agentlink::StrokeKind::Ignore) return;
     if (kind == agentlink::StrokeKind::Swipe) {
       sendSwipe(*link);
@@ -468,9 +472,11 @@ void AgentKeysActivity::handleTouch() {
         return;
       }
     }
+    const int liftX = space ? downX : lastX;
+    const int liftY = space ? downY : lastY;
     const agentlink::StrokePoint pts[2] = {
         {static_cast<int16_t>(downX), static_cast<int16_t>(downY), 0},
-        {static_cast<int16_t>(lastX), static_cast<int16_t>(lastY), static_cast<uint16_t>(std::min(held, 65535UL))}};
+        {static_cast<int16_t>(liftX), static_cast<int16_t>(liftY), static_cast<uint16_t>(std::min(held, 65535UL))}};
     if (link->kbStroke(seq + 1, pts, 2)) {
       ++seq;
       pendingCp[seq % PENDING] = k.cp;
@@ -592,6 +598,8 @@ void AgentKeysActivity::render(RenderLock&&) {
   const int innerW = textBox.w - 32;
   const int maxLines = std::max(1, (textBox.h - 28) / lineH);
   const std::string text = composed();
+  // The line ends in a space after a space tap (core issue 20261207-0ffb): the next word's place.
+  const bool spaced = !text.empty() && text.back() == ' ';
   const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, text, innerW, 64);
   const int first = std::max(0, static_cast<int>(lines.size()) - maxLines);
   int y = textBox.y + 14;
@@ -599,6 +607,15 @@ void AgentKeysActivity::render(RenderLock&&) {
     const std::string& line = lines[i];
     const bool last = i + 1 == static_cast<int>(lines.size());
     const size_t cut = line.rfind(' ');
+    // After a space tap: the words, then a short bar where the next word goes.
+    if (last && spaced) {
+      renderer.drawText(font, textBox.x + 16, y, line.c_str());
+      const int sw = renderer.getSpaceWidth(font);
+      const int bx = std::min(textBox.x + 16 + (line.empty() ? 0 : renderer.getTextWidth(font, line.c_str()) + sw),
+                              textBox.x + textBox.w - 16 - 2 * sw);
+      renderer.fillRect(bx, y + renderer.getFontAscenderSize(font) + 4, 2 * sw, 3, true);
+      continue;
+    }
     // The current word (after the last space) while a tap run or its candidates are open.
     if (!last || candCount == 0 || text.empty()) {
       renderer.drawText(font, textBox.x + 16, y, line.c_str());

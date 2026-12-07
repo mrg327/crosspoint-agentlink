@@ -190,7 +190,10 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
       the MTU). It may leave its start key. The daemon decodes the word (SHARK2), types it after a
       space (a swipe after a word or a tap run always starts a new word; after a symbol it glues
       on) and answers `kb_cands`, as for taps.
-    - *Nothing:* 18 px or more from space, `⌫`, `?12`, Send, the strip or the symbols layer (tap
+    - *Space:* a touch that starts on space is a space however the finger moved or where it
+      lifted, sent as a tap at its touch-down point: a space always ends the word (core issue
+      20261207-45b6).
+    - *Nothing:* 18 px or more from `⌫`, `?12`, Send, the strip or the symbols layer (tap
       only), as before; so the `⌫` and Send holds keep working.
     - *Back edge.* The SDK's edge swipe (`wasBackGesture`: starts in the left 25 %, 120 px, and
       moves right in under 700 ms) covers `q w e a s z`. A swipe from a letter key 24 px or more
@@ -204,6 +207,9 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
       ≤ 120 bytes (the latest `kb_cands` only: the daemon answers taps that queued up once, for the
       latest `seq`, and the device never waits for one per tap). The current word, the text after
       the line's last space, is bold and underlined while a tap run or its candidates are open.
+      After a space tap the line ends in a space (the daemon types it with the next word): the
+      words are plain and a short bar marks where the next word goes; a `⌫` then takes back only
+      that space (core issue 20261207-0ffb).
       Below 0.27 the box is the device's mirror of the daemon's words (keys.rs), rebuilt from each
       `kb_cands` in order: a letter tap's typed candidate replaces the current word while the tap
       run is open, a new run or a swipe appends (a swipe ends the run), space ends the word, `⌫`
@@ -858,7 +864,9 @@ step 13) and Claude Code in **Kitty**, watch the serial log (`ALINK`) and count 
 8. **Backspace, one character.** Type "thanks", pause, tap `⌫` (short): the terminal shows
    "thank", and at the pause the box shows "thank" with candidates for the shorter tap run. Tap
    `⌫` three more times quickly: "th" in the terminal and, at the pause, in the box. Tap past the
-   word's start: the emptied word goes with its space and the previous word stays.
+   word's start: the emptied word goes with its space and the previous word stays. Tap space after
+   a word: at the pause the box shows the bar after it; tap `⌫`: the bar goes and the word stays
+   whole, in the box and in the terminal (nothing is erased there).
 9. **Backspace, the word.** Type two words, then press `⌫` for about 1 s and let go: the whole last
    word goes from the terminal and, at the pause, from the box; the strip empties. A press just
    under 0.6 s still erases one character.
@@ -912,8 +920,9 @@ the finger moves, and at the pause one fast refresh shows the box and the strip.
     tap after a swipe replaces the swiped word.
 20. **Long and slow.** Swipe one word slowly over 3 s with loops: still one word, no stall; the log
     line for the swipe (debug level) shows at most 200 points.
-21. **Start keys.** A drag from space (`CMD:SWIPE 400 0.3 0.941 0.6 0.941`), from `?12`, from `⌫`
-    and from the strip does nothing and types nothing. A tap there still works; `⌫` held 1 s still
+21. **Start keys.** A drag from space (`CMD:SWIPE 400 0.3 0.941 0.6 0.941`) is a space: after a
+    word, the box ends in the next-word bar and the next tap starts a new word. A drag from `?12`,
+    from `⌫` and from the strip does nothing and types nothing. A tap there still works; `⌫` held 1 s still
     erases the word; Send held 1 s still sends. On the symbols layer a drag does nothing; taps type.
 22. **The back edge.** `CMD:SWIPE 300 0.108 0.766 0.206 0.766` ("as", from `a` rightwards, quick:
     the SDK calls it its edge swipe) types "as" and the keyboard stays. A swipe from the bezel over
