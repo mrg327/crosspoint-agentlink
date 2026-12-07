@@ -97,6 +97,40 @@ bool runningUnconfirmed() {
   return run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
+// Transfer pace, one INFO line per RATE_EVERY image writes: whether the reader or the link sets the
+// rate. `flash` is esp_ota_write's own time; `backlog` the share of loop passes that found chunks
+// waiting. Low backlog with a long gap: the chunks arrive slowly (PC or link), not the reader.
+constexpr uint32_t RATE_EVERY = 64;
+struct Rate {
+  uint32_t startMs = 0;
+  uint32_t writes = 0;
+  uint32_t flashUs = 0;
+  uint32_t flashMaxUs = 0;
+  uint32_t passes = 0;
+  uint32_t backlog = 0;
+  void wrote(const uint32_t us) {
+    if (writes == 0) startMs = millis();
+    ++writes;
+    flashUs += us;
+    if (us > flashMaxUs) flashMaxUs = us;
+  }
+  void pass(const bool waiting) {
+    if (writes == 0) return;
+    ++passes;
+    backlog += waiting ? 1 : 0;
+  }
+  void report() {
+    if (writes < RATE_EVERY) return;
+    const uint32_t ms = millis() - startMs;
+    LOG_INF("OTA", "rate: %u writes in %u ms (gap %u ms), flash avg %u max %u ms, backlog %u%%",
+            static_cast<unsigned>(writes), static_cast<unsigned>(ms), static_cast<unsigned>(ms / writes),
+            static_cast<unsigned>(flashUs / writes / 1000), static_cast<unsigned>(flashMaxUs / 1000),
+            static_cast<unsigned>(passes ? backlog * 100 / passes : 0));
+    *this = Rate{};
+  }
+};
+Rate rate;
+
 // The spare app slot through esp_ota_*, erased sector by sector as the image arrives.
 class EspOtaHal final : public agentlink::OtaHal {
  public:
@@ -144,7 +178,9 @@ class EspOtaHal final : public agentlink::OtaHal {
       return fail(agentlink::OtaResult::Bad, "Built for another board", ESP_ERR_INVALID_ARG);
     }
     marker.feed(data, len);
+    const uint32_t t0 = micros();
     const esp_err_t e = esp_ota_write(handle, data, len);
+    rate.wrote(micros() - t0);
     if (e != ESP_OK) {
       return e == ESP_ERR_OTA_VALIDATE_FAILED ? fail(agentlink::OtaResult::Bad, "Not an app image", e)
                                               : fail(agentlink::OtaResult::Fail, "Flash error", e);
@@ -324,7 +360,14 @@ agentlink::Ota& engine() { return ota; }
 
 void tick() {
   const uint32_t now = millis();
+  // Only a whole image: a delta's writes are the rebuild, paced by the decoder.
+  if (!ota.patchSize()) rate.pass(ota.working());
   ota.tick(now);
+  if (ota.patchSize() || !ota.active()) {
+    rate = Rate{};
+  } else {
+    rate.report();
+  }
   if (ota.endCount() != seenEnds) {
     seenEnds = ota.endCount();
     shown = false;
