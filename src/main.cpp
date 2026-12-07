@@ -165,6 +165,15 @@ enum class BootResume : uint8_t {
 static bool deepSleepInProgress = false;
 static unsigned long lastInputTime = 0;
 
+// The loop's idle clock, at INFO once per change (CMD:BATT reports the clock itself). A paint's
+// HalPowerManager::Lock raises it for the paint alone and is not logged.
+static void logClock(const bool low) {
+  static bool lastLow = false;
+  if (low == lastLow) return;
+  lastLow = low;
+  LOG_INF("PWR", "cpu %u MHz (%s)", static_cast<unsigned>(getCpuFrequencyMhz()), low ? "idle" : "busy");
+}
+
 // Screens that block auto-sleep can hold one static image for as long as they
 // run. Once input stops, power the panel down as sleep does; the next paint wakes it.
 // The EEGO A4 does this on every screen, as its stock firmware does: its panel
@@ -1062,7 +1071,7 @@ Sample read() {
   out.pct = s.percentageKnown ? static_cast<uint8_t>(std::min<uint16_t>(s.percentage, 100)) : 255;
   if (s.chargingKnown && s.charging) out.flags |= 1;
 #if defined(CROSSPOINT_AGENTLINK)
-  if (agentlinksvc::holdsCpu()) out.flags |= 2;
+  if (agentlinksvc::radioUp()) out.flags |= 2;
   const agentlink::Link* l = agentlinksvc::link();
   if (l && l->state() == agentlink::LinkState::Linked) out.flags |= 4;
 #endif
@@ -1516,16 +1525,21 @@ void loop() {
   // Otherwise, use longer delay to save power
   if (skipLoopDelay) {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
-    yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
+    logClock(false);
+    yield();  // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
 #if defined(CROSSPOINT_AGENTLINK)
-    const bool radioHoldsCpu = pageturner::holdsCpu.load() || agentlinksvc::holdsCpu();
+    // AgentLink's BLE radio does not hold the CPU: idle on the link, the loop drops to 80 MHz and
+    // 50 ms, as the reader does without it. A tap outlasts one 50 ms slice, so a poll still sees
+    // it, and its input brings back 240 MHz and 10 ms for IDLE_POWER_SAVING_MS.
+    const bool cpuHeld = pageturner::holdsCpu.load() || agentlinksvc::holdsCpu();
 #else
-    const bool radioHoldsCpu = pageturner::holdsCpu.load();
+    const bool cpuHeld = pageturner::holdsCpu.load();
 #endif
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !radioHoldsCpu) {
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
+      logClock(true);
       // Sleep in short slices and wake the poll as soon as a button contact closes.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
@@ -1535,6 +1549,9 @@ void loop() {
         if (gpio.rawInputActive()) break;
       }
     } else {
+      // A hold that starts while idle (a USB host plugged in) has no input to raise the clock.
+      if (cpuHeld) powerManager.setPowerSaving(false);
+      logClock(false);
       // Short delay to prevent tight loop while still being responsive
       delay(10);
     }

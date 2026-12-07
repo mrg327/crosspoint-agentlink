@@ -44,8 +44,15 @@ agentlink::TransportMode mode();
 // One status line for CMD:ALINK STATUS.
 void describe(char* out, size_t cap);
 
-// The agentlink radio is up: the CPU stays at full speed (as for the page turner's radio).
+// The agentlink radio is up.
+bool radioUp();
+// Keep 240 MHz: the keyboard is open, a USB host is there, or a pairing runs. An idle link, radio
+// up or not, lets the loop drop to 80 MHz: the radio runs on the 80 MHz APB, which the switch
+// keeps. An update holds the CPU through agentlinkota::holdsAwake(), a paint through the render
+// task's HalPowerManager::Lock.
 bool holdsCpu();
+// The keyboard screen is open: strokes and repaints at full speed, the loop at 10 ms.
+void setTyping(bool on);
 // The page turner's start task, right before its stack comes up: asks agentlink BLE to give the
 // radio back. True once it has (or never had it).
 bool releaseRadio();

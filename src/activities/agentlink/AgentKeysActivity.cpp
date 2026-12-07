@@ -51,6 +51,7 @@ AgentKeysActivity::AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& 
 
 void AgentKeysActivity::onEnter() {
   Activity::onEnter();
+  agentlinksvc::setTyping(true);
   // One kid per opening; a layer switch keeps it.
   kid = (static_cast<uint32_t>(millis()) & 0xFFFFFFu) | 1u;
   if (const Link* link = agentlinksvc::link()) {
@@ -75,6 +76,7 @@ void AgentKeysActivity::onExit() {
     if (Link* link = agentlinksvc::link()) link->kbEnd(false);
     closed = true;
   }
+  agentlinksvc::setTyping(false);
   Activity::onExit();
 }
 

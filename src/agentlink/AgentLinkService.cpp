@@ -81,6 +81,8 @@ unsigned long lastAllocFail = 0;
 bool allocFailed = false;
 bool stopped = false;
 bool sleeping = false;
+bool usbHost = false;  // hostPresent() at the last tick
+bool typing = false;   // setTyping()
 TransportMode currentMode = static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRANSPORT);
 Transport chosen = Transport::None;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -114,6 +116,7 @@ bool heapFitsRadio() {
 
 void stopBle(const char* why) {
   if (!agentlinkble::running()) return;
+  powerManager.setPowerSaving(false);  // as for the start: the stack changes state at full speed
   agentlinkble::end();
   bleOwned.store(false);
   const auto heap = HalMemory::getInternalHeap();
@@ -277,6 +280,7 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
   in.mode = currentMode;
   in.stopped = stopped;
   in.usbHost = hostPresent(usbPower);
+  usbHost = in.usbHost;
   in.bleCompiled = BLE_COMPILED;
   in.sleeping = sleeping;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -408,13 +412,21 @@ void describe(char* out, const size_t cap) {
 #endif
 }
 
-bool holdsCpu() {
+bool radioUp() {
 #if defined(CROSSPOINT_AGENTLINK_BLE)
   return agentlinkble::running();
 #else
   return false;
 #endif
 }
+
+bool holdsCpu() {
+  // A host on the port: HWCDC's SOF watchdog flaps at 80 MHz (the screenshot hook), and the cable
+  // pays for the clock.
+  return typing || usbHost || pairing().active;
+}
+
+void setTyping(const bool on) { typing = on; }
 
 bool releaseRadio() {
 #if defined(CROSSPOINT_AGENTLINK_BLE)
