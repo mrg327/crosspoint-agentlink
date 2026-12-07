@@ -213,7 +213,7 @@ agentlink::LinkConfig makeConfig() {
   cfg.battery = true;
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   cfg.ota = true;
-  cfg.fwMinor = 15;  // whole images (ext/fw.cddl as of proto 0.15)
+  cfg.fwMinor = 21;  // whole images and detools patches (ext/fw.cddl as of proto 0.21)
 #endif
   return cfg;
 }

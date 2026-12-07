@@ -79,6 +79,9 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     for path in sorted((PROJECT_DIR / "licenses").iterdir()):
         if path.is_file():
             text += section(f"licenses/{path.name}", path.read_text(encoding="utf-8"))
+    for filename in ("LICENSE", "LICENSE.heatshrink"):  # vendored detools and heatshrink
+        path = PROJECT_DIR / "lib" / "Detools" / filename
+        text += section(f"lib/Detools/{filename}", path.read_text(encoding="utf-8"))
 
     dependencies = PROJECT_DIR / ".pio" / "libdeps" / environment
     dependency_sources = []

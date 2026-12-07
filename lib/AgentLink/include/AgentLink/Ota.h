@@ -7,8 +7,10 @@
 
 // Firmware update, device side (core PROTOCOL.md §6c, protocol/ext/fw.cddl; the StopWatch's
 // core/ota.c is the reference): the daemon pushes an app image into the spare slot in 2 KB chunks,
-// the device checks it against the SHA-256 it announced and restarts into it. Also the rollback
-// guard: an image an update put there keeps itself only once a daemon welcomes it.
+// the device checks it against the SHA-256 it announced and restarts into it. Or it pushes a
+// detools patch against the running image (fw_begin.patch), which the device rebuilds the image
+// from (lib/Detools). Also the rollback guard: an image an update put there keeps itself only once
+// a daemon welcomes it.
 //
 // Portable: the flash, the power and the clock come through OtaHal; acks go out through FwAckSink
 // (the link, while there is one). Single-threaded: everything from the main loop.
@@ -34,6 +36,20 @@ constexpr size_t OTA_PENDING = 4;
 // Chunks written per tick: each one acked lets the daemon send another, so this bounds what arrives
 // while the next writes block.
 constexpr size_t OTA_WRITES_PER_TICK = 2;
+
+// Delta updates (fw_begin.patch, proto 0.21): one 2 KB patch chunk can rebuild hundreds of KB of
+// image, many seconds of flash writes. So the patch is kept whole (PSRAM) and acked as it arrives,
+// like an image; once all of it is in, the decoder gets it OTA_FEED bytes at a time for about
+// OTA_SLICE_MS per main-loop pass, which keeps the screen, the buttons and the link running, and a
+// `go` repeating `next` every OTA_KEEPALIVE_MS keeps the daemon's 10 s ack timeout from firing.
+// Decoding starts once the patch is in, so nothing the daemon sends waits on a slice (the USB RX
+// queue and the BLE ring stay below their size).
+constexpr uint32_t OTA_PATCH_MAX = 1024u * 1024u;  // a bigger patch is refused: the image follows
+constexpr uint32_t OTA_SLICE_MS = 40;
+constexpr size_t OTA_FEED = 16;        // a heatshrink back-reference rebuilds at most 1 KB
+constexpr size_t OTA_FEEDS_MAX = 256;  // per slice, when the clock does not move (host tests)
+constexpr uint32_t OTA_KEEPALIVE_MS = 3000;
+constexpr size_t OTA_OUT_BUF = 4096;  // the rebuilt image goes to the flash in pieces this big
 
 // What the flash driver says.
 enum class OtaResult : uint8_t { Ok, Bad, Fail, Unsupported };
@@ -100,6 +116,16 @@ class OtaHal {
   virtual void release(uint8_t* p) = 0;
   // The transfer runs (true) or ended (false): BLE asks for its shortest connection interval.
   virtual void bulk(bool on) { (void)on; }
+  // The running app slot, the base a patch rebuilds from: its size (0: no patches) and its bytes.
+  virtual uint32_t baseSize() { return 0; }
+  virtual OtaResult baseRead(uint32_t off, uint8_t* buf, size_t len) {
+    (void)off;
+    (void)buf;
+    (void)len;
+    return OtaResult::Unsupported;
+  }
+  // A clock for the decoder's time slices (ms); the engine's `nowMs` stands still within a pass.
+  virtual uint32_t clockMs() { return 0; }
   // The rollback guard: the running image keeps itself (confirm) or gives way to the previous one
   // (rollback: restarts, does not return on the device).
   virtual void confirm() {}
@@ -134,14 +160,17 @@ class Ota final : public FwHandler {
   OtaPhase phase() const { return st; }
   bool active() const { return st != OtaPhase::Idle; }
   // The main loop should come straight back: chunks wait to be written.
-  bool working() const { return st == OtaPhase::Receiving && pendCount > 0; }
-  // Image bytes written, percent.
+  bool working() const { return st == OtaPhase::Receiving && (pendCount > 0 || decoding()); }
+  // Image bytes written (rebuilt, for a patch), percent.
   uint8_t percent() const;
   // The link went away mid-transfer: it resumes if the daemon comes back within 30 s.
   bool waiting() const { return st == OtaPhase::Receiving && linkDown; }
   const char* version() const { return ver; }
   uint32_t size() const { return imgSize; }
   uint32_t next() const { return nextOff; }
+  // A delta update: the patch's length, and whether it is being applied now.
+  uint32_t patchSize() const { return psize; }
+  bool decoding() const { return st == OtaPhase::Receiving && psize && nextOff == psize && applied < psize; }
   // The `done` ack went out OTA_RESTART_DELAY_MS ago: restart into the new image.
   bool restartDue(uint32_t nowMs) const;
   // How the last transfer ended; `endCount` bumps with each end.
@@ -161,6 +190,17 @@ class Ota final : public FwHandler {
   void flushPending(uint32_t nowMs);
   void finish(uint32_t nowMs, uint32_t re);
   uint32_t received() const;  // the offset the next arriving chunk must have
+  void releaseBuffers();
+  bool samePatch(const FwBegin& b) const;
+  bool baseMatches(const FwPatch& p);
+  // Feeds the received patch to the decoder for about OTA_SLICE_MS.
+  void applyStep(uint32_t nowMs);
+  void finishPatch(uint32_t nowMs);
+  void patchFailed();
+  bool flushOut();
+  static int baseReadCb(void* arg, uint8_t* buf, size_t len);
+  static int baseSeekCb(void* arg, int offset);
+  static int imageWriteCb(void* arg, const uint8_t* buf, size_t len);
 
   struct Pending {
     uint32_t off = 0;
@@ -185,6 +225,22 @@ class Ota final : public FwHandler {
   Pending pend[OTA_PENDING];
   size_t pendHead = 0;
   size_t pendCount = 0;
+
+  // A delta update: psize 0 = a whole image. `nextOff` then counts patch bytes received, `applied`
+  // decoded, `out` image bytes rebuilt.
+  uint32_t psize = 0;
+  uint32_t bsize = 0;
+  uint8_t base[SHA256_LEN] = {};
+  uint32_t applied = 0;
+  uint32_t out = 0;
+  uint32_t outFill = 0;
+  uint32_t keepMs = 0;
+  int64_t boff = 0;                // the decoder's position in the base (it seeks relative to it)
+  OtaResult werr = OtaResult::Ok;  // a flash write the decoder's output hit
+  bool overflow = false;           // the patch rebuilt more than the image's size
+  uint8_t* patchBuf = nullptr;     // psize, whole
+  uint8_t* decoder = nullptr;      // al_patch_state_size()
+  uint8_t* outBuf = nullptr;       // OTA_OUT_BUF
 
   OtaEnd endWhy = OtaEnd::None;
   char endMsg[OTA_MSG_MAX + 1] = {};

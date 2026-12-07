@@ -1,7 +1,10 @@
 #include "AgentLink/Ota.h"
 
+#include <AlPatch.h>
+
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 namespace agentlink {
 
@@ -14,8 +17,13 @@ void copyMsg(char* dst, const size_t cap, const char* src) {
 
 Ota::Ota(OtaHal& hal, FwAckSink& sink) : hal(hal), sink(sink) {}
 
-Ota::~Ota() {
-  if (pendBuf) hal.release(pendBuf);
+Ota::~Ota() { releaseBuffers(); }
+
+void Ota::releaseBuffers() {
+  for (uint8_t** p : {&pendBuf, &patchBuf, &decoder, &outBuf}) {
+    if (*p) hal.release(*p);
+    *p = nullptr;
+  }
 }
 
 void Ota::boot(const uint32_t nowMs, const bool unconfirmed, const bool fromLink) {
@@ -24,9 +32,10 @@ void Ota::boot(const uint32_t nowMs, const bool unconfirmed, const bool fromLink
   confirmFromLink = fromLink;
 }
 
+// A patch's progress is the image rebuilt so far: patch bytes say little about the work left.
 uint8_t Ota::percent() const {
   if (imgSize == 0) return 0;
-  return static_cast<uint8_t>(static_cast<uint64_t>(nextOff) * 100 / imgSize);
+  return static_cast<uint8_t>(static_cast<uint64_t>(psize ? out : nextOff) * 100 / imgSize);
 }
 
 bool Ota::restartDue(const uint32_t nowMs) const {
@@ -50,10 +59,8 @@ void Ota::close(const OtaEnd why, const char* msg) {
   st = OtaPhase::Idle;
   pendCount = 0;
   pendHead = 0;
-  if (pendBuf) {
-    hal.release(pendBuf);
-    pendBuf = nullptr;
-  }
+  releaseBuffers();
+  psize = 0;
   endWhy = why;
   copyMsg(endMsg, sizeof(endMsg), msg);
   ++ends;
@@ -91,12 +98,11 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
     }
     return;
   }
-  if (b.shaLen != SHA256_LEN || b.hasPatch) {
-    // A patch needs proto 0.21's delta decoder, which this build does not claim (caps.ext fw).
-    ack(FwStatus::Bad, b.hasPatch ? "Patches not supported" : "Bad update request", id);
+  if (b.shaLen != SHA256_LEN || (b.hasPatch && (b.patch.baseLen != SHA256_LEN || b.patch.psize == 0))) {
+    ack(FwStatus::Bad, "Bad update request", id);
     return;
   }
-  if (st == OtaPhase::Receiving && b.size == imgSize && memcmp(b.sha, sha, SHA256_LEN) == 0) {
+  if (st == OtaPhase::Receiving && b.size == imgSize && memcmp(b.sha, sha, SHA256_LEN) == 0 && samePatch(b)) {
     // The daemon came back: write what is waiting, then carry on from there.
     flushPending(nowMs);
     if (st != OtaPhase::Receiving) return;  // a write failed: already told
@@ -118,10 +124,32 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
     ack(FwStatus::Busy, busy, id);
     return;
   }
-  pendBuf = hal.alloc(OTA_PENDING * OTA_CHUNK_MAX);
-  if (!pendBuf) {
-    ack(FwStatus::Fail, "Out of memory", id);
-    return;
+  if (b.hasPatch) {
+    // Every refusal here is `bad`: the daemon then sends the whole image.
+    outBuf = hal.alloc(OTA_OUT_BUF);
+    decoder = outBuf ? hal.alloc(al_patch_state_size()) : nullptr;
+    if (!decoder) {
+      releaseBuffers();
+      ack(FwStatus::Bad, "Out of memory", id);
+      return;
+    }
+    if (!baseMatches(b.patch)) {
+      releaseBuffers();
+      ack(FwStatus::Bad, "Base mismatch", id);
+      return;
+    }
+    patchBuf = b.patch.psize <= OTA_PATCH_MAX ? hal.alloc(b.patch.psize) : nullptr;
+    if (!patchBuf) {
+      releaseBuffers();
+      ack(FwStatus::Bad, "Patch too big", id);
+      return;
+    }
+  } else {
+    pendBuf = hal.alloc(OTA_PENDING * OTA_CHUNK_MAX);
+    if (!pendBuf) {
+      ack(FwStatus::Fail, "Out of memory", id);
+      return;
+    }
   }
   const OtaResult r = hal.begin(b.size);
   if (r != OtaResult::Ok) {
@@ -131,8 +159,7 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
                       : r == OtaResult::Fail        ? "Flash error"
                                                     : "Update refused";
     hal.abort();
-    hal.release(pendBuf);
-    pendBuf = nullptr;
+    releaseBuffers();
     ack(r == OtaResult::Fail ? FwStatus::Fail : FwStatus::Bad, msg, id);
     return;
   }
@@ -147,6 +174,15 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
   pendHead = pendCount = 0;
   endWhy = OtaEnd::None;
   endMsg[0] = '\0';
+  psize = b.hasPatch ? b.patch.psize : 0;
+  bsize = b.hasPatch ? b.patch.bsize : 0;
+  memcpy(base, b.patch.base, SHA256_LEN);
+  applied = out = outFill = 0;
+  boff = 0;
+  werr = OtaResult::Ok;
+  overflow = false;
+  keepMs = nowMs;
+  if (psize) al_patch_init(decoder, baseReadCb, baseSeekCb, psize, imageWriteCb, this);
   hal.bulk(true);
   ack(FwStatus::Go, nullptr, id);
 }
@@ -169,8 +205,15 @@ void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, con
     ack(FwStatus::Go, nullptr, id);
     return;
   }
-  if (len > OTA_CHUNK_MAX || len > imgSize - want) {
+  if (len > OTA_CHUNK_MAX || len > (psize ? psize : imgSize) - want) {
     failTransfer(FwStatus::Bad, "Too much data", id);
+    return;
+  }
+  if (psize) {  // kept whole; tick() decodes it once it is all in
+    memcpy(patchBuf + nextOff, data, len);
+    nextOff += static_cast<uint32_t>(len);
+    keepMs = nowMs;
+    ack(FwStatus::Go, nullptr, id);
     return;
   }
   const size_t slot = (pendHead + pendCount) % OTA_PENDING;
@@ -222,13 +265,121 @@ void Ota::finish(const uint32_t nowMs, const uint32_t re) {
   hal.bulk(false);
   st = OtaPhase::Restart;
   restartAt = nowMs + OTA_RESTART_DELAY_MS;
-  if (pendBuf) {
-    hal.release(pendBuf);
-    pendBuf = nullptr;
-  }
+  releaseBuffers();
   endWhy = OtaEnd::Done;
   endMsg[0] = '\0';
   ++ends;
+}
+
+bool Ota::samePatch(const FwBegin& b) const {
+  if (!b.hasPatch) return psize == 0;
+  return psize == b.patch.psize && bsize == b.patch.bsize && memcmp(base, b.patch.base, SHA256_LEN) == 0;
+}
+
+// The first `bsize` bytes of the running slot hash to `base`. Blocks the main loop while it reads
+// them (a few hundred ms for a 5 MB image).
+bool Ota::baseMatches(const FwPatch& p) {
+  if (p.bsize == 0 || p.bsize > hal.baseSize()) return false;
+  Sha256 h;
+  for (uint32_t off = 0; off < p.bsize;) {
+    const size_t n = p.bsize - off < OTA_OUT_BUF ? p.bsize - off : OTA_OUT_BUF;
+    if (hal.baseRead(off, outBuf, n) != OtaResult::Ok) return false;
+    h.update(outBuf, n);
+    off += static_cast<uint32_t>(n);
+  }
+  uint8_t got[SHA256_LEN];
+  h.finish(got);
+  return memcmp(got, p.base, SHA256_LEN) == 0;
+}
+
+// The decoder's callbacks: the base is read where it says, the image goes out in OTA_OUT_BUF pieces.
+int Ota::baseReadCb(void* arg, uint8_t* buf, const size_t len) {
+  Ota& o = *static_cast<Ota*>(arg);
+  if (o.boff < 0 || static_cast<uint64_t>(o.boff) + len > o.bsize) return -1;
+  if (o.hal.baseRead(static_cast<uint32_t>(o.boff), buf, len) != OtaResult::Ok) return -1;
+  o.boff += static_cast<int64_t>(len);
+  return 0;
+}
+
+int Ota::baseSeekCb(void* arg, const int offset) {
+  static_cast<Ota*>(arg)->boff += offset;
+  return 0;
+}
+
+int Ota::imageWriteCb(void* arg, const uint8_t* buf, size_t len) {
+  Ota& o = *static_cast<Ota*>(arg);
+  if (len > o.imgSize - o.out) {
+    o.overflow = true;
+    return -1;
+  }
+  o.out += static_cast<uint32_t>(len);
+  while (len) {
+    const size_t n = OTA_OUT_BUF - o.outFill < len ? OTA_OUT_BUF - o.outFill : len;
+    memcpy(o.outBuf + o.outFill, buf, n);
+    o.outFill += static_cast<uint32_t>(n);
+    buf += n;
+    len -= n;
+    if (o.outFill == OTA_OUT_BUF && !o.flushOut()) return -1;
+  }
+  return 0;
+}
+
+bool Ota::flushOut() {
+  if (outFill == 0) return true;
+  const OtaResult r = hal.write(outBuf, outFill);
+  if (r != OtaResult::Ok) {
+    werr = r;
+    return false;
+  }
+  hash.update(outBuf, outFill);
+  outFill = 0;
+  return true;
+}
+
+void Ota::patchFailed() {
+  if (werr != OtaResult::Ok) {
+    failFromHal(werr, "Update refused", 0);
+  } else {
+    failTransfer(FwStatus::Bad, overflow ? "Too much data" : "Bad patch", 0);
+  }
+}
+
+// The last patch byte is decoded: the decoder's tail, the last flash write, then the image checks.
+void Ota::finishPatch(const uint32_t nowMs) {
+  const int res = al_patch_finalize(decoder);
+  if (res < 0 || !flushOut()) {
+    patchFailed();
+    return;
+  }
+  if (static_cast<uint32_t>(res) != imgSize || out != imgSize) {
+    failTransfer(FwStatus::Bad, "Bad patch", 0);
+    return;
+  }
+  finish(nowMs, 0);
+}
+
+void Ota::applyStep(const uint32_t nowMs) {
+  if (!decoding()) return;
+  const uint32_t t0 = hal.clockMs();
+  size_t feeds = 0;
+  do {
+    const size_t n = psize - applied < OTA_FEED ? psize - applied : OTA_FEED;
+    if (al_patch_process(decoder, patchBuf + applied, n) < 0) {
+      patchFailed();
+      return;
+    }
+    applied += static_cast<uint32_t>(n);
+    if (applied == psize) {
+      finishPatch(nowMs);
+      return;
+    }
+  } while (++feeds < OTA_FEEDS_MAX && hal.clockMs() - t0 < OTA_SLICE_MS);
+  lastMs = nowMs;  // still working: not idle
+  // Everything sent is acked, so this only tells the daemon the device is alive.
+  if (nowMs - keepMs >= OTA_KEEPALIVE_MS) {
+    keepMs = nowMs;
+    ack(FwStatus::Go, nullptr, 0);
+  }
 }
 
 void Ota::fwLinked(const bool welcomed, const uint32_t nowMs) {
@@ -247,6 +398,7 @@ void Ota::cancel(const uint32_t nowMs) {
 }
 
 void Ota::tick(const uint32_t nowMs) {
+  applyStep(nowMs);
   for (size_t i = 0; i < OTA_WRITES_PER_TICK && st == OtaPhase::Receiving && pendCount > 0; ++i) {
     if (!writeOne(nowMs)) break;
   }

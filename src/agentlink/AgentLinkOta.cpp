@@ -214,6 +214,20 @@ class EspOtaHal final : public agentlink::OtaHal {
 
   void release(uint8_t* p) override { heap_caps_free(p); }
 
+  // A patch's base: the running slot, read as it is in flash.
+  uint32_t baseSize() override {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    return run ? run->size : 0;
+  }
+
+  agentlink::OtaResult baseRead(const uint32_t off, uint8_t* buf, const size_t len) override {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    if (!run || esp_partition_read(run, off, buf, len) != ESP_OK) return agentlink::OtaResult::Fail;
+    return agentlink::OtaResult::Ok;
+  }
+
+  uint32_t clockMs() override { return millis(); }
+
   void bulk(const bool on) override {
 #if defined(CROSSPOINT_AGENTLINK_BLE)
     agentlinkble::setBulk(on);
@@ -301,7 +315,7 @@ void begin() {
   linkUpdateBoot = unconfirmed && fromLink;
   ota.boot(millis(), unconfirmed, linkUpdateBoot);
   if (unconfirmed) {
-    LOG_INF("OTA", "running %s unconfirmed (%s)", CROSSPOINT_VERSION,
+    LOG_INF("OTA", "running %s unconfirmed (%s)", esp_app_get_description()->version,
             fromLink ? "kept once a daemon welcomes it" : "kept after a minute");
   }
 }

@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,6 +102,9 @@ class FakeHal : public OtaHal {
   int confirms = 0;
   int rollbacks = 0;
   int liveAllocs = 0;
+  std::vector<uint8_t> running;  // the running slot: a patch's base
+  uint32_t clock = 0;
+  uint32_t clockStep = 1;  // per clockMs() call: 1 makes a slice about 40 feeds
 
   OtaResult begin(const uint32_t size) override {
     err.clear();
@@ -153,6 +158,13 @@ class FakeHal : public OtaHal {
     bulkOn = on;
     ++bulkCalls;
   }
+  uint32_t baseSize() override { return static_cast<uint32_t>(running.size()); }
+  OtaResult baseRead(const uint32_t off, uint8_t* buf, const size_t len) override {
+    if (off > running.size() || len > running.size() - off) return OtaResult::Fail;
+    memcpy(buf, running.data() + off, len);
+    return OtaResult::Ok;
+  }
+  uint32_t clockMs() override { return clock += clockStep; }
   void confirm() override { ++confirms; }
   void rollback() override { ++rollbacks; }
 };
@@ -257,6 +269,33 @@ struct Rig {
     }
   }
   std::vector<Ack> last;
+};
+
+std::vector<uint8_t> fixture(const char* name) {
+  std::ifstream f(std::string(AGENTLINK_OTA_FIXTURES) + "/" + name, std::ios::binary);
+  EXPECT_TRUE(f.good()) << name;
+  return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+
+// A delta update: the rig sends the patch (its `img`), the begin describes the rebuilt image.
+struct DeltaRig : Rig {
+  std::vector<uint8_t> base = fixture("base.bin");
+  std::vector<uint8_t> want = fixture("new.bin");
+  explicit DeltaRig(const char* patch = "python.patch") {
+    img = fixture(patch);
+    hal.running = base;
+    hal.running.resize(base.size() + 4096, 0xff);  // the slot is bigger than the image in it
+  }
+  FwBegin deltaBegin() const {
+    FwBegin b = beginFor(want);
+    b.hasPatch = true;
+    b.patch.psize = static_cast<uint32_t>(img.size());
+    Sha256::digest(base.data(), base.size(), b.patch.base);
+    b.patch.baseLen = SHA256_LEN;
+    b.patch.bsize = static_cast<uint32_t>(base.size());
+    return b;
+  }
+  void beginDelta() { ota.fwBegin(deltaBegin(), ++id, now); }
 };
 
 }  // namespace
@@ -877,4 +916,215 @@ TEST(OtaLink, TheEngineBehindALinkUpdatesEndToEnd) {
   EXPECT_EQ(last, unhex("a2000101191388"));  // {st done, next 5000}
   EXPECT_EQ(hal.slot, img);
   EXPECT_EQ(ota.phase(), OtaPhase::Restart);
+}
+
+// ---- delta updates (proto 0.21) ----------------------------------------------------------------------
+
+TEST(OtaDelta, BothFixturePatchesRebuildTheImage) {
+  for (const char* patch : {"python.patch", "rust.patch"}) {
+    DeltaRig r(patch);
+    ASSERT_EQ(r.base.size(), 49152u);
+    ASSERT_EQ(r.want.size(), 49452u);
+    r.beginDelta();
+    auto acks = r.sink.take();
+    ASSERT_EQ(acks.size(), 1u) << patch;
+    EXPECT_EQ(acks[0].st, FwStatus::Go);
+    EXPECT_EQ(acks[0].next, 0u);
+    EXPECT_EQ(r.ota.patchSize(), r.img.size());
+    r.transfer();
+    EXPECT_EQ(r.ota.phase(), OtaPhase::Restart) << patch;
+    ASSERT_FALSE(r.last.empty());
+    EXPECT_EQ(r.last.back().st, FwStatus::Done);
+    EXPECT_EQ(r.last.back().next, r.img.size());  // `next` counts patch bytes
+    EXPECT_EQ(r.hal.slot, r.want) << patch;
+    EXPECT_TRUE(r.hal.finished);
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
+}
+
+TEST(OtaDelta, PatchChunksAreAckedAtOnceThenRebuiltInSlicesWithKeepalives) {
+  DeltaRig r;
+  r.beginDelta();
+  r.sink.take();
+  const auto psize = static_cast<uint32_t>(r.img.size());
+  for (uint32_t off = 0; off < psize; off += OTA_CHUNK_MAX) {
+    r.chunk(off);
+    auto acks = r.sink.take();
+    ASSERT_EQ(acks.size(), 1u);
+    EXPECT_EQ(acks[0].st, FwStatus::Go);
+    EXPECT_EQ(acks[0].re, r.id);
+    EXPECT_EQ(acks[0].next, std::min<uint32_t>(off + OTA_CHUNK_MAX, psize));
+  }
+  EXPECT_EQ(r.ota.percent(), 0);  // nothing rebuilt yet
+  EXPECT_TRUE(r.ota.decoding());
+  EXPECT_TRUE(r.ota.working());
+  // A slice a second: the first passes rebuild part of the image, a keepalive every 3 s.
+  std::vector<Ack> all;
+  uint8_t lastPct = 0;
+  bool grew = false;
+  for (int i = 0; i < 100 && r.ota.phase() == OtaPhase::Receiving; ++i) {
+    r.now += 1000;
+    r.ota.tick(r.now);
+    if (r.ota.phase() == OtaPhase::Receiving) {
+      grew = grew || (r.ota.percent() > lastPct && lastPct > 0);
+      lastPct = r.ota.percent();
+    }
+    for (const Ack& a : r.sink.take()) all.push_back(a);
+  }
+  EXPECT_TRUE(grew);
+  ASSERT_GE(all.size(), 2u);
+  EXPECT_EQ(all.back().st, FwStatus::Done);
+  EXPECT_EQ(r.hal.slot, r.want);
+  int keepalives = 0;
+  for (size_t i = 0; i + 1 < all.size(); ++i) {
+    EXPECT_EQ(all[i].st, FwStatus::Go);
+    EXPECT_EQ(all[i].next, psize);
+    EXPECT_EQ(all[i].re, 0u);  // unasked
+    ++keepalives;
+  }
+  EXPECT_GE(keepalives, 1);
+}
+
+TEST(OtaDelta, ResumesAPatchAndRefusesAnother) {
+  DeltaRig r;
+  r.beginDelta();
+  r.sink.take();
+  r.chunk(0);
+  r.sink.take();
+  r.ota.fwLinked(false, r.now);
+  r.now += OTA_IDLE_TIMEOUT_MS - 1;
+  r.ota.tick(r.now);
+  r.ota.fwLinked(true, r.now);
+  FwBegin other = r.deltaBegin();
+  other.patch.bsize -= 1;  // another patch for the same image: not this transfer
+  r.ota.fwBegin(other, 50, r.now);
+  auto a = r.sink.take();
+  ASSERT_EQ(a.size(), 1u);
+  EXPECT_EQ(a[0].st, FwStatus::Busy);
+  EXPECT_EQ(a[0].msg, "Already updating");
+  FwBegin whole = r.beginFor(r.want);  // the image itself: not this transfer either
+  r.ota.fwBegin(whole, 51, r.now);
+  EXPECT_EQ(r.sink.take()[0].msg, "Already updating");
+  r.beginDelta();  // the same patch: carry on
+  a = r.sink.take();
+  ASSERT_EQ(a.size(), 1u);
+  EXPECT_EQ(a[0].st, FwStatus::Go);
+  EXPECT_EQ(a[0].next, 2048u);
+  r.transfer(2048);
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
+  EXPECT_EQ(r.hal.slot, r.want);
+}
+
+TEST(OtaDelta, PatchesThatCannotApplyAreBadSoTheImageFollows) {
+  {
+    DeltaRig r;  // the running image is not the base
+    r.hal.running[100] ^= 1;
+    r.beginDelta();
+    auto a = r.sink.take();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].st, FwStatus::Bad);
+    EXPECT_EQ(a[0].msg, "Base mismatch");
+    EXPECT_EQ(r.ota.phase(), OtaPhase::Idle);
+    EXPECT_FALSE(r.hal.open);
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+    // The whole image then goes through.
+    r.img = r.want;
+    r.begin();
+    EXPECT_EQ(r.sink.take()[0].st, FwStatus::Go);
+    r.transfer();
+    EXPECT_EQ(r.hal.slot, r.want);
+  }
+  {
+    DeltaRig r;  // a base longer than the slot
+    FwBegin b = r.deltaBegin();
+    b.patch.bsize = static_cast<uint32_t>(r.hal.running.size() + 1);
+    r.ota.fwBegin(b, 1, r.now);
+    EXPECT_EQ(r.sink.take()[0].msg, "Base mismatch");
+  }
+  {
+    DeltaRig r;  // a device that cannot read its slot takes no patches
+    r.hal.running.clear();
+    r.beginDelta();
+    EXPECT_EQ(r.sink.take()[0].msg, "Base mismatch");
+  }
+  {
+    DeltaRig r;
+    FwBegin b = r.deltaBegin();
+    b.patch.psize = OTA_PATCH_MAX + 1;
+    r.ota.fwBegin(b, 1, r.now);
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Bad);
+    EXPECT_EQ(a[0].msg, "Patch too big");
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
+  {
+    DeltaRig r;
+    FwBegin b = r.deltaBegin();
+    b.patch.baseLen = 31;
+    r.ota.fwBegin(b, 1, r.now);
+    EXPECT_EQ(r.sink.take()[0].msg, "Bad update request");
+    b = r.deltaBegin();
+    b.patch.psize = 0;
+    r.ota.fwBegin(b, 2, r.now);
+    EXPECT_EQ(r.sink.take()[0].msg, "Bad update request");
+  }
+}
+
+TEST(OtaDelta, ABrokenPatchEndsBad) {
+  {
+    DeltaRig r;  // not a patch at all
+    std::fill(r.img.begin(), r.img.end(), 0xff);
+    r.beginDelta();
+    r.sink.take();
+    r.transfer();
+    ASSERT_FALSE(r.last.empty());
+    EXPECT_EQ(r.last.back().st, FwStatus::Bad);
+    EXPECT_EQ(r.last.back().msg, "Bad patch");
+    EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Failed);
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+    EXPECT_GE(r.hal.aborts, 1);
+  }
+  {
+    DeltaRig r;  // the right patch for an image the begin does not describe
+    FwBegin b = r.deltaBegin();
+    b.sha[0] ^= 1;
+    r.ota.fwBegin(b, 1, r.now);
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.last.back().st, FwStatus::Bad);
+    EXPECT_EQ(r.last.back().msg, "Checksum mismatch");
+  }
+  {
+    DeltaRig r;  // it rebuilds more than the begin's size
+    FwBegin b = r.deltaBegin();
+    b.size -= 100;
+    r.ota.fwBegin(b, 1, r.now);
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.last.back().st, FwStatus::Bad);
+    EXPECT_EQ(r.last.back().msg, "Too much data");
+  }
+  {
+    DeltaRig r;  // the flash fails under the decoder
+    r.hal.failWriteAt = 3;
+    r.beginDelta();
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.last.back().st, FwStatus::Fail);
+    EXPECT_EQ(r.last.back().msg, "Flash error");
+  }
+  {
+    DeltaRig r;  // Back while it rebuilds
+    r.beginDelta();
+    r.sink.take();
+    for (uint32_t off = 0; off < r.img.size(); off += OTA_CHUNK_MAX) r.chunk(off);
+    r.ota.tick(r.now);
+    r.sink.take();
+    r.ota.cancel(r.now);
+    auto a = r.sink.take();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].st, FwStatus::Stopped);
+    EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Cancelled);
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
 }
