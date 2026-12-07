@@ -48,6 +48,12 @@ constexpr uint16_t CONN_ITVL_MIN = 12, CONN_ITVL_MAX = 24;  // 1.25 ms units
 constexpr uint16_t CONN_LATENCY = 0;
 constexpr uint16_t CONN_TIMEOUT = 400;  // 10 ms units
 constexpr uint32_t PARAMS_DELAY_MS = 1000;
+// A firmware update (setBulk): 7.5 ms, the shortest interval, as the StopWatch asks (its FIRMWARE.md
+// §9: a central without data length extension moves a few packets per event, so the interval sets
+// the rate). The same encryption rule applies: never asked before PARAMS_DELAY_MS after the link is
+// encrypted. A central that has not moved to it BULK_GRACE_MS after the ask keeps the 15-30 ms one.
+constexpr uint16_t BULK_ITVL = 6;  // 1.25 ms units
+constexpr uint32_t BULK_GRACE_MS = 3000;
 // A pairing that fails this soon after the passkey was shown had nobody typing it (a central with no
 // pairing agent fails in ~100 ms): further pairings are refused for a while, doubling, so one cannot
 // pop the passkey screen over a book every few seconds. A person cancelling on the PC takes longer,
@@ -122,6 +128,12 @@ bool seenPairActive = false;
 uint32_t reconnectCount = 0;
 bool everReady = false;
 uint16_t seenMtu = BLE_ATT_MTU_DFLT;
+// The bulk interval: wanted by the update, and what was last asked of this connection.
+enum class Bulk : uint8_t { None, Asked, Refused };
+bool bulkWanted = false;
+Bulk bulkState = Bulk::None;
+uint32_t bulkAskedMs = 0;
+uint32_t bulkConnects = 0;  // the connection the state is for
 
 void* bigAlloc(const size_t n) {
   // PSRAM where there is some: internal RAM is what the controller needs.
@@ -457,8 +469,34 @@ void tick(const uint32_t nowMs) {
               static_cast<unsigned>(server ? server->getPeerMTU(conn.load()) : 0));
     }
   }
-  // The connection parameters, once the link has been encrypted for PARAMS_DELAY_MS.
-  if (paramsDue.load() && secure.load() && nowMs - secureAtMs.load() >= PARAMS_DELAY_MS) {
+  // The connection parameters, once the link has been encrypted for PARAMS_DELAY_MS: the bulk
+  // interval while an update runs, else the interactive one.
+  if (bulkConnects != c) {
+    bulkConnects = c;
+    bulkState = Bulk::None;  // a new connection starts at the central's own interval
+  }
+  const bool settled = secure.load() && nowMs - secureAtMs.load() >= PARAMS_DELAY_MS;
+  const uint16_t live = paramItvl.load();
+  const uint16_t h0 = conn.load();
+  if (settled && h0 != NO_CONN && server) {
+    if (bulkWanted && bulkState == Bulk::None) {
+      paramsDue.store(false);
+      bulkState = Bulk::Asked;
+      bulkAskedMs = nowMs;
+      if (live > BULK_ITVL) {
+        server->updateConnParams(h0, BULK_ITVL, BULK_ITVL, CONN_LATENCY, CONN_TIMEOUT);
+        LOG_INF("ALINK", "ble params asked: interval 7.5 ms (update), timeout %u ms", CONN_TIMEOUT * 10u);
+      }
+    } else if (bulkWanted && bulkState == Bulk::Asked && live > BULK_ITVL && nowMs - bulkAskedMs >= BULK_GRACE_MS) {
+      bulkState = Bulk::Refused;  // not granted: the interactive interval is the best it takes
+      if (live > CONN_ITVL_MAX || paramLatency.load() != CONN_LATENCY) paramsDue.store(true);
+      LOG_INF("ALINK", "ble params: 7.5 ms not granted (interval %u units)", static_cast<unsigned>(live));
+    } else if (!bulkWanted && bulkState != Bulk::None) {
+      bulkState = Bulk::None;
+      paramsDue.store(true);  // back to 15-30 ms with the 4 s timeout, below
+    }
+  }
+  if (paramsDue.load() && settled && !(bulkWanted && bulkState == Bulk::Asked)) {
     paramsDue.store(false);
     const uint16_t itvl = paramItvl.load();
     const bool good = itvl >= CONN_ITVL_MIN && itvl <= CONN_ITVL_MAX && paramLatency.load() == CONN_LATENCY &&
@@ -523,6 +561,12 @@ size_t readMessage(uint8_t* buf, const size_t cap) {
 }
 
 bool takeLoss() { return lost.exchange(false); }
+
+void setBulk(const bool on) {
+  if (on == bulkWanted) return;
+  bulkWanted = on;
+  LOG_INF("ALINK", "ble bulk %s", on ? "on" : "off");
+}
 
 Pairing pairing() {
   Pairing p;

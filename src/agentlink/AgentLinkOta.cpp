@@ -21,6 +21,9 @@
 #include "AgentLinkService.h"
 #include "StallGuard.h"
 #include "network/FirmwareBoardTag.h"
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+#include "AgentLinkBle.h"
+#endif
 
 // The running image confirms itself (agentlinkota::begin, the engine's rollback guard), not
 // initArduino(): Arduino marks a pending image valid before setup() unless this says to wait.
@@ -209,6 +212,14 @@ class EspOtaHal final : public agentlink::OtaHal {
   }
 
   void release(uint8_t* p) override { heap_caps_free(p); }
+
+  void bulk(const bool on) override {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+    agentlinkble::setBulk(on);
+#else
+    (void)on;
+#endif
+  }
 
   void confirm() override {
     const esp_err_t e = esp_ota_mark_app_valid_cancel_rollback();
