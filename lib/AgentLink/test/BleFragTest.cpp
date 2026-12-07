@@ -268,6 +268,27 @@ TEST(Transport, BleYieldsToTheRadioOwnersAndTheHeap) {
   EXPECT_EQ(pickTransport(in), Transport::None);
 }
 
+TEST(Transport, BluetoothOffMeansNoBleEvenForced) {
+  TransportInputs in;
+  in.bleCompiled = true;
+  in.heapFits = true;
+  in.bluetoothOff = true;
+  EXPECT_FALSE(bleAllowed(in));
+  EXPECT_EQ(pickTransport(in), Transport::None);
+  in.bleUp = true;  // a stack still up from before the switch goes down too
+  EXPECT_FALSE(bleAllowed(in));
+  EXPECT_EQ(pickTransport(in), Transport::None);
+  in.mode = TransportMode::Ble;  // forced BLE does not override the switch
+  EXPECT_EQ(pickTransport(in), Transport::None);
+  in.mode = TransportMode::Auto;
+  in.usbHost = true;  // USB still works
+  EXPECT_EQ(pickTransport(in), Transport::Usb);
+  in.usbSilent = true;  // and a silent host keeps it: BLE cannot take over
+  EXPECT_EQ(pickTransport(in), Transport::Usb);
+  in.bluetoothOff = false;
+  EXPECT_EQ(pickTransport(in), Transport::Ble);
+}
+
 TEST(Transport, SilentUsbGivesWayToBleOnlyWhenBleCanRun) {
   TransportInputs in;
   in.bleCompiled = true;

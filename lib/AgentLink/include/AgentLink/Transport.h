@@ -16,15 +16,17 @@ struct TransportInputs {
   bool usbHost = false;    // a USB host sends SOF (debounced)
   bool usbSilent = false;  // auto: that host has not welcomed the link for a while (UsbFallback)
   bool bleCompiled = false;
-  bool sleeping = false;    // on the way to deep sleep
-  bool wifiOn = false;      // Wi-Fi and BLE never run together
-  bool pageTurner = false;  // the page turner holds the radio, starts it, stops it or asked for it
-  bool bleUp = false;       // the agentlink BLE stack is already running
-  bool heapFits = false;    // the internal heap has room for the stack (RadioPolicy's profile)
+  bool sleeping = false;      // on the way to deep sleep
+  bool wifiOn = false;        // Wi-Fi and BLE never run together
+  bool pageTurner = false;    // the page turner holds the radio, starts it, stops it or asked for it
+  bool bleUp = false;         // the agentlink BLE stack is already running
+  bool heapFits = false;      // the internal heap has room for the stack (RadioPolicy's profile)
+  bool bluetoothOff = false;  // the user's Bluetooth switch (the panel's tile) is off: no radio at all
 };
 
 constexpr bool bleAllowed(const TransportInputs& in) {
-  return in.bleCompiled && !in.stopped && !in.sleeping && !in.wifiOn && !in.pageTurner && (in.bleUp || in.heapFits);
+  return in.bleCompiled && !in.bluetoothOff && !in.stopped && !in.sleeping && !in.wifiOn && !in.pageTurner &&
+         (in.bleUp || in.heapFits);
 }
 
 constexpr Transport pickTransport(const TransportInputs& in) {
