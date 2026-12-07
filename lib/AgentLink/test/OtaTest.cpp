@@ -1,0 +1,801 @@
+// Firmware update (core PROTOCOL.md §6c, protocol/ext/fw.cddl): the device side against a fake
+// flash, and the link's fw_* messages against core's vectors.
+#include <AgentLink/Cbor.h>
+#include <AgentLink/Frame.h>
+#include <AgentLink/Link.h>
+#include <AgentLink/Needle.h>
+#include <AgentLink/Ota.h>
+#include <AgentLink/Sha256.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace agentlink;
+
+namespace {
+
+struct Vector {
+  const char* group;
+  const char* path;
+  const char* type;
+  const char* hex;
+};
+
+const Vector VECTORS[] = {
+#include "vectors.inc"
+};
+
+std::vector<uint8_t> unhex(const char* hex) {
+  std::vector<uint8_t> out;
+  for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+    out.push_back(static_cast<uint8_t>(std::stoi(std::string(hex + i, 2), nullptr, 16)));
+  }
+  return out;
+}
+
+std::string hexOf(const uint8_t* p, const size_t n) {
+  static const char* d = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; ++i) {
+    s += d[p[i] >> 4];
+    s += d[p[i] & 15];
+  }
+  return s;
+}
+
+const Vector& vec(const char* path) {
+  for (const auto& v : VECTORS) {
+    if (strcmp(v.path, path) == 0) return v;
+  }
+  ADD_FAILURE() << "no vector " << path;
+  return VECTORS[0];
+}
+
+std::vector<uint8_t> bodyOf(const std::vector<uint8_t>& env, uint64_t* type = nullptr, uint64_t* re = nullptr) {
+  CborReader r(env.data(), env.size());
+  size_t n = 0;
+  EXPECT_TRUE(r.readMap(n));
+  std::vector<uint8_t> body;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t k = 0;
+    EXPECT_TRUE(r.readUint(k));
+    if (k == 0 && type) {
+      EXPECT_TRUE(r.readUint(*type));
+      continue;
+    }
+    if (k == 2 && re) {
+      EXPECT_TRUE(r.readUint(*re));
+      continue;
+    }
+    const size_t start = r.offset(env.data());
+    EXPECT_TRUE(r.skip());
+    if (k == 3) body.assign(env.begin() + start, env.begin() + r.offset(env.data()));
+  }
+  return body;
+}
+
+// The spare slot: what was written, and the failures a test asks for.
+class FakeHal : public OtaHal {
+ public:
+  std::vector<uint8_t> slot;
+  uint32_t slotSize = 6553600;
+  bool open = false;
+  bool finished = false;
+  int aborts = 0;
+  int writes = 0;
+  int failWriteAt = -1;  // this write fails with "Flash error"
+  OtaResult beginResult = OtaResult::Ok;
+  OtaResult finishResult = OtaResult::Ok;
+  std::string err;
+  bool bulkOn = false;
+  int bulkCalls = 0;
+  int liveAllocs = 0;
+
+  OtaResult begin(const uint32_t size) override {
+    err.clear();
+    if (beginResult != OtaResult::Ok) return beginResult;
+    if (size > slotSize) {
+      err = "Image too big";
+      return OtaResult::Bad;
+    }
+    slot.clear();
+    open = true;
+    finished = false;
+    return OtaResult::Ok;
+  }
+  OtaResult write(const uint8_t* data, const size_t len) override {
+    if (!open) {
+      err = "No update open";
+      return OtaResult::Fail;
+    }
+    if (writes++ == failWriteAt) {
+      err = "Flash error";
+      return OtaResult::Fail;
+    }
+    slot.insert(slot.end(), data, data + len);
+    return OtaResult::Ok;
+  }
+  OtaResult finish() override {
+    if (finishResult != OtaResult::Ok) {
+      err = "Not an app image";
+      return finishResult;
+    }
+    finished = true;
+    open = false;
+    return OtaResult::Ok;
+  }
+  void abort() override {
+    ++aborts;
+    open = false;
+  }
+  const char* error() const override { return err.c_str(); }
+  uint8_t* alloc(const size_t len) override {
+    ++liveAllocs;
+    return new uint8_t[len];
+  }
+  void release(uint8_t* p) override {
+    --liveAllocs;
+    delete[] p;
+  }
+  void bulk(const bool on) override {
+    bulkOn = on;
+    ++bulkCalls;
+  }
+};
+
+struct Ack {
+  FwStatus st;
+  uint32_t next;
+  std::string msg;
+  uint32_t re;
+};
+
+class FakeSink : public FwAckSink {
+ public:
+  std::vector<Ack> acks;
+  void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) override {
+    acks.push_back({st, next, msg ? msg : "", re});
+  }
+  std::vector<Ack> take() {
+    auto out = acks;
+    acks.clear();
+    return out;
+  }
+};
+
+std::vector<uint8_t> image(const size_t n, const uint32_t seed = 7) {
+  std::vector<uint8_t> img(n);
+  uint32_t x = seed;
+  for (auto& b : img) {
+    x = x * 1103515245u + 12345u;
+    b = static_cast<uint8_t>(x >> 16);
+  }
+  return img;
+}
+
+struct Rig {
+  FakeHal hal;
+  FakeSink sink;
+  Ota ota{hal, sink};
+  uint32_t now = 5000;
+  uint32_t id = 100;
+  std::vector<uint8_t> img = image(10000);
+
+  FwBegin beginFor(const std::vector<uint8_t>& data) const {
+    FwBegin b;
+    b.size = static_cast<uint32_t>(data.size());
+    Sha256::digest(data.data(), data.size(), b.sha);
+    b.shaLen = SHA256_LEN;
+    snprintf(b.ver, sizeof(b.ver), "1.2.3");
+    return b;
+  }
+  void begin() { ota.fwBegin(beginFor(img), ++id, now); }
+  int64_t dropOnce = -1;  // this chunk is lost on the way, once
+  void chunk(const uint32_t off) {
+    if (static_cast<int64_t>(off) == dropOnce) {
+      dropOnce = -1;
+      ++id;
+      return;
+    }
+    const size_t n = std::min<size_t>(OTA_CHUNK_MAX, img.size() - off);
+    ota.fwChunk(off, img.data() + off, n, ++id, now);
+  }
+  // Runs the transfer as the daemon does (the StopWatch daemon's ota.rs Window): at most 4
+  // unanswered; an ack whose `next` is not the one expected rewinds to it. Starts after the begin's
+  // `go`, which the caller has taken from the sink.
+  void transfer(const uint32_t from = 0) {
+    std::deque<uint32_t> queue;  // the `next` each unanswered chunk will be acked with
+    uint32_t sent = from, acked = from;
+    size_t stale = 0;
+    const auto fill = [&] {
+      while (queue.size() < 4 && sent < img.size()) {
+        const uint32_t n = static_cast<uint32_t>(std::min<size_t>(OTA_CHUNK_MAX, img.size() - sent));
+        chunk(sent);
+        sent += n;
+        queue.push_back(sent);
+      }
+    };
+    fill();
+    for (int guard = 0; guard < 10000 && ota.phase() == OtaPhase::Receiving; ++guard) {
+      now += 10;
+      ota.tick(now);
+      for (const Ack& a : sink.take()) {
+        last.push_back(a);
+        if (a.st != FwStatus::Go) return;
+        if (stale > 0) {
+          if (a.next == acked) {
+            --stale;
+            continue;
+          }
+          stale = 0;
+        }
+        const auto it = std::find(queue.begin(), queue.end(), a.next);
+        if (it != queue.end()) {
+          queue.erase(queue.begin(), it + 1);
+          acked = a.next;
+        } else if (!(a.next == acked && queue.empty())) {
+          stale = queue.empty() ? 0 : queue.size() - 1;
+          queue.clear();
+          sent = acked = a.next;
+        }
+        fill();
+      }
+    }
+  }
+  std::vector<Ack> last;
+};
+
+}  // namespace
+
+// ---- SHA-256 --------------------------------------------------------------------------------------
+
+TEST(Sha256, KnownAnswers) {
+  uint8_t d[SHA256_LEN];
+  Sha256::digest(reinterpret_cast<const uint8_t*>(""), 0, d);
+  EXPECT_EQ(hexOf(d, 32), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  Sha256::digest(reinterpret_cast<const uint8_t*>("abc"), 3, d);
+  EXPECT_EQ(hexOf(d, 32), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  // The sha in core's fw_begin vector is the SHA-256 of "test".
+  Sha256::digest(reinterpret_cast<const uint8_t*>("test"), 4, d);
+  EXPECT_EQ(hexOf(d, 32), "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08");
+  // Two blocks, fed in odd pieces.
+  const char* s = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+  Sha256 h;
+  for (size_t i = 0; i < strlen(s); i += 5) h.update(reinterpret_cast<const uint8_t*>(s + i), std::min<size_t>(5, strlen(s) - i));
+  h.finish(d);
+  EXPECT_EQ(hexOf(d, 32), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+}
+
+TEST(Needle, FindsTheMarkerAcrossChunkBoundaries) {
+  const char* marker = "AGENTLINK-OTA;";
+  const auto m = reinterpret_cast<const uint8_t*>(marker);
+  std::vector<uint8_t> img = image(5000);
+  const std::string tail = "xxAGENTLINK-OAGENTLINK-OTA;yy";  // a false start right before it
+  img.insert(img.begin() + 3000, tail.begin(), tail.end());
+  for (const size_t piece : {1u, 2u, 7u, 13u, 2048u, 6000u}) {
+    Needle n(m, strlen(marker));
+    for (size_t off = 0; off < img.size(); off += piece) n.feed(img.data() + off, std::min(piece, img.size() - off));
+    EXPECT_TRUE(n.found()) << piece;
+  }
+  Needle none(m, strlen(marker));
+  const auto plain = image(5000);
+  none.feed(plain.data(), plain.size());
+  EXPECT_FALSE(none.found());
+  // Self-overlapping needles need the failure table.
+  const char* aab = "aab";
+  Needle k(reinterpret_cast<const uint8_t*>(aab), 3);
+  k.feed(reinterpret_cast<const uint8_t*>("aa"), 2);
+  k.feed(reinterpret_cast<const uint8_t*>("ab"), 2);
+  EXPECT_TRUE(k.found());
+}
+
+// ---- the transfer -----------------------------------------------------------------------------------
+
+TEST(Ota, WholeImageArrivesIsCheckedAndRestarts) {
+  Rig r;
+  r.begin();
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].next, 0u);
+  EXPECT_EQ(acks[0].re, r.id);
+  EXPECT_TRUE(r.hal.bulkOn);
+  EXPECT_STREQ(r.ota.version(), "1.2.3");
+
+  // Four chunks in flight: none is written or acked until the main loop's tick.
+  for (uint32_t off = 0; off < 4 * OTA_CHUNK_MAX; off += OTA_CHUNK_MAX) r.chunk(off);
+  EXPECT_TRUE(r.sink.acks.empty());
+  EXPECT_TRUE(r.ota.working());
+  r.ota.tick(r.now);
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), OTA_WRITES_PER_TICK);
+  EXPECT_EQ(acks[0].next, 2048u);
+  EXPECT_EQ(acks[0].re, r.id - 3);  // each ack answers its own chunk
+  EXPECT_EQ(acks[1].next, 4096u);
+  EXPECT_EQ(r.ota.percent(), 40);
+  r.ota.tick(r.now);
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 2u);
+  EXPECT_EQ(acks[1].next, 8192u);
+  EXPECT_FALSE(r.ota.working());
+
+  r.chunk(8192);  // the last 1808 bytes
+  r.ota.tick(r.now);
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Done);
+  EXPECT_EQ(acks[0].next, 10000u);
+  EXPECT_TRUE(r.hal.finished);
+  EXPECT_EQ(r.hal.slot, r.img);
+  EXPECT_FALSE(r.hal.bulkOn);
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
+  EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Done);
+  EXPECT_EQ(r.hal.liveAllocs, 0);
+  EXPECT_FALSE(r.ota.restartDue(r.now + OTA_RESTART_DELAY_MS - 1));
+  EXPECT_TRUE(r.ota.restartDue(r.now + OTA_RESTART_DELAY_MS));
+}
+
+TEST(Ota, DaemonWindowRunsToTheEnd) {
+  Rig r;
+  r.img = image(100 * 1024 + 17);
+  r.begin();
+  r.sink.take();
+  r.transfer();
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
+  EXPECT_EQ(r.hal.slot, r.img);
+  ASSERT_FALSE(r.last.empty());
+  EXPECT_EQ(r.last.back().st, FwStatus::Done);
+}
+
+TEST(Ota, ALostChunkIsSentAgainAndTheImageCompletes) {
+  // (Not the last: with nothing after it, only the daemon's ack timeout notices.)
+  for (const int64_t lost : {0, 2048, 6144, 20480, 98304}) {
+    Rig r;
+    r.img = image(100 * 1024 + 17);
+    r.dropOnce = lost;
+    r.begin();
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.ota.phase(), OtaPhase::Restart) << lost;
+    EXPECT_EQ(r.hal.slot, r.img) << lost;
+  }
+}
+
+TEST(Ota, AChunkAtAnotherOffsetIsNotWrittenAndAckedWithNext) {
+  Rig r;
+  r.begin();
+  r.sink.take();
+  r.chunk(0);
+  r.ota.tick(r.now);
+  r.sink.take();
+  r.chunk(4096);  // 2048 went missing
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].next, 2048u);
+  r.chunk(0);  // a duplicate
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].next, 2048u);
+  r.ota.tick(r.now);
+  EXPECT_TRUE(r.sink.acks.empty());
+  EXPECT_EQ(r.hal.slot.size(), 2048u);
+}
+
+TEST(Ota, ResumesAfterTheLinkDropsWithin30s) {
+  Rig r;
+  r.begin();
+  r.sink.take();
+  r.chunk(0);
+  r.chunk(2048);
+  r.chunk(4096);  // still waiting to be written when the link goes
+  r.ota.fwLinked(false, r.now);
+  EXPECT_TRUE(r.ota.waiting());
+  r.now += OTA_IDLE_TIMEOUT_MS - 1;
+  r.ota.tick(r.now);  // writes two of the three; acks go nowhere useful
+  r.sink.take();
+  r.ota.fwLinked(true, r.now);
+  r.begin();  // the same image: carry on
+  auto acks = r.sink.take();
+  ASSERT_FALSE(acks.empty());
+  EXPECT_EQ(acks.back().st, FwStatus::Go);
+  EXPECT_EQ(acks.back().next, 6144u);  // the waiting chunk was written first
+  EXPECT_FALSE(r.ota.waiting());
+  EXPECT_EQ(r.hal.aborts, 0);
+  r.last.clear();
+  r.transfer(6144);
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
+  EXPECT_EQ(r.hal.slot, r.img);
+}
+
+TEST(Ota, ThirtySecondsWithoutAChunkStops) {
+  Rig r;
+  r.begin();
+  r.chunk(0);
+  r.ota.tick(r.now);
+  r.sink.take();
+  r.now += OTA_IDLE_TIMEOUT_MS;
+  r.ota.tick(r.now);
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Stopped);  // unasked
+  EXPECT_EQ(acks[0].next, 2048u);
+  EXPECT_EQ(acks[0].re, 0u);
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Idle);
+  EXPECT_EQ(r.ota.lastEnd(), OtaEnd::TimedOut);
+  EXPECT_EQ(r.hal.aborts, 1);
+  EXPECT_FALSE(r.hal.bulkOn);
+  EXPECT_EQ(r.hal.liveAllocs, 0);
+  // Too late to resume: the same begin starts over from 0.
+  r.begin();
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].next, 0u);
+  // A chunk while idle: stopped.
+  Rig idle;
+  idle.chunk(0);
+  ASSERT_EQ(idle.sink.acks.size(), 1u);
+  EXPECT_EQ(idle.sink.acks[0].st, FwStatus::Stopped);
+}
+
+TEST(Ota, ChecksumMismatchIsBadAndKeepsTheOldImage) {
+  Rig r;
+  FwBegin b = r.beginFor(r.img);
+  b.sha[0] ^= 1;
+  r.ota.fwBegin(b, 1, r.now);
+  r.sink.take();
+  r.transfer();
+  ASSERT_FALSE(r.last.empty());
+  EXPECT_EQ(r.last.back().st, FwStatus::Bad);
+  EXPECT_EQ(r.last.back().msg, "Checksum mismatch");
+  EXPECT_EQ(r.last.back().next, 10000u);
+  EXPECT_FALSE(r.hal.finished);
+  EXPECT_EQ(r.hal.aborts, 1);
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Idle);
+  EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Failed);
+  EXPECT_STREQ(r.ota.lastMessage(), "Checksum mismatch");
+}
+
+TEST(Ota, FlashAndImageFailures) {
+  {
+    Rig r;
+    r.hal.failWriteAt = 1;
+    r.begin();
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.last.back().st, FwStatus::Fail);
+    EXPECT_EQ(r.last.back().msg, "Flash error");
+    EXPECT_EQ(r.last.back().next, 2048u);
+  }
+  {
+    Rig r;
+    r.hal.finishResult = OtaResult::Bad;  // e.g. not an app image for this chip
+    r.begin();
+    r.sink.take();
+    r.transfer();
+    EXPECT_EQ(r.last.back().st, FwStatus::Bad);
+    EXPECT_EQ(r.last.back().msg, "Not an app image");
+  }
+  {
+    Rig r;
+    r.begin();
+    r.sink.take();
+    std::vector<uint8_t> big(OTA_CHUNK_MAX, 1);
+    r.ota.fwChunk(0, big.data(), big.size(), 1, r.now);
+    r.ota.fwChunk(2048, big.data(), big.size(), 2, r.now);
+    r.ota.fwChunk(4096, big.data(), big.size(), 3, r.now);
+    r.ota.fwChunk(6144, big.data(), big.size(), 4, r.now);
+    r.ota.tick(r.now);
+    r.ota.tick(r.now);
+    r.sink.take();
+    r.ota.fwChunk(8192, big.data(), big.size(), 5, r.now);  // past 10000
+    auto acks = r.sink.take();
+    ASSERT_EQ(acks.size(), 1u);
+    EXPECT_EQ(acks[0].st, FwStatus::Bad);
+    EXPECT_EQ(acks[0].msg, "Too much data");
+  }
+}
+
+TEST(Ota, RefusalsAndTheirWords) {
+  {
+    Rig r;  // another image while one is open
+    r.begin();
+    r.sink.take();
+    const auto other = image(5000, 99);
+    r.ota.fwBegin(r.beginFor(other), 9, r.now);
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Busy);
+    EXPECT_EQ(a[0].msg, "Already updating");
+    EXPECT_EQ(r.ota.phase(), OtaPhase::Receiving);
+  }
+  {
+    Rig r;
+    FwBegin b = r.beginFor(r.img);
+    b.shaLen = 31;
+    r.ota.fwBegin(b, 1, r.now);
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Bad);
+    EXPECT_EQ(a[0].msg, "Bad update request");
+  }
+  {
+    Rig r;
+    r.img = image(r.hal.slotSize + 1);
+    r.begin();
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Bad);
+    EXPECT_EQ(a[0].msg, "Image too big");
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
+  {
+    Rig r;
+    r.hal.beginResult = OtaResult::Unsupported;
+    r.begin();
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Bad);
+    EXPECT_EQ(a[0].msg, "This device can't update itself");
+  }
+}
+
+TEST(Ota, StopAndCancel) {
+  {
+    Rig r;  // begin size 0 stops
+    r.begin();
+    r.chunk(0);
+    r.ota.tick(r.now);
+    r.sink.take();
+    FwBegin stop;
+    r.ota.fwBegin(stop, 77, r.now);
+    auto a = r.sink.take();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].st, FwStatus::Stopped);
+    EXPECT_EQ(a[0].re, 77u);
+    EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Stopped);
+    EXPECT_EQ(r.hal.aborts, 1);
+    r.ota.fwBegin(stop, 78, r.now);  // nothing open: still stopped
+    EXPECT_EQ(r.sink.take()[0].st, FwStatus::Stopped);
+  }
+  {
+    Rig r;  // Back on the device
+    r.begin();
+    r.chunk(0);
+    r.ota.tick(r.now);
+    r.sink.take();
+    r.ota.cancel(r.now);
+    auto a = r.sink.take();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].st, FwStatus::Stopped);
+    EXPECT_EQ(a[0].next, 2048u);
+    EXPECT_EQ(a[0].re, 0u);
+    EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Cancelled);
+    EXPECT_FALSE(r.hal.bulkOn);
+    EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
+}
+
+// ---- the link ------------------------------------------------------------------------------------
+
+namespace {
+
+class FakePort : public LinkPort {
+ public:
+  std::vector<uint8_t> rx;
+  std::vector<std::vector<uint8_t>> out;
+  size_t read(uint8_t* buf, const size_t cap) override {
+    if (rx.empty()) return 0;
+    const size_t n = std::min(cap, rx.size());
+    memcpy(buf, rx.data(), n);
+    rx.erase(rx.begin(), rx.begin() + n);
+    return n;
+  }
+  void write(const uint8_t* data, const size_t len) override { out.emplace_back(data, data + len); }
+  bool messageFramed() const override { return true; }  // whole envelopes: easy to look at
+};
+
+class Recorder : public FwHandler {
+ public:
+  std::vector<FwBegin> begins;
+  std::vector<std::vector<uint8_t>> chunks;
+  std::vector<uint32_t> offs;
+  std::vector<uint32_t> ids;
+  std::vector<bool> linked;
+  void fwBegin(const FwBegin& b, const uint32_t id, uint32_t) override {
+    begins.push_back(b);
+    ids.push_back(id);
+  }
+  void fwChunk(const uint32_t off, const uint8_t* d, const size_t n, const uint32_t id, uint32_t) override {
+    offs.push_back(off);
+    chunks.emplace_back(d, d + n);
+    ids.push_back(id);
+  }
+  void fwLinked(const bool w, uint32_t) override { linked.push_back(w); }
+};
+
+struct LinkRig {
+  FakePort port;
+  LinkConfig cfg;
+  std::unique_ptr<Link> link;
+  Recorder rec;
+  uint32_t now = 1000;
+  explicit LinkRig(const bool ota = true) {
+    cfg.ota = ota;
+    link = std::make_unique<Link>(port, cfg);
+    link->setFwHandler(&rec);
+  }
+  void deliver(const char* path) {
+    const auto env = unhex(vec(path).hex);
+    port.rx = env;
+    link->tick(now);
+  }
+  void up() {
+    link->tick(now);
+    deliver("base/welcome");
+    ASSERT_EQ(link->state(), LinkState::Linked);
+    port.out.clear();
+  }
+};
+
+}  // namespace
+
+TEST(OtaLink, HelloClaimsTheFeatureAndTheExtensionMinor) {
+  LinkRig r;
+  r.cfg.fwMinor = 15;
+  r.link = std::make_unique<Link>(r.port, r.cfg);
+  r.link->tick(r.now);
+  ASSERT_EQ(r.port.out.size(), 1u);
+  const auto body = bodyOf(r.port.out[0]);
+  // ... feats [focus, ack, approve, reply], ext {"fw": 15}, feats_more [ota]
+  const auto tail = unhex(
+      "088400010203"
+      "09a16266770f"
+      "0a8109");
+  ASSERT_GE(body.size(), tail.size());
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+  // caps: 9 keys (disp absent here) + ext + feats_more = map(10)
+  const auto caps = unhex("02aa");
+  EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
+
+  LinkRig off(false);
+  off.link->tick(off.now);
+  const auto plain = bodyOf(off.port.out[0]);
+  EXPECT_EQ(plain.back(), 0x03);  // ends with feats: no ext, no feats_more
+}
+
+TEST(OtaLink, BeginAndChunkVectorsReachTheHandler) {
+  LinkRig r;
+  r.up();
+  ASSERT_EQ(r.rec.linked.size(), 1u);
+  EXPECT_TRUE(r.rec.linked[0]);
+  r.deliver("ext/fw/fw_begin");
+  ASSERT_EQ(r.rec.begins.size(), 1u);
+  const FwBegin& b = r.rec.begins[0];
+  EXPECT_EQ(b.size, 1388032u);
+  EXPECT_EQ(b.shaLen, 32u);
+  EXPECT_EQ(hexOf(b.sha, 32), "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08");
+  EXPECT_STREQ(b.ver, "819843e");
+  EXPECT_FALSE(b.hasPatch);
+  EXPECT_EQ(r.rec.ids[0], 30u);
+
+  r.deliver("ext/fw/fw_begin_patch");
+  ASSERT_EQ(r.rec.begins.size(), 2u);
+  const FwBegin& p = r.rec.begins[1];
+  EXPECT_TRUE(p.hasPatch);
+  EXPECT_EQ(p.size, 1314816u);
+  EXPECT_EQ(p.patch.psize, 35411u);
+  EXPECT_EQ(p.patch.bsize, 1314816u);
+  EXPECT_EQ(p.patch.baseLen, 32u);
+  EXPECT_EQ(hexOf(p.patch.base, 32), "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae");
+
+  r.deliver("ext/fw/fw_chunk");
+  ASSERT_EQ(r.rec.chunks.size(), 1u);
+  EXPECT_EQ(r.rec.offs[0], 4096u);
+  EXPECT_EQ(r.rec.chunks[0], unhex("e903021000000000"));
+  EXPECT_EQ(r.rec.ids.back(), 31u);
+  EXPECT_TRUE(r.port.out.empty());  // the link itself answers nothing
+}
+
+TEST(OtaLink, NothingReachesTheHandlerBeforeAWelcome) {
+  LinkRig r;
+  r.link->tick(r.now);
+  r.deliver("ext/fw/fw_begin");
+  EXPECT_TRUE(r.rec.begins.empty());
+}
+
+TEST(OtaLink, AcksEncodeLikeTheVectors) {
+  LinkRig r;
+  r.up();
+  ASSERT_TRUE(r.link->sendFwAck(FwStatus::Go, 6144, nullptr, 31));
+  uint64_t type = 0, re = 0;
+  EXPECT_EQ(bodyOf(r.port.out[0], &type, &re), bodyOf(unhex(vec("ext/fw/fw_ack_go").hex)));
+  EXPECT_EQ(type, 26u);
+  EXPECT_EQ(re, 31u);
+  ASSERT_TRUE(r.link->sendFwAck(FwStatus::Bad, 1388032, "Signature not trusted", 35));
+  EXPECT_EQ(bodyOf(r.port.out[1]), bodyOf(unhex(vec("ext/fw/fw_ack_bad").hex)));
+  // Not linked: not sent.
+  LinkRig down;
+  EXPECT_FALSE(down.link->sendFwAck(FwStatus::Go, 0, nullptr, 0));
+}
+
+TEST(OtaLink, LosingTheLinkTellsTheHandler) {
+  LinkRig r;
+  r.up();
+  r.link->reset();
+  ASSERT_EQ(r.rec.linked.size(), 2u);
+  EXPECT_FALSE(r.rec.linked[1]);
+}
+
+TEST(OtaLink, TheEngineBehindALinkUpdatesEndToEnd) {
+  // The engine as the handler, acks back through the link.
+  struct LinkSink : FwAckSink {
+    Link* link = nullptr;
+    void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) override {
+      link->sendFwAck(st, next, msg, re);
+    }
+  } sink;
+  FakeHal hal;
+  Ota ota(hal, sink);
+  FakePort port;
+  LinkConfig cfg;
+  cfg.ota = true;
+  Link link(port, cfg);
+  sink.link = &link;
+  link.setFwHandler(&ota);
+  uint32_t now = 1000;
+  link.tick(now);
+  port.rx = unhex(vec("base/welcome").hex);
+  link.tick(now);
+  ASSERT_EQ(link.state(), LinkState::Linked);
+  port.out.clear();
+
+  const auto img = image(5000);
+  uint8_t sha[32];
+  Sha256::digest(img.data(), img.size(), sha);
+  const auto send = [&](const uint8_t type, const uint32_t id, const std::function<void(CborWriter&)>& body) {
+    std::vector<uint8_t> buf(4200);
+    CborWriter w(buf.data(), buf.size());
+    w.map(3);
+    w.uint(0);
+    w.uint(type);
+    w.uint(1);
+    w.uint(id);
+    w.uint(3);
+    body(w);
+    ASSERT_TRUE(w.ok());
+    buf.resize(w.size());
+    port.rx = buf;
+    link.tick(now);
+    ota.tick(now);
+  };
+  send(24, 50, [&](CborWriter& w) {
+    w.map(3);
+    w.uint(0);
+    w.uint(img.size());
+    w.uint(1);
+    w.bytes(sha, 32);
+    w.uint(2);
+    w.text("9.9.9");
+  });
+  for (uint32_t off = 0; off < img.size(); off += 2048) {
+    send(25, 51 + off / 2048, [&](CborWriter& w) {
+      w.map(2);
+      w.uint(0);
+      w.uint(off);
+      w.uint(1);
+      w.bytes(img.data() + off, std::min<size_t>(2048, img.size() - off));
+    });
+  }
+  ASSERT_EQ(port.out.size(), 4u);  // go 0, go 2048, go 4096, done 5000
+  uint64_t type = 0, re = 0;
+  const auto last = bodyOf(port.out[3], &type, &re);
+  EXPECT_EQ(type, 26u);
+  EXPECT_EQ(re, 53u);
+  EXPECT_EQ(last, unhex("a2000101191388"));  // {st done, next 5000}
+  EXPECT_EQ(hal.slot, img);
+  EXPECT_EQ(ota.phase(), OtaPhase::Restart);
+}

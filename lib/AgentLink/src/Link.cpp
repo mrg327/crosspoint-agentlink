@@ -15,6 +15,10 @@ constexpr size_t PAYLOAD_CAP = 512;
 constexpr uint8_t MT_KB_START = 20;
 constexpr uint8_t MT_KB_STROKE = 21;
 constexpr uint8_t MT_KB_CANDS = 22;
+// protocol/ext/fw.cddl.
+constexpr uint8_t MT_FW_BEGIN = 24;
+constexpr uint8_t MT_FW_CHUNK = 25;
+constexpr uint8_t MT_FW_ACK = 26;
 
 // Presence bits for a session delta.
 enum : uint16_t {
@@ -144,6 +148,7 @@ void Link::reset() {
   kbSid = 0;
   kbCandsN = 0;
   kbLineText[0] = '\0';
+  if (fwHandler) fwHandler->fwLinked(false, now);
   changed();
 }
 
@@ -187,6 +192,7 @@ void Link::tick(const uint32_t nowMs) {
     if (lost) {
       linkState = LinkState::Searching;
       helloSent = false;
+      if (fwHandler) fwHandler->fwLinked(false, now);
       changed();
     }
   }
@@ -249,7 +255,7 @@ void Link::sendHello() {
   w.uint(3);
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
-  w.map(cfg.dispW ? 9 : 8);
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 2 : 0));
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -285,6 +291,17 @@ void Link::sendHello() {
   w.uint(AL_FEATURE_APPROVE);
   w.uint(AL_FEATURE_REPLY);
   if (cfg.keys) w.uint(AL_FEATURE_KEYS);  // 8: inside feats' 0..8, gated by proto >= 0.7 (we say 0.27)
+  if (cfg.ota) {
+    // ext {fw: minor}: the fw extension this device speaks (15 whole images, 21 patches too); the
+    // flag itself is 9, so it goes in feats_more (PROTO-13b), which a daemon from 0.26 gates on.
+    w.uint(9);
+    w.map(1);
+    w.text("fw");
+    w.uint(cfg.fwMinor);
+    w.uint(10);
+    w.array(1);
+    w.uint(AL_FEATURE_OTA);
+  }
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
@@ -560,6 +577,7 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
         det = Detail{};
         detailCmdId = 0;
         ++welcomes;
+        if (fwHandler) fwHandler->fwLinked(true, now);
         changed();
       }
       break;
@@ -649,9 +667,125 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     case AL_MT_PING:
       sendPong(small(id));
       break;
+    case MT_FW_BEGIN:
+      if (fwHandler && linkState == LinkState::Linked) decodeFwBegin(body, bodyLen, small(id));
+      break;
+    case MT_FW_CHUNK:
+      if (fwHandler && linkState == LinkState::Linked) decodeFwChunk(body, bodyLen, small(id));
+      break;
     default:
       break;  // types this device does not use (extensions, logs, batt)
   }
+}
+
+bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) {
+  if (linkState != LinkState::Linked) return false;
+  uint8_t body[OTA_MSG_MAX + 24];
+  CborWriter w(body, sizeof(body));
+  const bool hasMsg = msg && msg[0];
+  w.map(hasMsg ? 3 : 2);
+  w.uint(0);
+  w.uint(static_cast<uint8_t>(st));
+  w.uint(1);
+  w.uint(next);
+  if (hasMsg) {
+    w.uint(2);
+    w.text(msg, strnlen(msg, OTA_MSG_MAX));
+  }
+  if (!w.ok()) return false;
+  uint32_t id = 0;
+  return sendEnvelope(MT_FW_ACK, body, w.size(), re, id);
+}
+
+void Link::decodeFwBegin(const uint8_t* body, const size_t len, const uint32_t id) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return;
+  FwBegin b;
+  bool sawSize = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return;
+    bool ok;
+    switch (key) {
+      case 0: {
+        uint64_t v;
+        ok = r.readUint(v) && v <= 0xFFFFFFFFull;
+        b.size = static_cast<uint32_t>(v);
+        sawSize = ok;
+        break;
+      }
+      case 1: {
+        const uint8_t* p;
+        size_t plen;
+        ok = r.readBytes(p, plen);
+        if (ok) {
+          b.shaLen = plen;
+          memcpy(b.sha, p, plen < sizeof(b.sha) ? plen : sizeof(b.sha));
+        }
+        break;
+      }
+      case 2:
+        ok = readTextInto(r, b.ver, sizeof(b.ver));
+        break;
+      case 3: {
+        size_t fields;
+        ok = r.readMap(fields);
+        b.hasPatch = ok;
+        for (size_t f = 0; ok && f < fields; ++f) {
+          uint64_t fk, v;
+          ok = r.readUint(fk);
+          if (!ok) break;
+          if (fk == 0 || fk == 2) {
+            ok = r.readUint(v) && v <= 0xFFFFFFFFull;
+            (fk == 0 ? b.patch.psize : b.patch.bsize) = static_cast<uint32_t>(v);
+          } else if (fk == 1) {
+            const uint8_t* p;
+            size_t plen;
+            ok = r.readBytes(p, plen);
+            if (ok) {
+              b.patch.baseLen = plen;
+              memcpy(b.patch.base, p, plen < sizeof(b.patch.base) ? plen : sizeof(b.patch.base));
+            }
+          } else {
+            ok = r.skip();
+          }
+        }
+        break;
+      }
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return;
+  }
+  if (sawSize) fwHandler->fwBegin(b, id, now);
+}
+
+void Link::decodeFwChunk(const uint8_t* body, const size_t len, const uint32_t id) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return;
+  uint32_t off = 0;
+  const uint8_t* data = nullptr;
+  size_t dataLen = 0;
+  bool sawOff = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return;
+    if (key == 0) {
+      uint64_t v;
+      if (!r.readUint(v) || v > 0xFFFFFFFFull) return;
+      off = static_cast<uint32_t>(v);
+      sawOff = true;
+    } else if (key == 1) {
+      if (!r.readBytes(data, dataLen)) return;
+    } else if (!r.skip()) {
+      return;
+    }
+  }
+  // data is at most 2048 bytes (ext/fw.cddl); a longer one is not a chunk this device takes.
+  if (!sawOff || !data || dataLen > OTA_CHUNK_MAX) return;
+  fwHandler->fwChunk(off, data, dataLen, id, now);
 }
 
 bool Link::decodeWelcome(const uint8_t* body, const size_t len) {

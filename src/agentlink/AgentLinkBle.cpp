@@ -27,8 +27,9 @@ constexpr const char* TX_UUID = "a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1";
 // 247 + 4 (L2CAP) = 251: one ATT packet per long link-layer packet (the StopWatch's choice).
 constexpr uint16_t PREFERRED_MTU = 247;
 constexpr uint16_t DATA_LEN_OCTETS = 251;
-// Received whole messages wait here for the main loop: two snapshots' worth.
-constexpr size_t RING_BYTES = 8192;
+// Received whole messages wait here for the main loop (PSRAM): two snapshots' worth, or the four
+// 2 KB chunks a firmware update keeps in flight with room to spare while a flash write blocks.
+constexpr size_t RING_BYTES = 12288;
 // Advertising: every 100-150 ms for 30 s after a start or a disconnect, so a daemon finds the
 // reader at once; then every 1-1.5 s (0.625 ms units).
 constexpr uint32_t FAST_ADV_MS = 30000;

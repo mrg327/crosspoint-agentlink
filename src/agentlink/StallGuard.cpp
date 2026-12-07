@@ -38,7 +38,7 @@ void check(void*) {
   tripped = true;
   LOG_ERR("STALL", "main loop silent %u ms, render %s %u ms, render lock: %s", static_cast<unsigned>(silent),
           since ? "running" : "idle", static_cast<unsigned>(rendering), RenderLock::holderName());
-#if CONFIG_IDF_TARGET_ARCH_XTENSA  // the C3 (RISC-V) build has no all-task backtrace
+#if CONFIG_IDF_TARGET_ARCH_XTENSA     // the C3 (RISC-V) build has no all-task backtrace
   esp_backtrace_print_all_tasks(16);  // to the ROM console: the stuck task's frames for addr2line
 #endif
   esp_system_abort(silent >= STALL_MS ? "stall: main loop blocked" : "stall: render never finished");

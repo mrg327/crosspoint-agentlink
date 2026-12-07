@@ -8,6 +8,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <Preferences.h>
+#include <esp_app_desc.h>
 #include <esp_mac.h>
 
 #include <atomic>
@@ -22,6 +23,9 @@
 
 #include "../../lib/BlePageTurner/src/RadioPolicy.h"
 #include "AgentLinkBle.h"
+#endif
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+#include "AgentLinkOta.h"
 #endif
 
 #ifndef CROSSPOINT_AGENTLINK_TRANSPORT
@@ -179,6 +183,9 @@ void freeLink(const char* why) {
   const Transport via = bundle->via;
   bundle.reset();
   waiting.store(0);
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  agentlinkota::engine().fwLinked(false, millis());  // a transfer waits 30 s for the next link
+#endif
   LOG_INF("ALINK", "%s: link freed", why);
   LOG_INF("ALINK", "link down transport %s (%s)", agentlink::transportName(via), why);
 }
@@ -186,7 +193,13 @@ void freeLink(const char* why) {
 agentlink::LinkConfig makeConfig() {
   agentlink::LinkConfig cfg;
   cfg.board = BoardConfig::ACTIVE.name;
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  // The version embedded in the running image, exactly: core compares it with an image's own to
+  // tell an update from a rollback (agentlinkota, the app description).
+  cfg.fw = esp_app_get_description()->version;
+#else
   cfg.fw = CROSSPOINT_VERSION;
+#endif
   // uid: the factory MAC (6 bytes) then two zero bytes; status shows it as hex. The same on USB and
   // BLE, so the daemon sees one device whichever transport it uses.
   uint8_t mac[6] = {};
@@ -198,6 +211,10 @@ agentlink::LinkConfig makeConfig() {
   cfg.touch = BoardConfig::hasTouch();
   cfg.keys = cfg.touch;  // the tap keyboard needs the touch screen
   cfg.battery = true;
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  cfg.ota = true;
+  cfg.fwMinor = 15;  // whole images (ext/fw.cddl as of proto 0.15)
+#endif
   return cfg;
 }
 
@@ -211,6 +228,9 @@ void allocLink(const Transport via) {
     return;
   }
   allocFailed = false;
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  bundle->link.setFwHandler(&agentlinkota::engine());
+#endif
   const auto heap = HalMemory::getInternalHeap();
   if (via == Transport::Usb) {
     LOG_INF("ALINK", "USB up: link %u bytes, heap free %zu, largest %zu", static_cast<unsigned>(sizeof(Bundle)),
@@ -311,10 +331,18 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 #endif
 
   if (want == Transport::Usb && !bundle) allocLink(Transport::Usb);
-  if (!bundle) return false;
+  if (!bundle) {
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+    agentlinkota::tick();  // the timeout runs without a link too
+#endif
+    return false;
+  }
 
   if (bundle->via == Transport::Usb) bundle->link.setLineHandler(lineFn, lineCtx);
   bundle->link.tick(millis());
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  agentlinkota::tick();
+#endif
   const size_t n = bundle->link.model().waitingCount();
   waiting.store(static_cast<uint8_t>(n > 255 ? 255 : n));
   if (bundle->link.hostName()[0]) snprintf(lastHost, sizeof(lastHost), "%s", bundle->link.hostName());

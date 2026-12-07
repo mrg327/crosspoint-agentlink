@@ -5,6 +5,7 @@
 
 #include "AgentLink/Frame.h"
 #include "AgentLink/Model.h"
+#include "AgentLink/Ota.h"
 
 // One AgentLink link over a byte stream (USB serial) or a message port (BLE): handshake, liveness,
 // the session model and the device's commands. Single-threaded: call everything from one task.
@@ -86,6 +87,10 @@ struct LinkConfig {
   bool touch = false;
   bool battery = true;
   bool keys = false;  // the KEYS keyboard (feature_keys): a touch screen draws one
+  // Firmware updates (feature_ota, ext/fw.cddl): claimed in feats_more, with the fw extension's
+  // minor in caps.ext (15: whole images; 21: patches too).
+  bool ota = false;
+  uint8_t fwMinor = 15;
 };
 
 enum class LinkState : uint8_t { Searching, Linked };
@@ -223,6 +228,12 @@ class Link {
 
   static uint32_t ruleHash(const char* rule, uint8_t scope, bool wide);
 
+  // Firmware update (ext/fw.cddl): fw_begin and fw_chunk go to `handler` (none: ignored), and so do
+  // the welcome and the link's loss. Kept across reset().
+  void setFwHandler(FwHandler* handler) { fwHandler = handler; }
+  // fw_ack; false when not linked or not sent.
+  bool sendFwAck(FwStatus st, uint32_t next, const char* msg, uint32_t re);
+
  private:
   static void onFrame(const uint8_t* payload, size_t len, void* ctx);
   static void onLine(const char* line, size_t len, void* ctx);
@@ -245,6 +256,8 @@ class Link {
   bool decodeDetail(const uint8_t* body, size_t len);
   bool decodeResult(const uint8_t* body, size_t len, uint32_t re);
   bool decodeKbCands(const uint8_t* body, size_t len);
+  void decodeFwBegin(const uint8_t* body, size_t len, uint32_t id);
+  void decodeFwChunk(const uint8_t* body, size_t len, uint32_t id);
   // Asks for the last message from det.len (a first ask or a resume).
   void askLastMessage();
   uint32_t sendKbCmd(uint8_t op, int64_t arg, uint32_t holdMs);
@@ -261,6 +274,7 @@ class Link {
   uint32_t kbCandsN = 0;
   KbCands kbRing[KB_CANDS_RING];
   char kbLineText[KB_LINE_MAX + 1] = {};  // only the latest kb_cands' line is kept
+  FwHandler* fwHandler = nullptr;
 
   uint8_t chunkBuf[MAX_CHUNK];
   char lineBuf[256];
