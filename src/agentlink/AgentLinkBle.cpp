@@ -638,11 +638,23 @@ Pairing pairing() {
   return p;
 }
 
-void openPairWindow() {
+namespace {
+void stretchWindow() {
   uint32_t until = millis() + PAIR_WINDOW_MS;
   if (until == 0) until = 1;
   windowUntil.store(until);
-  LOG_INF("ALINK", "pair window open %u s: a bonded PC may pair again", PAIR_WINDOW_MS / 1000);
+}
+}  // namespace
+
+void openPairWindow(const char* why) {
+  stretchWindow();
+  LOG_INF("ALINK", "pair window open %u s (%s): a bonded PC may pair again", PAIR_WINDOW_MS / 1000, why);
+}
+
+void holdPairWindow(const char* why) {
+  const bool wasOpen = windowOpen();
+  stretchWindow();
+  if (!wasOpen) LOG_INF("ALINK", "pair window open (%s): a bonded PC may pair again", why);
 }
 
 bool pairWindowOpen() { return windowOpen(); }

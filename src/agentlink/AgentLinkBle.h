@@ -49,8 +49,11 @@ Pairing pairing();
 void cancelPairing();
 // For 2 min a PC the reader holds a bond for may pair again (a new passkey replaces the bond).
 // Outside it such a pairing is refused at once and the bond kept: only a PC with no bond here gets
-// the passkey screen without it (CMD:ALINK PAIR).
-void openPairWindow();
+// the passkey screen without it. Opened by CMD:ALINK PAIR and the Bluetooth tile; `why` is logged.
+void openPairWindow(const char* why);
+// The same, quietly, called on every pass while the Agents screen waits for the PC: the window lasts
+// as long as the screen plus 2 min. Logs only when the window was closed.
+void holdPairWindow(const char* why);
 bool pairWindowOpen();
 // Forgets the bond of the last paired PC (test hook).
 bool forgetPeer();

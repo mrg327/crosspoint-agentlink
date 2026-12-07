@@ -23,6 +23,7 @@
 
 #include "../../lib/BlePageTurner/src/RadioPolicy.h"
 #include "AgentLinkBle.h"
+#include "CrossPointSettings.h"
 #endif
 #if defined(CROSSPOINT_AGENTLINK_OTA)
 #include "AgentLinkOta.h"
@@ -92,6 +93,9 @@ agentlink::UsbFallback usbFallback;
 // equal to it removes the key.
 constexpr const char* PREFS_NAMESPACE = "alink";
 constexpr const char* PREFS_MODE = "mode";
+// Set once the Bluetooth switch was turned on for the update that made it the master switch
+// (migrateBluetooth): a later choice of off is the user's and sticks.
+constexpr const char* PREFS_BT_MIGRATED = "btmaster";
 char lastHost[33] = {};
 
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -102,6 +106,7 @@ std::atomic<bool> turnerWants{false};
 std::atomic<bool> bleOwned{false};
 unsigned long bleRetryAt = 0;
 bool bleRetryArmed = false;
+bool bluetoothWasOff = false;  // the switch at the last tick, for its log line
 
 bool pageTurnerBusy() {
   const bleturner::Status st = bleturner::status();
@@ -290,6 +295,13 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
       usbFallback.update(now, currentMode == TransportMode::Auto, in.usbHost, onUsb,
                          onUsb && bundle->link.state() == agentlink::LinkState::Linked, agentlinkble::connected());
   in.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+  // The Bluetooth switch (the panel's tile, SETTINGS.ble.enabled) is the radio's master switch in
+  // this build: off, neither agentlink nor the page turner may have it.
+  in.bluetoothOff = SETTINGS.ble.enabled == 0;
+  if (in.bluetoothOff != bluetoothWasOff) {
+    bluetoothWasOff = in.bluetoothOff;
+    LOG_INF("ALINK", "bluetooth %s", in.bluetoothOff ? "off: no radio, USB only" : "on");
+  }
   const bool turnerBusy = pageTurnerBusy();
   // A start still in flight asks again on each of its waits; an old request goes once it is done.
   if (!turnerBusy) turnerWants.store(false);
@@ -319,7 +331,11 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 
 #if defined(CROSSPOINT_AGENTLINK_BLE)
   if (want != Transport::Ble) {
-    stopBle(in.wifiOn ? "wifi" : in.pageTurner ? "page turner" : want == Transport::Usb ? "usb" : "off");
+    stopBle(in.bluetoothOff          ? "bluetooth off"
+            : in.wifiOn              ? "wifi"
+            : in.pageTurner          ? "page turner"
+            : want == Transport::Usb ? "usb"
+                                     : "off");
   } else if (!agentlinkble::running()) {
     startBle(now);
   }
@@ -464,12 +480,55 @@ bool forgetPeer() {
 #endif
 }
 
-bool openPairWindow() {
+bool openPairWindow(const char* why) {
 #if defined(CROSSPOINT_AGENTLINK_BLE)
-  agentlinkble::openPairWindow();
+  agentlinkble::openPairWindow(why);
   return true;
 #else
+  (void)why;
   return false;
+#endif
+}
+
+void yieldRadio() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  turnerWants.store(true);  // kept until the page turner's start is done (tick)
+  if (bundle && bundle->via == Transport::Ble) freeLink("page turner");
+  stopBle("page turner");
+#endif
+}
+
+void holdPairWindow() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  agentlinkble::holdPairWindow("Agents screen waits for the PC");
+#endif
+}
+
+void bluetoothSwitched(const bool on) {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  // Turning it on is the user asking for the link: a PC that lost its bond may pair again.
+  if (on) agentlinkble::openPairWindow("bluetooth on");
+#else
+  (void)on;
+#endif
+}
+
+void migrateBluetooth() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
+  if (!prefs.getBool(PREFS_BT_MIGRATED, false)) {
+    // Before the switch covered agentlink, its 0 (the page turner's default) left the link on; once.
+    if (SETTINGS.ble.enabled == 0) {
+      SETTINGS.ble.enabled = 1;
+      SETTINGS.saveToFile();
+      LOG_INF("ALINK", "bluetooth switch on (once, for the agentlink BLE link)");
+    }
+    prefs.putBool(PREFS_BT_MIGRATED, true);
+  }
+  prefs.end();
+  bluetoothWasOff = SETTINGS.ble.enabled == 0;
+  if (bluetoothWasOff) LOG_INF("ALINK", "bluetooth off (saved): no radio, USB only");
 #endif
 }
 

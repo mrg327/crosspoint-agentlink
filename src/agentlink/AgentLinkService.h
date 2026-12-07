@@ -56,6 +56,9 @@ void setTyping(bool on);
 // The page turner's start task, right before its stack comes up: asks agentlink BLE to give the
 // radio back. True once it has (or never had it).
 bool releaseRadio();
+// Main loop, right before a page turner start on the main loop itself (its settings screen): stops
+// agentlink BLE now, since releaseRadio() would wait for a main loop pass that cannot come.
+void yieldRadio();
 
 struct Pairing {
   bool active = false;
@@ -69,7 +72,19 @@ void cancelPairing();
 // Forgets the last paired PC's bond (CMD:ALINK UNPAIR).
 bool forgetPeer();
 // Lets a PC the reader holds a bond for pair again for 2 min (CMD:ALINK PAIR); false without BLE.
-bool openPairWindow();
+bool openPairWindow(const char* why);
+// Called on every pass while the Agents screen shows no link: the window stays open as long as the
+// screen does, plus 2 min.
+void holdPairWindow();
+
+// The Bluetooth switch (SETTINGS.ble.enabled, the panel's tile) was flipped. In a BLE build it is the
+// radio's master switch: off, no agentlink BLE (tick reads it) and no page turner; on opens the pair
+// window. Nothing without BLE.
+void bluetoothSwitched(bool on);
+// Once, after the settings are loaded: an existing reader whose switch was off (the page turner's
+// default) comes up with it on, so its BLE link does not drop with the update. An NVS flag in the
+// "alink" namespace keeps a later choice of off.
+void migrateBluetooth();
 
 }  // namespace agentlinksvc
 #endif

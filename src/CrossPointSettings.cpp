@@ -317,6 +317,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   if (!bleturner::readJson(ble, doc)) {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+    ble.enabled = 1;  // no saved switch: Bluetooth's default here is on (CrossPointSettings.h)
+#endif
     needsResave = true;
   }
 

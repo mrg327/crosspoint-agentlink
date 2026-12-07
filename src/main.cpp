@@ -828,6 +828,9 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::migrateBluetooth();
+#endif
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -1255,7 +1258,7 @@ static void handleSerialLine(String& line, bool& remoteActed) {
       } else if (arg == "UNPAIR") {
         ok = agentlinksvc::forgetPeer();
       } else if (arg == "PAIR") {
-        ok = agentlinksvc::openPairWindow();
+        ok = agentlinksvc::openPairWindow("CMD:ALINK PAIR");
       } else if (arg != "STATUS") {
         ok = false;
       }
