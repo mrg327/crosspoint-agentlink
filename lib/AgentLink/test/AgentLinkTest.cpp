@@ -398,10 +398,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 27], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 28], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1b"
+      "1c"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -427,7 +427,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0885"
       "0001020308");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181b"));  // [0, 27]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181c"));  // [0, 28]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1077,16 +1077,21 @@ TEST(Keys, EncodeLikeTheVectorsAndDecodeCandidates) {
 
 namespace {
 // ext/keys/welcome_keys as a daemon with proto 0.27 sends it.
-void welcomeKeys27(Fixture& fx) {
+// welcome_keys from a daemon of proto 0.`minor` (24-255).
+void welcomeKeysAt(Fixture& fx, const uint32_t minor) {
   std::string hex = vec("ext/keys/welcome_keys").hex;
   const size_t at = hex.find("a60082000701");
   ASSERT_NE(at, std::string::npos);
-  hex.replace(at, 12, "a6008200181b01");
+  char head[16];
+  snprintf(head, sizeof(head), "a600820018%02x01", static_cast<unsigned>(minor));
+  hex.replace(at, 12, head);
   const auto f = frameOf(unhex(hex.c_str()));
   fx.link->feed(f.data(), f.size(), fx.now);
   ASSERT_TRUE(fx.link->keysOffered());
-  ASSERT_EQ(fx.link->peerMinor(), 27u);
+  ASSERT_EQ(fx.link->peerMinor(), minor);
 }
+
+void welcomeKeys27(Fixture& fx) { welcomeKeysAt(fx, 27); }
 
 // A kb_cands for keyboard `kid` with no candidates and `line`.
 void kbCandsLine(Fixture& fx, const uint32_t kid, const uint32_t seq, const std::string& line) {
@@ -1228,6 +1233,47 @@ TEST(Keys, DeleteArgFollowsTheDaemonsMinor) {
   // A re-handshake with an older daemon takes arg 1 back.
   fx.deliver("ext/keys/welcome_keys");
   EXPECT_FALSE(fx.link->kbEditing());
+}
+
+TEST(Keys, QuickReplyTilesNameTheirIndex) {
+  Fixture fx;
+  fx.linkUp();
+  welcomeKeysAt(fx, KB_REPLIES_MINOR);
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  fx.port.sent();
+  EXPECT_EQ(fx.link->kbTileCount(), 0u);
+  EXPECT_EQ(fx.link->kbReply(0), 0u);  // no list from the daemon: nothing to name
+  EXPECT_TRUE(fx.port.sent().empty());
+
+  fx.deliver("ext/keys/kb_replies");  // kid 5: yes, tests ("run the tests")
+  ASSERT_EQ(fx.link->kbTileCount(), 2u);
+  EXPECT_STREQ(fx.link->kbTile(0), "yes");
+  EXPECT_STREQ(fx.link->kbTile(1), "tests");
+  EXPECT_STREQ(fx.link->kbTile(2), "");
+  EXPECT_TRUE(fx.port.sent().empty());  // never answered
+
+  ASSERT_NE(fx.link->kbReply(1), 0u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(fx.port.sent()[0], &type), bodyOf(unhex(vec("ext/keys/cmd_kb_reply").hex)));
+  EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_CMD));
+  EXPECT_EQ(fx.link->kbReply(2), 0u);  // past the list
+
+  // A layer swap (the same kid) keeps the list; a new keyboard waits for its own.
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  EXPECT_EQ(fx.link->kbTileCount(), 2u);
+  ASSERT_NE(fx.link->kbStart(7, 3, KEYS3, 3), 0u);
+  EXPECT_EQ(fx.link->kbTileCount(), 0u);
+  fx.deliver("ext/keys/kb_replies");  // kid 5: not this keyboard's
+  EXPECT_EQ(fx.link->kbTileCount(), 0u);
+
+  // Closing the keyboard drops it.
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  fx.deliver("ext/keys/kb_replies");
+  ASSERT_EQ(fx.link->kbTileCount(), 2u);
+  fx.link->kbEnd(false);
+  EXPECT_EQ(fx.link->kbTileCount(), 0u);
+  fx.deliver("ext/keys/kb_replies");  // none open
+  EXPECT_EQ(fx.link->kbTileCount(), 0u);
 }
 
 TEST(Keys, BackspaceTapIsACharacterAndAHoldTheWord) {

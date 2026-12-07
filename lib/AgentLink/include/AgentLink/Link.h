@@ -12,7 +12,7 @@
 namespace agentlink {
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 27;
+constexpr uint32_t PROTO_MINOR = 28;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -53,6 +53,12 @@ constexpr uint32_t KB_EDIT_MINOR = 27;
 constexpr size_t KB_LINE_MAX = 120;  // kb_cands.line: the composition's last ≤ 120 bytes
 // Backspace held this long erases the whole word; a shorter tap one character.
 constexpr uint32_t KB_DEL_WORD_MS = 600;
+// Proto 0.28 (core PROTOCOL.md §6a, Quick replies): kb_replies after the kb_start that opens a
+// keyboard, and cmd kb_reply naming one of its tiles. The daemon sends the list only to a device
+// this new, and the device sends kb_reply only once it has one.
+constexpr uint32_t KB_REPLIES_MINOR = 28;
+constexpr size_t KB_MAX_TILES = 8;
+constexpr size_t KB_TILE_ID_MAX = 12;  // kb_tile.g: the glyph id, also the word under it
 
 // What kb_del erases.
 enum class KbDel : uint8_t { Char, Word };
@@ -228,6 +234,12 @@ class Link {
   // The composed text from the latest kb_cands when it carried `line` (its last ≤ KB_LINE_MAX
   // bytes); nullptr when the latest had none (a daemon below 0.27) or none came yet.
   const char* kbLine() const;
+  // Quick-reply tiles of the open keyboard (proto 0.28): their glyph ids, in drawing order. The
+  // device keeps only the ids; the daemon keeps the text a tile puts into the line.
+  uint8_t kbTileCount() const { return kbTilesN; }
+  const char* kbTile(const uint8_t index) const { return index < kbTilesN ? kbTileIds[index] : ""; }
+  // cmd kb_reply: tile `index` into the line (0, not sent, for a tile the daemon did not send).
+  uint32_t kbReply(uint8_t index);
 
   static uint32_t ruleHash(const char* rule, uint8_t scope, bool wide);
 
@@ -259,6 +271,7 @@ class Link {
   bool decodeDetail(const uint8_t* body, size_t len);
   bool decodeResult(const uint8_t* body, size_t len, uint32_t re);
   bool decodeKbCands(const uint8_t* body, size_t len);
+  bool decodeKbReplies(const uint8_t* body, size_t len);
   void decodeFwBegin(const uint8_t* body, size_t len, uint32_t id);
   void decodeFwChunk(const uint8_t* body, size_t len, uint32_t id);
   // Asks for the last message from det.len (a first ask or a resume).
@@ -277,6 +290,8 @@ class Link {
   uint32_t kbCandsN = 0;
   KbCands kbRing[KB_CANDS_RING];
   char kbLineText[KB_LINE_MAX + 1] = {};  // only the latest kb_cands' line is kept
+  uint8_t kbTilesN = 0;
+  char kbTileIds[KB_MAX_TILES][KB_TILE_ID_MAX + 1] = {};  // 104 B: the open keyboard's tiles
   FwHandler* fwHandler = nullptr;
 
   uint8_t chunkBuf[MAX_CHUNK];

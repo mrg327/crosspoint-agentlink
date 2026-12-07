@@ -14,6 +14,7 @@ constexpr uint64_t K_T = 0, K_ID = 1, K_RE = 2, K_BODY = 3;
 constexpr uint8_t MT_KB_START = 20;
 constexpr uint8_t MT_KB_STROKE = 21;
 constexpr uint8_t MT_KB_CANDS = 22;
+constexpr uint8_t MT_KB_REPLIES = 32;  // proto 0.28
 // protocol/ext/fw.cddl.
 constexpr uint8_t MT_FW_BEGIN = 24;
 constexpr uint8_t MT_FW_CHUNK = 25;
@@ -147,6 +148,7 @@ void Link::reset() {
   kbSid = 0;
   kbCandsN = 0;
   kbLineText[0] = '\0';
+  kbTilesN = 0;
   if (fwHandler) fwHandler->fwLinked(false, now);
   changed();
 }
@@ -454,7 +456,10 @@ uint32_t Link::kbStart(const uint32_t kid, const uint32_t sid, const KeyRect* ke
   if (!w.ok()) return 0;
   uint32_t id = 0;
   if (!sendEnvelope(MT_KB_START, body, w.size(), 0, id)) return 0;
-  if (kbOpenKid != kid || kbSid != sid) kbCandsN = 0;
+  if (kbOpenKid != kid || kbSid != sid) {
+    kbCandsN = 0;
+    kbTilesN = 0;  // a new keyboard: its own list follows
+  }
   kbOpenKid = kid;
   kbSid = sid;
   return id;
@@ -508,7 +513,14 @@ uint32_t Link::kbEnd(const bool erase) {
   const uint32_t id = sendKbCmd(AL_CMD_OP_KB_END, erase ? 1 : 0, 0);
   kbOpenKid = 0;
   kbSid = 0;
+  kbTilesN = 0;
   return id;
+}
+
+uint32_t Link::kbReply(const uint8_t index) {
+  // Only a tile the daemon sent: an older daemon sends none and does not know the op.
+  if (index >= kbTilesN) return 0;
+  return sendKbCmd(AL_CMD_OP_KB_REPLY, index, 0);
 }
 
 const KbCands* Link::kbCands(const uint32_t index) const {
@@ -645,6 +657,9 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       break;
     case MT_KB_CANDS:
       decodeKbCands(body, bodyLen);  // the keyboard screen polls kbCandsReceived(): no version bump
+      break;
+    case MT_KB_REPLIES:
+      decodeKbReplies(body, bodyLen);  // the keyboard screen polls kbTileCount(): no version bump
       break;
     case AL_MT_CFG: {
       CborReader b(body, bodyLen);
@@ -1245,6 +1260,45 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
   kbRing[kbCandsN % KB_CANDS_RING] = c;
   ++kbCandsN;
   if (c.hasLine) memcpy(kbLineText, line, sizeof(kbLineText));
+  return true;
+}
+
+bool Link::decodeKbReplies(const uint8_t* body, const size_t len) {
+  if (kbOpenKid == 0) return false;
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  uint32_t kid = 0;
+  uint8_t count = 0;
+  char ids[KB_MAX_TILES][KB_TILE_ID_MAX + 1] = {};
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    if (key == 0) {
+      ok = readSmall(r, kid);
+    } else if (key == 1) {
+      size_t tiles;
+      ok = r.readArray(tiles);
+      for (size_t t = 0; ok && t < tiles; ++t) {
+        size_t fields;
+        ok = r.readMap(fields);
+        char g[KB_TILE_ID_MAX + 1] = {};
+        for (size_t f = 0; ok && f < fields; ++f) {
+          uint64_t fk;
+          ok = r.readUint(fk) && (fk == 0 ? readTextInto(r, g, sizeof(g)) : r.skip());
+        }
+        // A tile past the device's eight, or without an id, is not drawn, so never named.
+        if (ok && g[0] != '\0' && count < KB_MAX_TILES) memcpy(ids[count++], g, sizeof(g));
+      }
+    } else {
+      ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (kid != kbOpenKid) return false;
+  memcpy(kbTileIds, ids, sizeof(kbTileIds));
+  kbTilesN = count;
   return true;
 }
 

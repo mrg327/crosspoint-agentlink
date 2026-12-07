@@ -172,6 +172,7 @@ typedef enum {
   AL_CMD_OP_ANSWER = 19,
   AL_CMD_OP_POINTER = 20,
   AL_CMD_OP_GRAPH = 21,
+  AL_CMD_OP_KB_REPLY = 32,
 } al_cmd_op_t;
 
 /** CDDL `scroll_unit` (base). */
