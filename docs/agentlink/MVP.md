@@ -82,7 +82,8 @@ the StopWatch repo's `agentlinkd` from its branch `feat/core-usb` instead: it cl
 leaves the reader to core. While the
 daemon holds the port, a serial monitor cannot; close one to use the other. The keyboard's line,
 character delete and batched taps need core at `e9b4fe9` (proto 0.27) or later; an older daemon
-gets the pre-0.27 keyboard.
+gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (issue
+20261207-82c5); an older one draws no tiles key.
 
 ## What works
 
@@ -90,12 +91,14 @@ gets the pre-0.27 keyboard.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 27]`, class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 28]`, class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
   `kb_send` result and one `kb_cands` for queued strokes only to a device whose minor is ≥ 27
-  (`KEYS_EDIT_MINOR`); nothing else in 0.27 asks anything of the device.
+  (`KEYS_EDIT_MINOR`); nothing else in 0.27 asks anything of the device. 0.28 is quick replies
+  (core 20261207-82c5): `kb_replies` reaches only a device whose minor is ≥ 28
+  (`KEYS_REPLIES_MINOR`), and the device sends `kb_reply` only for a tile it was sent.
 - **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
   hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Reader UI** (design canvas "Reader agent flow", frames 1-8). Glyphs over words, black and
@@ -198,6 +201,18 @@ gets the pre-0.27 keyboard.
       with its text; taps type again. A `denied` with no request in the model (a question or a
       selection list the device does not hold) shows a cross. `unsupported` (not Kitty): the
       crossed-out PC, and the keys are hatched and off. Back sends `kb_end` 0 and leaves.
+    - *Quick replies* (core PROTOCOL.md §6a, proto 0.28). With a 0.28 daemon a bolt key sits left
+      of space. The daemon sends the keyboard's tiles when it opens (`kb_replies`: up to 8 glyph
+      ids, from its `~/.agentlink/tiles.txt` or its defaults yes, no, continue, stop, tests,
+      commit, explain, undo); the device keeps only the ids (104 B). The bolt swaps the strip and
+      the letter rows for a 2 × 4 grid of tiles, each a 48 px glyph with its word under it (an id
+      with no glyph here: the word alone, bold); the keyboard key in its place swaps back. A tap on
+      a tile sends `cmd kb_reply` with its index (`keys: tile i -> id`): the daemon puts the tile's
+      text into the line (after a space unless it is empty) and answers the new `line` before the
+      result. The keys come back, and the swap and the new line show in one fast refresh at the
+      pause, once the daemon answered (at most 1.5 s). Send is then held as for typed words: a
+      tile never sends. The swap itself is a repaint at the pause, like a layer switch, and sends
+      nothing. A request arriving, or Send let go early, brings the strip back to show it.
 - **Memory.** The 18 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
   (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
 
@@ -219,7 +234,8 @@ the StopWatch repo's `agentlinkd` from its branch `feat/core-usb` instead: it cl
 leaves the reader to core. While the
 daemon holds the port, a serial monitor cannot; close one to use the other. The keyboard's line,
 character delete and batched taps need core at `e9b4fe9` (proto 0.27) or later; an older daemon
-gets the pre-0.27 keyboard.
+gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (issue
+20261207-82c5); an older one draws no tiles key.
 
 ## What works
 
@@ -227,12 +243,14 @@ gets the pre-0.27 keyboard.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 27]`, class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 28]`, class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
   `kb_send` result and one `kb_cands` for queued strokes only to a device whose minor is ≥ 27
-  (`KEYS_EDIT_MINOR`); nothing else in 0.27 asks anything of the device.
+  (`KEYS_EDIT_MINOR`); nothing else in 0.27 asks anything of the device. 0.28 is quick replies
+  (core 20261207-82c5): `kb_replies` reaches only a device whose minor is ≥ 28
+  (`KEYS_REPLIES_MINOR`), and the device sends `kb_reply` only for a tile it was sent.
 - **Serial console still works.** Frames and text share the port: `CMD:` lines (screenshots, test
   hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Agents** (home menu, last row, and the reader menu): one row per session, waiting ones first,
@@ -259,7 +277,7 @@ gets the pre-0.27 keyboard.
   Back returns to the same page.
 - **Memory.** The link is one allocation of `sizeof(Link)` = 18.2 KB (4.1 KB frame buffer, 4.1 KB
   detail text, shared by a request's full text and a last message, one at a time; 7.9 KB model: 8
-  sessions with their 160-byte previews, 2 requests; 0.9 KB for the keyboard's last 8 `kb_cands` and 121 B for the latest `line`), made when USB comes up and freed when it goes.
+  sessions with their 160-byte previews, 2 requests; 0.9 KB for the keyboard's last 8 `kb_cands` and 121 B for the latest `line`, 105 B for the quick-reply tile ids), made when USB comes up and freed when it goes.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
 
@@ -698,7 +716,9 @@ character boundary, another kid's line dropped, no line from a pre-0.27 `kb_cand
 keyboard; `kb_del` by the daemon's minor (`cmd_kb_del_char` byte for byte and `arg: 0` at 0.27; no
 arg and no one-character delete below, and a re-handshake with an older daemon taking it back); the
 backspace tap / 600 ms hold / pre-0.27 stroke decision, `kbBackspace`; a 200-point `kb_stroke` in
-one envelope and 201 refused). Swipes (`StrokeTest.cpp`): the 3 px step, the last sample always
+one envelope and 201 refused; proto 0.28: `kb_replies` decoded into tile ids, kept across a layer
+swap and dropped for a new keyboard, another kid or a closed one, and `cmd_kb_reply` byte for byte, never
+sent past the list). Swipes (`StrokeTest.cpp`): the 3 px step, the last sample always
 ending the path, nothing dropped up to 200 points, even thinning past them (one halving at 201,
 1000 samples spaced evenly with both ends kept), time saturation, and `classifyStroke`: tap, swipe
 or nothing by start key and extent. 18 more for BLE (`BleFragTest.cpp`): ble.md's
@@ -841,3 +861,36 @@ The reader's taller rows (70 px pitch against 54) make it the easier layout. The
 a fast touch rate with a noisy finger: ±5 px of independent jitter per sample at 100 Hz makes the
 path zigzag, and the 3 px step lets it through. If step 16 logs well over 30 Hz moving and swipes
 miss, raise `StrokePath::MIN_STEP_PX` to 6 (no daemon change).
+
+### Quick replies
+
+The daemon at core with proto 0.28 (issue 20261207-82c5). Kitty as above; watch the log and count
+refreshes. Optionally write `~/.agentlink/tiles.txt` on the PC for steps 31-32 (core
+`daemon/README.md`, "Quick replies on the keyboard").
+
+25. **The key.** Open the keyboard: a bolt key sits left of space and space is shorter; the letter
+    rows are where they were. One half refresh, as before.
+26. **The tiles.** Tap the bolt: at the pause one fast refresh shows eight tiles in two columns
+    (check yes, cross no, double arrow continue, square stop, flask tests, commit dot, bubble with a
+    question mark explain, curved arrow undo), each with its word under it, and the keyboard key
+    in the bolt's place. No refresh while tapping. Tap the keyboard key: the keys come back at the
+    pause. Nothing is sent to the daemon either way (no `keys open` line in the log).
+27. **A tile into an empty line.** Show the tiles and tap "tests": `keys: tile 4 -> id` in the log,
+    "run the tests" in the Kitty prompt (no Enter), and one fast refresh at the pause shows the keys
+    and "run the tests" in the box. Not two refreshes.
+28. **A tile after words.** Type "please", show the tiles, tap "yes": the terminal shows "please
+    yes", one space between; so does the box. A long `⌫` press erases "yes" in one go.
+29. **Send.** Hold Send 1 s: Enter, the prompt goes to the agent, the keyboard closes as for typed
+    words. A short Send tap after a tile sends nothing and shows "Hold".
+30. **Refused.** With a permission waiting, a tile tap types nothing: the keys come back with the
+    needs-you disc in the strip. A request arriving while the tiles are shown brings the strip back
+    with the disc at the next repaint.
+31. **The user's list.** With `tiles.txt` holding `yes` and `deploy run make deploy`, open the
+    keyboard again: two tiles, the second drawn as the word "deploy" alone (no glyph); a tap puts
+    "run make deploy" into the line. An `[claude]` section replaces the list for Claude sessions.
+32. **No tiles.** A `tiles.txt` with `[claude]` and nothing under it: the bolt key is there but a tap
+    does nothing for a Claude session.
+33. **An older daemon (below 0.28).** No bolt key; space is as wide as before; the keyboard works as
+    in steps 5-24.
+34. **Landscape.** In a landscape orientation the tiles fit the shorter area: glyphs without words
+    when the rows get short, the word alone when shorter still; taps still land on the tile drawn.

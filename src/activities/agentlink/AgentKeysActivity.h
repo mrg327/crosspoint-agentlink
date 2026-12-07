@@ -24,6 +24,14 @@
 // Backspace: from proto 0.27 a tap erases one character (cmd kb_del arg 1) and a press of 600 ms
 // or more the word (arg 0); below, it is a stroke on the 0x08 key, which erases the word.
 //
+// Quick replies (proto 0.28): the daemon sends its tiles when the keyboard opens (kb_replies). The
+// bolt key left of space swaps the strip and the letter rows for a 2 x 4 grid of tiles, each a glyph
+// with its word under it (the word alone for an id with no glyph here); the keyboard key there swaps
+// back. A tap on a tile asks the daemon to put its text into the line (cmd kb_reply, by index: the
+// device never sends text), and the keys come back, so Send is held as for typed words. Device-only:
+// the toggle sends no kb_start. The swap and the line show in one repaint at the pause, once the
+// daemon answered the tap.
+//
 // A request or question open for the session (the daemon then refuses typing) puts the needs-you
 // disc in the candidate strip; a tap on the strip opens the request (AgentDetailActivity) over
 // the keyboard, which comes back once it is answered.
@@ -59,6 +67,9 @@ class AgentKeysActivity final : public Activity {
   static constexpr size_t PENDING = 32;         // taps not yet answered, by seq
   static constexpr uint16_t CP_SEND = 0xFFFF;   // drawn here, never in kb_start: Send is a hold
   static constexpr uint16_t CP_SWIPE = 0xFFFE;  // in pendingCp: the stroke was a swipe
+  static constexpr uint16_t CP_TILES = 0xFFFD;  // drawn here, never in kb_start: keys <-> tiles
+  static constexpr int TILE_COLS = 2;
+  static constexpr int TILE_ROWS = 4;
 
   void buildLayout();
   bool sendLayout();
@@ -77,6 +88,11 @@ class AgentKeysActivity final : public Activity {
   void close(bool sent);
   int keyAt(int x, int y) const;
   int candAt(int x, int y) const;
+  // The tile under a touch while the tiles are shown, else -1.
+  int tileAt(int x, int y) const;
+  uint8_t tileCount() const;
+  void showTiles(bool on);
+  void drawTiles() const;
   uint32_t contentHash() const;
   void repaint();
   std::string composed() const;
@@ -112,11 +128,15 @@ class AgentKeysActivity final : public Activity {
   uint32_t sendCmd = 0;
   size_t sendWords = 0;  // words in the line when Send went out, for the log
   uint32_t delCmd = 0;
+  uint32_t replyCmd = 0;  // a tile tap the daemon has not answered: the repaint waits for it
+  unsigned long replyAt = 0;
+  bool tilesShown = false;  // the tiles in place of the strip and the letter rows
 
   // Touch.
   bool down = false;
   int downKey = -1;
   int downCand = -1;
+  int downTile = -1;
   bool downStrip = false;
   bool downSwipeable = false;  // swipeableAt() at touch-down
   agentlink::StrokePath path;  // 1.2 KB: the touch being drawn
@@ -129,6 +149,7 @@ class AgentKeysActivity final : public Activity {
   int keyCount = 0;
   agentscreens::Box textBox;
   agentscreens::Box stripBox;
+  agentscreens::Box tilesBox;  // the strip and the letter rows: where the tiles go
   agentscreens::Box backBox;
   std::string repo;
   uint32_t shownHash = 0;

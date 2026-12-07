@@ -34,6 +34,10 @@ constexpr unsigned long PAUSE_MS = 500;
 // The SDK's back band is the left 25 % (120 px: q w e a s z), too wide for a keyboard whose words
 // start there, so a letter swipe from further in types and only one from here can be back.
 constexpr int BACK_EDGE_PX = 24;
+// After a tile tap the repaint waits for the daemon's answer (the new line) this long at most.
+constexpr unsigned long REPLY_WAIT_MS = 1500;
+constexpr int TILE_GAP = 8;
+constexpr int TILE_GLYPH = 48;
 // The touch rate goes to the log once per boot, from the first swipe at least this long.
 constexpr uint32_t RATE_LOG_MIN_MS = 200;
 bool rateLogged = false;
@@ -41,6 +45,23 @@ bool rateLogged = false;
 const char* const LETTERS[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
 // The symbols layer: digits and what PROTOCOL §6a types literally.
 const char* const SYMBOLS[3] = {"1234567890", "-_./:~=+@", "#%&*?!'"};
+
+// The daemon's built-in tile ids (core tiles.rs) and their glyphs; any other id is drawn as its word.
+struct TileGlyph {
+  const char* id;
+  const agentglyph::Glyph* glyph;
+};
+constexpr TileGlyph TILE_GLYPHS[] = {
+    {"yes", &agentglyph::yes48},         {"no", &agentglyph::no48},       {"continue", &agentglyph::continue48},
+    {"stop", &agentglyph::stop48},       {"tests", &agentglyph::tests48}, {"commit", &agentglyph::commit48},
+    {"explain", &agentglyph::explain48}, {"undo", &agentglyph::undo48},
+};
+const agentglyph::Glyph* tileGlyph(const char* id) {
+  for (const TileGlyph& t : TILE_GLYPHS) {
+    if (strcmp(t.id, id) == 0) return t.glyph;
+  }
+  return nullptr;
+}
 
 bool isLetter(const uint16_t cp) { return cp >= 'a' && cp <= 'z'; }
 bool isSymbol(const uint16_t cp) { return cp > 0x20 && cp < 0x7F && !isLetter(cp); }
@@ -94,6 +115,9 @@ void AgentKeysActivity::buildLayout() {
   }
   textBox = Box{left, textTop, width, boxH};
   stripBox = Box{left, textTop + boxH + 12, width, STRIP_H};
+  // The tiles key needs a daemon that sends tiles (proto 0.28).
+  const Link* link = agentlinksvc::link();
+  const bool tilesKey = link && link->peerMinor() >= agentlink::KB_REPLIES_MINOR;
 
   const int keyW = std::min(KEY_W, (area.w - 8 - 9 * KEY_GAP) / 10);
   const int wideW = keyW * 3 / 2;
@@ -117,12 +141,18 @@ void AgentKeysActivity::buildLayout() {
     for (int i = 0; i < n; ++i, x += keyW + KEY_GAP) add(static_cast<uint8_t>(rows[r][i]), x, y, keyW);
     if (r == 2) add(agentlink::KB_CP_BACKSPACE, x, y, wideW);
   }
-  // Space (wide) and Send, as wide together as the top row.
+  // [tiles] space (wide) and Send, as wide together as the top row.
   const int y = top + 3 * (keyH + ROW_GAP);
   const int sendW = rowW * 130 / 466;
-  const int x = area.x + (area.w - rowW) / 2;
-  add(agentlink::KB_CP_SPACE, x, y, rowW - 6 - sendW);
-  add(CP_SEND, x + rowW - sendW, y, sendW);
+  int x = area.x + (area.w - rowW) / 2;
+  const int end = x + rowW;
+  if (tilesKey) {
+    add(CP_TILES, x, y, wideW);
+    x += wideW + 6;
+  }
+  add(agentlink::KB_CP_SPACE, x, y, end - sendW - 6 - x);
+  add(CP_SEND, end - sendW, y, sendW);
+  tilesBox = Box{left, stripBox.y, width, y - ROW_GAP - stripBox.y};
 }
 
 bool AgentKeysActivity::sendLayout() {
@@ -131,7 +161,7 @@ bool AgentKeysActivity::sendLayout() {
   agentlink::KeyRect rects[MAX_KEYS];
   size_t n = 0;
   for (int i = 0; i < keyCount; ++i) {
-    if (keys[i].cp == CP_SEND) continue;  // a hold, sent as kb_send: not a key the daemon reads
+    if (keys[i].cp == CP_SEND || keys[i].cp == CP_TILES) continue;  // not keys the daemon reads
     const Box& b = keys[i].box;
     rects[n++] = agentlink::KeyRect{keys[i].cp, static_cast<int16_t>(b.x), static_cast<int16_t>(b.y),
                                     static_cast<uint16_t>(b.w), static_cast<uint16_t>(b.h)};
@@ -262,6 +292,11 @@ uint32_t AgentKeysActivity::contentHash() const {
   h.byte(holdHint ? 1 : 0);
   h.byte(needsYou ? 1 : 0);
   h.byte(symbols ? 1 : 0);
+  h.byte(tilesShown ? 1 : 0);
+  if (tilesShown) {
+    const Link* link = agentlinksvc::link();
+    for (uint8_t i = 0; i < tileCount(); ++i) h.add(link->kbTile(i));
+  }
   return h.value();
 }
 
@@ -326,7 +361,29 @@ void AgentKeysActivity::sendSwipe(Link& link) {
           static_cast<unsigned>(path.size()), static_cast<unsigned>(path.durationMs()));
 }
 
+uint8_t AgentKeysActivity::tileCount() const {
+  const Link* link = agentlinksvc::link();
+  const uint8_t n = link ? link->kbTileCount() : 0;
+  return std::min<uint8_t>(n, TILE_COLS * TILE_ROWS);
+}
+
+void AgentKeysActivity::showTiles(const bool on) {
+  tilesShown = on;
+  holdHint = false;
+}
+
+int AgentKeysActivity::tileAt(const int x, const int y) const {
+  if (!tilesShown || !tilesBox.contains(x, y)) return -1;
+  const int cellW = (tilesBox.w + TILE_GAP) / TILE_COLS;
+  const int cellH = (tilesBox.h + TILE_GAP) / TILE_ROWS;
+  const int col = std::min(TILE_COLS - 1, (x - tilesBox.x) / cellW);
+  const int row = std::min(TILE_ROWS - 1, (y - tilesBox.y) / cellH);
+  const int i = row * TILE_COLS + col;
+  return i < tileCount() ? i : -1;
+}
+
 int AgentKeysActivity::keyAt(const int x, const int y) const {
+  if (tilesShown && tilesBox.contains(x, y)) return -1;  // the tiles cover the letter rows
   for (int i = 0; i < keyCount; ++i) {
     if (keys[i].box.contains(x, y)) return i;
   }
@@ -334,7 +391,7 @@ int AgentKeysActivity::keyAt(const int x, const int y) const {
 }
 
 int AgentKeysActivity::candAt(const int x, const int y) const {
-  if (!stripBox.contains(x, y)) return -1;
+  if (tilesShown || !stripBox.contains(x, y)) return -1;
   return (x - stripBox.x) * static_cast<int>(agentlink::KB_MAX_CANDS) / stripBox.w;
 }
 
@@ -349,7 +406,8 @@ void AgentKeysActivity::handleTouch() {
     downAt = millis();
     downKey = keyAt(x, y);
     downCand = candAt(x, y);
-    downStrip = stripBox.contains(x, y);
+    downTile = tileAt(x, y);
+    downStrip = !tilesShown && stripBox.contains(x, y);
     downSwipeable = swipeableAt(downKey, x);
     path.begin(x, y);
   }
@@ -375,10 +433,16 @@ void AgentKeysActivity::handleTouch() {
         sendCmd = link->kbSend(static_cast<uint32_t>(held));
         sendWords = wordCount();
       } else {
-        holdHint = true;  // let go too early: nothing sent; the strip says to hold
+        showTiles(false);  // the strip says to hold: let go too early, nothing sent
+        holdHint = true;
       }
       return;
     }
+    if (k.cp == CP_TILES) {
+      if (stillOn && (tilesShown || tileCount() > 0)) showTiles(!tilesShown);
+      return;
+    }
+    if (tilesShown) return;               // space is off under the tiles
     if (err == Err::Unsupported) return;  // the keys are off
     const agentlink::StrokeKind kind = agentlink::classifyStroke(downSwipeable, path.extent(), stillOn);
     if (kind == agentlink::StrokeKind::Ignore) return;
@@ -413,6 +477,14 @@ void AgentKeysActivity::handleTouch() {
     }
     return;
   }
+  // A tile: its text into the line, then the keys again (Send is held there, as for words).
+  if (downTile >= 0 && tileAt(lastX, lastY) == downTile && err != Err::Unsupported) {
+    replyCmd = link->kbReply(static_cast<uint8_t>(downTile));
+    replyAt = millis();
+    LOG_INF("ALINK", "keys: tile %d -> %u", downTile, static_cast<unsigned>(replyCmd));
+    showTiles(false);
+    return;
+  }
   // A request waits: the strip (the needs-you disc) opens it.
   if (downStrip && needsYou && stripBox.contains(lastX, lastY)) {
     openRequest();
@@ -442,10 +514,11 @@ void AgentKeysActivity::loop() {
   const bool waits = link->model().attentionForSession(sid) != nullptr;
   bool sent = false;
   if (consumed != link->kbCandsReceived() || (pickCmd && out.id == pickCmd) || (sendCmd && out.id == sendCmd) ||
-      (delCmd && out.id == delCmd) || waits != needsYou) {
+      (delCmd && out.id == delCmd) || (replyCmd && out.id == replyCmd) || waits != needsYou) {
     RenderLock lock(*this);  // render() reads the composition
     if (waits != needsYou) {
       needsYou = waits;
+      if (waits) showTiles(false);                        // the strip shows the needs-you disc
       if (!waits && err == Err::Denied) err = Err::None;  // answered: taps type again
     }
     if (consumed != link->kbCandsReceived()) {
@@ -469,6 +542,10 @@ void AgentKeysActivity::loop() {
     }
     if (delCmd && out.id == delCmd) {
       delCmd = 0;
+      if (!out.ok) refused(out);
+    }
+    if (replyCmd && out.id == replyCmd) {
+      replyCmd = 0;  // the kb_cands before the result carried the new line
       if (!out.ok) refused(out);
     }
     if (sendCmd && out.id == sendCmd) {
@@ -497,8 +574,10 @@ void AgentKeysActivity::loop() {
   }
   handleTouch();
 
-  // No feedback per tap or swipe: the box and the candidates repaint once the touches pause.
-  if (!down && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
+  // No feedback per tap or swipe: the box and the candidates repaint once the touches pause, and
+  // after a tile tap once the daemon answered it (one repaint for the keys and the new line).
+  if (replyCmd && millis() - replyAt >= REPLY_WAIT_MS) replyCmd = 0;
+  if (!down && !replyCmd && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
 }
 
 void AgentKeysActivity::render(RenderLock&&) {
@@ -537,10 +616,12 @@ void AgentKeysActivity::render(RenderLock&&) {
     renderer.fillRect(wx, y + renderer.getFontAscenderSize(font) + 4, ww, 3, true);
   }
 
-  // The candidates, or why there are none.
+  // The candidates, or why there are none; or, in their place and the letter rows', the tiles.
   const Box& s = stripBox;
-  renderer.drawRoundedRect(s.x, s.y, s.w, s.h, 2, 12, true);
-  if (err == Err::Unsupported) {
+  if (!tilesShown) renderer.drawRoundedRect(s.x, s.y, s.w, s.h, 2, 12, true);
+  if (tilesShown) {
+    drawTiles();
+  } else if (err == Err::Unsupported) {
     agentscreens::drawGlyph(renderer, agentglyph::monitor_off28, s.x + (s.w - 28) / 2, s.y + (s.h - 28) / 2);
   } else if (needsYou) {
     // A request or question waits for this session: a tap here opens it.
@@ -580,13 +661,17 @@ void AgentKeysActivity::render(RenderLock&&) {
   for (int i = 0; i < keyCount; ++i) {
     const Key& k = keys[i];
     const Box& b = k.box;
+    if (tilesShown && (tilesBox.contains(b.x, b.y) || k.cp == agentlink::KB_CP_SPACE)) continue;
     if (k.cp == CP_SEND) {
       renderer.fillRoundedRect(b.x, b.y, b.w, b.h, 8, Color::Black);
       agentscreens::drawGlyph(renderer, agentglyph::send34, b.x + (b.w - 34) / 2, b.y + (b.h - 34) / 2, false);
       continue;
     }
     renderer.drawRoundedRect(b.x, b.y, b.w, b.h, 2, 8, true);
-    if (k.cp == agentlink::KB_CP_BACKSPACE) {
+    if (k.cp == CP_TILES) {
+      const agentglyph::Glyph& g = tilesShown ? agentglyph::keyboard30 : agentglyph::bolt30;
+      agentscreens::drawGlyph(renderer, g, b.x + (b.w - 30) / 2, b.y + (b.h - 30) / 2);
+    } else if (k.cp == agentlink::KB_CP_BACKSPACE) {
       agentscreens::drawGlyph(renderer, agentglyph::backspace30, b.x + (b.w - 30) / 2, b.y + (b.h - 30) / 2);
     } else if (k.cp != agentlink::KB_CP_SPACE) {
       char label[4] = {static_cast<char>(k.cp), '\0', '\0', '\0'};
@@ -597,5 +682,38 @@ void AgentKeysActivity::render(RenderLock&&) {
     if (err == Err::Unsupported) agentscreens::drawHatch(renderer, Box{b.x + 3, b.y + 3, b.w - 6, b.h - 6});
   }
   renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+}
+
+void AgentKeysActivity::drawTiles() const {
+  const Link* link = agentlinksvc::link();
+  if (!link) return;
+  const int tileW = (tilesBox.w - (TILE_COLS - 1) * TILE_GAP) / TILE_COLS;
+  const int tileH = (tilesBox.h - (TILE_ROWS - 1) * TILE_GAP) / TILE_ROWS;
+  const int wordFont = UI_10_FONT_ID;
+  const int wordH = renderer.getLineHeight(wordFont);
+  // Too short for the word under the glyph (landscape): the glyph alone; shorter still, the word.
+  const bool wordUnder = tileH >= TILE_GLYPH + 4 + wordH + 8;
+  const bool glyphFits = tileH >= TILE_GLYPH + 8 && tileW >= TILE_GLYPH + 8;
+  for (uint8_t i = 0; i < tileCount(); ++i) {
+    const int x = tilesBox.x + (i % TILE_COLS) * (tileW + TILE_GAP);
+    const int y = tilesBox.y + (i / TILE_COLS) * (tileH + TILE_GAP);
+    renderer.drawRoundedRect(x, y, tileW, tileH, 2, 12, true);
+    const char* id = link->kbTile(i);
+    const agentglyph::Glyph* g = glyphFits ? tileGlyph(id) : nullptr;
+    if (!g) {
+      const std::string w = agentscreens::middleCut(renderer, UI_12_FONT_ID, id, tileW - 16, true);
+      const int tw = renderer.getTextWidth(UI_12_FONT_ID, w.c_str(), EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, x + (tileW - tw) / 2, y + (tileH - renderer.getLineHeight(UI_12_FONT_ID)) / 2,
+                        w.c_str(), true, EpdFontFamily::BOLD);
+      continue;
+    }
+    const int contentH = wordUnder ? TILE_GLYPH + 4 + wordH : TILE_GLYPH;
+    const int gy = y + (tileH - contentH) / 2;
+    agentscreens::drawGlyph(renderer, *g, x + (tileW - TILE_GLYPH) / 2, gy);
+    if (!wordUnder) continue;
+    const std::string w = agentscreens::middleCut(renderer, wordFont, id, tileW - 16, false);
+    const int tw = renderer.getTextWidth(wordFont, w.c_str());
+    renderer.drawText(wordFont, x + (tileW - tw) / 2, gy + TILE_GLYPH + 4, w.c_str());
+  }
 }
 #endif

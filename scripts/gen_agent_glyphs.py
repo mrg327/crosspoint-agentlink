@@ -200,6 +200,28 @@ SHAPES = {
         poly([(7.5, 21), (7.5, 17.5), (12, 12), (16.5, 17.5), (16.5, 21)], 2),
         fill_poly([(9, 21), (12, 16.5), (15, 21)]),
     ),
+    # Quick-reply tiles on the keyboard: the daemon's glyph ids (core tiles.rs), and the key that
+    # swaps the keys for the tiles.
+    "yes": poly([(4, 12.5), (9, 17.5), (20, 6.5)], 3),
+    "no": union(seg(6, 6, 18, 18, 3), seg(18, 6, 6, 18, 3)),
+    "continue": union(fill_poly([(4, 5), (12, 12), (4, 19)]), fill_poly([(12, 5), (20, 12), (12, 19)])),
+    "stop": fill_poly([(5, 5), (19, 5), (19, 19), (5, 19)]),
+    "tests": union(
+        poly([(9, 3), (9, 10), (4, 19.5), (4.5, 21), (19.5, 21), (20, 19.5), (15, 10), (15, 3)], 2.2),
+        seg(7.5, 3, 16.5, 3, 2.2),
+        fill_poly([(6.6, 15.5), (17.4, 15.5), (19.2, 19.6), (4.8, 19.6)]),
+    ),
+    "commit": union(ring(12, 12, 4.5, 2.4), seg(1.5, 12, 7.5, 12, 2.4), seg(16.5, 12, 22.5, 12, 2.4)),
+    "explain": union(
+        poly([(3, 4), (21, 4), (21, 16), (10, 16), (5, 20.5), (5, 16), (3, 16), (3, 4)], 2.2),
+        poly([(9.6, 8.4), (10.4, 6.6), (12, 6), (13.6, 6.6), (14.4, 8.2), (13.6, 9.6), (12, 10.6), (12, 11.8)], 2),
+        disc(12, 13.8, 1.3),
+    ),
+    "undo": union(
+        poly([(8, 8.5), (15, 8.5), (18.5, 10.5), (20, 14), (18.5, 17.5), (15, 19.5), (8, 19.5)], 2.4),
+        poly([(11.5, 4.5), (7, 8.5), (11.5, 12.5)], 2.4),
+    ),
+    "bolt": fill_poly([(14, 2), (5, 13.5), (11, 13.5), (9, 22), (19, 9.5), (13, 9.5)]),
     **{f"digit{d}_": shape for d, shape in enumerate(DIGITS)},
 }
 
@@ -252,6 +274,16 @@ GLYPHS = [
     ("update", 28),  # the Updating screen's header
     ("update", 96),
     ("hourglass", 36),  # an update that timed out
+    ("yes", 48),  # quick-reply tiles
+    ("no", 48),
+    ("continue", 48),
+    ("stop", 48),
+    ("tests", 48),
+    ("commit", 48),
+    ("explain", 48),
+    ("undo", 48),
+    ("bolt", 30),  # the key that shows the tiles
+    ("keyboard", 30),  # and the one that shows the keys again
 ] + [(f"digit{d}_", 80) for d in range(10)]
 
 
