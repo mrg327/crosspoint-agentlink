@@ -564,10 +564,11 @@ void AgentKeysActivity::loop() {
     return;
   }
 
-  // Back: the key, the header chevron (its release ends a touch) or the edge swipe. A swipe from a
-  // letter key (away from the edge) is a word even where the SDK sees the edge swipe: its lift
-  // belongs to handleTouch, never to both.
-  const bool wordLifts = down && downSwipeable && mappedInput.wasScreenTouchReleased();
+  // Back: the key, the header chevron (its release ends a touch) or the edge swipe. A touch that
+  // starts on a key (away from the edge: a word, or ?12 whose centre is inside the SDK's band) is
+  // the keyboard's even where the SDK sees the edge swipe: its lift belongs to handleTouch, never to
+  // both.
+  const bool wordLifts = down && downKey >= 0 && downX >= BACK_EDGE_PX && mappedInput.wasScreenTouchReleased();
   if (!wordLifts && agentscreens::wentBack(mappedInput, backBox)) {
     close(false);
     return;
