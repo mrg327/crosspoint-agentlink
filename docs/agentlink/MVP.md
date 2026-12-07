@@ -145,25 +145,43 @@ gets the pre-0.27 keyboard.
     ("3 / 9" past seven pages) and the side tabs. The last page holds the black keyboard button
     above the dots (a page of its own when the text fills it). The text is never logged (sizes
     only: `message sid 3: in, 1834 bytes, 4 pages`).
-  - **Keyboard** (frame 11; core PROTOCOL.md §6a, KEYS). Tap only: no swipe, no per-key flash, no
-    repaint per tap. Header: back, project, battery, keyboard. A 150 px text box, the candidate
+  - **Keyboard** (frame 11; core PROTOCOL.md §6a, KEYS). Tap or swipe: no trail, no per-key
+    flash, no repaint per tap or swipe. Header: back, project, battery, keyboard. A 150 px text box, the candidate
     strip (four cells, the typed one bold and underlined; a tap is `kb_pick`), and QWERTY keys of
     44 × 62 px with 3 px gaps: `qwertyuiop`, `asdfghjkl`, `?12 zxcvbnm ⌫`, then space and Send
     (black, the return glyph). `?12` swaps in the symbols layer (`1234567890`, `-_./:~=+@`,
     `#%&*?!'`, `abc` back) on the device, which sends `kb_start` again with the same kid. On entry
     the geometry goes out in display px (`kb_start`, 29 keys with `⌫` as 0x08: the spec still
-    lists it and a daemon below 0.27 needs it; Send is not a key the daemon reads); each tap is a
-    `kb_stroke` of two points (touch-down and lift, inside the key; a finger that moves 18 px or
-    leaves the key sends nothing). The daemon spells the tapped word, types it into the terminal
-    (Kitty) and answers `kb_cands`.
+    lists it and a daemon below 0.27 needs it; Send is not a key the daemon reads). While a finger
+    is down its path is sampled every loop pass (`agentlink::StrokePath`: points 3 px apart or
+    more, ms since touch-down, 200 points in the activity, no heap; a longer path is thinned
+    evenly, keeping its first and last points, never cut). On lift (`classifyStroke`):
+    - *Tap:* the path's extent (larger of width and height) under 18 px and the finger still on
+      its key: a `kb_stroke` of two points (touch-down and lift), or the key's own action (`?12`,
+      `⌫`). Off its key: nothing.
+    - *Swipe:* 18 px or more, started on a letter key of the letters layer: one `kb_stroke` with
+      the whole path, one envelope of up to 1.2 KB (the spec has no chunking; BLE fragments it at
+      the MTU). It may leave its start key. The daemon decodes the word (SHARK2), types it after a
+      space (a swipe after a word or a tap run always starts a new word; after a symbol it glues
+      on) and answers `kb_cands`, as for taps.
+    - *Nothing:* 18 px or more from space, `⌫`, `?12`, Send, the strip or the symbols layer (tap
+      only), as before; so the `⌫` and Send holds keep working.
+    - *Back edge.* The SDK's edge swipe (`wasBackGesture`: starts in the left 25 %, 120 px, and
+      moves right in under 700 ms) covers `q w e a s z`. A swipe from a letter key 24 px or more
+      from the left edge is a word, and its lift is not offered to Back; one that starts closer
+      (the left half of `q`) is never a word: Back if the SDK says so, else nothing. Space, `?12`,
+      the box and the strip keep the SDK's band.
+    - *Touch rate.* The first swipe of 200 ms or more after boot logs `keys: touch rate H Hz (N
+      samples in T ms, M Hz moving), K points kept`.
+    - Either way the daemon types into the terminal (Kitty) and answers `kb_cands`.
     - *Text box.* From a daemon with proto 0.27 it shows `kb_cands.line`, the composition's last
       ≤ 120 bytes (the latest `kb_cands` only: the daemon answers taps that queued up once, for the
       latest `seq`, and the device never waits for one per tap). The current word, the text after
       the line's last space, is bold and underlined while a tap run or its candidates are open.
       Below 0.27 the box is the device's mirror of the daemon's words (keys.rs), rebuilt from each
       `kb_cands` in order: a letter tap's typed candidate replaces the current word while the tap
-      run is open, a new run appends, space ends the word, `⌫` drops the last word, a symbol glues
-      to the word before and after, a pick swaps the last word.
+      run is open, a new run or a swipe appends (a swipe ends the run), space ends the word, `⌫`
+      drops the last word, a symbol glues to the word before and after, a pick swaps the last word.
     - *Backspace.* From 0.27 a tap is `cmd kb_del {sid, arg: 1}`, one character (in a tap run the
       daemon drops the last tap and decodes again); a press of 600 ms or more is `arg: 0`, the
       whole word. Decided on release (no feedback while held). Below 0.27 it stays a stroke on the
@@ -335,6 +353,8 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK AUTO` | back to the rule above |
 | `CMD:ALINK STATUS` | one line: mode, transport, linked, BLE name/ready, reconnects, last PC |
 | `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
+| `CMD:TAP fx fy [ms]` | a touch at a fraction of the screen as shown, held ms (any build with the test hooks) |
+| `CMD:SWIPE ms fx1 fy1 fx2 fy2 …` | a finger down at the first point, through up to 16, lifted at the last after ms: `SWIPE_OK` / `SWIPE_ERR` |
 
 Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. A mode other than the build default,
 `-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in `platformio.agentlink.ini`, is kept in
@@ -402,8 +422,9 @@ The last message and the keyboard (frames 9-11):
 - **Message reader.** One half refresh on entry, after waiting up to 700 ms for the text, so a quick
   link costs one paint; a slower one paints the preview with "…" first and repaints once when the
   text is in. Never per chunk. Then one fast refresh per page turn, a half refresh every N.
-- **Keyboard.** One half refresh on entry draws everything. After that taps change nothing on the
-  panel: the text box and the strip repaint only once 500 ms have passed since the last tap and
+- **Keyboard.** One half refresh on entry draws everything. After that taps and swipes change
+  nothing on the panel (no trail while a finger moves): the text box and the strip repaint only
+  once 500 ms have passed since the last touch and
   what they show changed (one fast refresh for a burst of taps, a layer switch, a pick, a delete
   or an error). From 0.27 the daemon answers a burst once; the repaint shows the latest line and
   never waits for an answer per tap. A request arriving for the session changes the strip to the
@@ -412,7 +433,8 @@ The last message and the keyboard (frames 9-11):
   experimental and not exposed through `HalDisplay` or `GfxRenderer`), so it is a full-screen fast
   refresh; the fast waveform is differential, so only the changed pixels of the box and strip are
   driven. Send held long enough costs no refresh of its own: `result ok` closes the screen.
-- Typing a sentence, about one fast refresh per word (each pause), plus one when leaving.
+- Typing a sentence, about one fast refresh per word (each pause), plus one when leaving; a swiped
+  word is one touch, so one fast refresh at most.
 
 Measured before this, with Agents open during agent work: about two fast refreshes per tool call
 (PreToolUse and PostToolUse), and no sleep while linked.
@@ -570,19 +592,22 @@ the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the t
 | `agentlink-x4pro` at `6cc32a4` (BLE) | 114 148 B | 5 427 390 B (82.8%) |
 | `agentlink-x4pro`, last message and keyboard | 114 148 B (+0) | 5 446 414 B (83.1%, +19 024) |
 | `agentlink-x4pro`, KEYS 0.27 (from `ca36bc7`, 5 446 430 B) | 114 148 B (+0) | 5 447 814 B (83.1%, +1 384) |
+| `agentlink-x4pro`, swipe typing (from `2ab08d2`: 114 980 B, 5 464 758 B) | 115 116 B (+136) | 5 466 842 B (83.4%, +2 084) |
 
 The link itself is heap (above), so static RAM barely moves. The last message and the keyboard add
 no static RAM: the link grows by 2.6 KB of heap (PSRAM on the X4 Pro; 120 B of it the 0.27
 `line`), and the screens allocate
 when opened (the message's lines, at most 4 KB of text). Heap free with the link allocated has
-not yet been measured on a device; the service logs it (`ALINK`) each time it allocates.
+not yet been measured on a device; the service logs it (`ALINK`) each time it allocates. Swipe
+typing adds 2 KB of heap to the link (a 1.26 KB envelope buffer, moved off the stack, and a larger
+COBS buffer: a full `kb_stroke` is 1.2 KB) and 1.2 KB to the keyboard screen (its 200 points).
 
 ## Deferred
 
 - BLE on the X4/X3 (see [BLE](#ble-x4-pro)), the text capability (core issue `20261205-7dce`), C61 boards and touch-first
   layouts. S3 builds only as `agentlink-x4pro`; other S3 boards need their own env.
 - Session `q`/`rp` replies, quick replies (`welcome.replies`), dictation, answer-window countdown.
-- The keyboard: swipes (the daemon decodes them; the owner chose taps only), capitals, a shift.
+- The keyboard: capitals, a shift; a trail or any feedback while swiping (panel health first).
   A screen-region refresh.
 - More than 2 waiting requests: the third is not held; when one clears the device re-handshakes and
   the daemon re-sends what is still open.
@@ -611,7 +636,11 @@ proto 0.27: `kb_cands_line` decoded, `""` kept as a line, a line over 120 bytes 
 character boundary, another kid's line dropped, no line from a pre-0.27 `kb_cands` or a new
 keyboard; `kb_del` by the daemon's minor (`cmd_kb_del_char` byte for byte and `arg: 0` at 0.27; no
 arg and no one-character delete below, and a re-handshake with an older daemon taking it back); the
-backspace tap / 600 ms hold / pre-0.27 stroke decision, `kbBackspace`). 18 more for BLE (`BleFragTest.cpp`): ble.md's
+backspace tap / 600 ms hold / pre-0.27 stroke decision, `kbBackspace`; a 200-point `kb_stroke` in
+one envelope and 201 refused). Swipes (`StrokeTest.cpp`): the 3 px step, the last sample always
+ending the path, nothing dropped up to 200 points, even thinning past them (one halving at 201,
+1000 samples spaced evenly with both ends kept), time saturation, and `classifyStroke`: tap, swipe
+or nothing by start key and extent. 18 more for BLE (`BleFragTest.cpp`): ble.md's
 `hello_sim` worked example fragment by fragment, round trips at every fragment size up to 4096
 bytes, seq wrapping, each of the four reassembly rules, the message ring, the transport choice
 (with the fallback from a silent USB host), and the link speaking bare envelopes over a message
@@ -694,3 +723,60 @@ step 13) and Claude Code in **Kitty**, watch the serial log (`ALINK`) and count 
     shows the crossed-out PC and the keys are hatched and do nothing; Back still works.
 15. **Back.** With words typed and not sent, Back: `kb_end` with arg 0 (`keys closed: ..., back`),
     the words stay in the terminal, and the session screen comes back with one refresh.
+
+### Swipe typing
+
+Portrait. Swipe with a finger, or inject strokes with `CMD:SWIPE` (above): the daemon holds the
+serial port on USB, so for injection run it with `AGENTLINK_USB=0` and `CMD:ALINK BLE`, and send
+the lines from a serial console. A path goes through the key centres; on the X4 Pro's 480 × 800 the
+rows are at fy 0.679 (`qwertyuiop`), 0.766 (`asdfghjkl`), 0.854 (`?12 zxcvbnm ⌫`) and 0.941
+(space, Send), and a key's fx is its centre x / 480: q .058 w .156 e .254 r .352 t .450 y .548
+u .646 i .744 o .842 p .940; a .108 s .206 d .304 f .402 g .500 h .598 j .696 k .794 l .892;
+z .206 x .304 c .402 v .500 b .598 n .696 m .794. Every step: nothing changes on the panel while
+the finger moves, and at the pause one fast refresh shows the box and the strip.
+
+16. **The touch rate.** Open the keyboard and swipe any word slowly (over 200 ms): the log shows
+    `keys: touch rate H Hz (N samples in T ms, M Hz moving), K points kept` once. Note H and M for
+    the decoder tuning (below). Under 30 Hz moving, report it: the path is coarser than the
+    watch's.
+17. **A word.** `CMD:SWIPE 500 0.450 0.679 0.598 0.766 0.254 0.679` ("the"): `SWIPE_OK`, "the" in
+    the terminal, and at the pause the box shows it with the candidates, the typed one underlined.
+    By finger: swipe "hello" (h e l o) without lifting.
+18. **A sentence.** Swipe "good" then "morning" (`CMD:SWIPE 600 0.500 0.766 0.842 0.679 0.304 0.766`
+    and `CMD:SWIPE 900 0.794 0.854 0.842 0.679 0.352 0.679 0.696 0.854 0.744 0.679 0.696 0.854 0.500
+    0.766`): the terminal shows "good morning", one space between, added by the daemon. One fast
+    refresh per pause, none during the swipe.
+19. **Taps and swipes together.** Tap "ok", then swipe "thanks": "ok thanks" (the swipe starts a new
+    word). Swipe "the", then tap "re": "the re" (a tap after a swipe starts a new run). A candidate
+    tap after a swipe replaces the swiped word.
+20. **Long and slow.** Swipe one word slowly over 3 s with loops: still one word, no stall; the log
+    line for the swipe (debug level) shows at most 200 points.
+21. **Start keys.** A drag from space (`CMD:SWIPE 400 0.3 0.941 0.6 0.941`), from `?12`, from `⌫`
+    and from the strip does nothing and types nothing. A tap there still works; `⌫` held 1 s still
+    erases the word; Send held 1 s still sends. On the symbols layer a drag does nothing; taps type.
+22. **The back edge.** `CMD:SWIPE 300 0.108 0.766 0.206 0.766` ("as", from `a` rightwards, quick:
+    the SDK calls it its edge swipe) types "as" and the keyboard stays. A swipe from the bezel over
+    `q` to the right (`CMD:SWIPE 300 0.02 0.679 0.4 0.679`) is Back: the keyboard closes with
+    `kb_end` 0 and nothing is typed. From the same place downwards (`CMD:SWIPE 400 0.03 0.68 0.03
+    0.85`): nothing. A swipe right from the text box is Back, as before.
+23. **A request open.** With a permission waiting, a swipe answers `denied` (the disc shows at the
+    pause) and the terminal is untouched, as for taps.
+24. **An older daemon (below 0.27).** A swipe still types a word and the device's box shows it as a
+    new word (no line from the daemon).
+
+Decoder fit, measured with core's `agentlink-keys` synthetic strokes (its `eval` noise models, seed
+1) on this layout (the 29 `kb_start` keys above) against the watch's:
+
+| Strokes | Watch top-1 / top-4 | Reader top-1 / top-4 |
+| --- | --- | --- |
+| 2000 common words | 82.4 / 98.3 % | 87.5 / 99.2 % |
+| developer words | 95.3 / 99.6 % | 97.0 / 100 % |
+| 2000 common, rough (σ 0.35 key, ±5 px) | 68.5 / 90.1 % | 77.4 / 95.0 % |
+| common, sampled every 10 ms, 3 px step | 84.2 / 98.2 % | 88.2 / 99.2 % |
+| rough, sampled every 10 ms, 3 px step | 59.6 / 72.5 % | 67.3 / 78.2 % |
+| rough, sampled every 10 ms, 6 px step | 69.7 / 89.2 % | 77.2 / 93.7 % |
+
+The reader's taller rows (70 px pitch against 54) make it the easier layout. The one weak case is
+a fast touch rate with a noisy finger: ±5 px of independent jitter per sample at 100 Hz makes the
+path zigzag, and the 3 px step lets it through. If step 16 logs well over 30 Hz moving and swipes
+miss, raise `StrokePath::MIN_STEP_PX` to 6 (no daemon change).
