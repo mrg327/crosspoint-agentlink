@@ -24,7 +24,8 @@ include(GoogleTest)
 get_filename_component(AGENTLINK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(AGENTLINK_SOURCES ${AGENTLINK_ROOT}/src/Frame.cpp ${AGENTLINK_ROOT}/src/Cbor.cpp ${AGENTLINK_ROOT}/src/Model.cpp
                       ${AGENTLINK_ROOT}/src/Link.cpp ${AGENTLINK_ROOT}/src/BleFrag.cpp
-                      ${AGENTLINK_ROOT}/src/Sha256.cpp ${AGENTLINK_ROOT}/src/Ota.cpp ${AGENTLINK_ROOT}/src/Needle.cpp)
+                      ${AGENTLINK_ROOT}/src/Sha256.cpp ${AGENTLINK_ROOT}/src/Ota.cpp ${AGENTLINK_ROOT}/src/Needle.cpp
+                      ${AGENTLINK_ROOT}/src/Stroke.cpp)
 
 # The delta decoder (lib/Detools): vendored C, built as the firmware builds it.
 get_filename_component(DETOOLS_ROOT "${AGENTLINK_ROOT}/../Detools" ABSOLUTE)
@@ -36,7 +37,7 @@ target_include_directories(agentlink_core PUBLIC ${AGENTLINK_ROOT}/include)
 target_compile_options(agentlink_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(agentlink_core PUBLIC agentlink_detools)
 
-add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp OtaTest.cpp)
+add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp OtaTest.cpp StrokeTest.cpp)
 target_include_directories(AgentLinkTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(AgentLinkTest PRIVATE agentlink_core GTest::gtest_main)
 target_compile_options(AgentLinkTest PRIVATE -Wall -Wextra)

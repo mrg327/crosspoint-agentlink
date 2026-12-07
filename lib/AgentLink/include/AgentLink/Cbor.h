@@ -62,6 +62,9 @@ class CborWriter {
   void text(const char* s, size_t n);
   void text(const char* s);
   void bytes(const uint8_t* s, size_t n);
+  // A bstr head for n bytes; returns where they go (the caller fills them), or nullptr if they do
+  // not fit.
+  uint8_t* bytesHead(size_t n);
   void array(size_t n) { head(4, n); }
   void map(size_t n) { head(5, n); }
   void boolean(bool v) { put(v ? 0xF5 : 0xF4); }

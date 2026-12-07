@@ -206,4 +206,15 @@ void CborWriter::bytes(const uint8_t* s, const size_t n) {
   for (size_t i = 0; i < n; ++i) put(s[i]);
 }
 
+uint8_t* CborWriter::bytesHead(const size_t n) {
+  head(2, n);
+  if (failed || n > cap - len) {
+    failed = true;
+    return nullptr;
+  }
+  uint8_t* at = buf + len;
+  len += n;
+  return at;
+}
+
 }  // namespace agentlink

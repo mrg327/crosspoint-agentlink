@@ -1113,6 +1113,46 @@ void kbCandsLine(Fixture& fx, const uint32_t kid, const uint32_t seq, const std:
 const KeyRect KEYS3[3] = {{'q', 33, 166, 40, 48}, {'w', 73, 166, 40, 48}, {KB_CP_SPACE, 153, 310, 160, 48}};
 }  // namespace
 
+TEST(Keys, AWholeSwipeGoesInOneEnvelope) {
+  // 200 points (1200 B), the most ext/keys.cddl allows, in one kb_stroke; 201 is not sent.
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("ext/keys/welcome_keys");
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  fx.port.sent();
+  std::vector<StrokePoint> pts(KB_MAX_POINTS + 1);
+  for (size_t i = 0; i < pts.size(); ++i) {
+    pts[i] = StrokePoint{static_cast<int16_t>(10 + i), static_cast<int16_t>(500 - i), static_cast<uint16_t>(i * 10)};
+  }
+  EXPECT_EQ(fx.link->kbStroke(7, pts.data(), pts.size()), 0u);
+  ASSERT_NE(fx.link->kbStroke(7, pts.data(), KB_MAX_POINTS), 0u);
+  const auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  const auto body = bodyOf(sent[0], &type);
+  EXPECT_EQ(type, 21u);
+  CborReader r(body.data(), body.size());
+  size_t n = 0;
+  ASSERT_TRUE(r.readMap(n));
+  ASSERT_EQ(n, 3u);
+  uint64_t k = 0, v = 0;
+  ASSERT_TRUE(r.readUint(k) && r.readUint(v));
+  EXPECT_EQ(v, 5u);  // kid
+  ASSERT_TRUE(r.readUint(k) && r.readUint(v));
+  EXPECT_EQ(v, 7u);  // seq
+  ASSERT_TRUE(r.readUint(k));
+  EXPECT_EQ(k, 2u);
+  const uint8_t* b = nullptr;
+  size_t len = 0;
+  ASSERT_TRUE(r.readBytes(b, len));
+  ASSERT_EQ(len, KB_MAX_POINTS * 6);
+  // The last point, LE: x 209, y 301, 1990 ms.
+  const uint8_t* last = b + (KB_MAX_POINTS - 1) * 6;
+  EXPECT_EQ(last[0] | (last[1] << 8), 209);
+  EXPECT_EQ(last[2] | (last[3] << 8), 301);
+  EXPECT_EQ(last[4] | (last[5] << 8), 1990);
+}
+
 TEST(Keys, LineIsTheLatestCandidatesText) {
   Fixture fx;
   fx.linkUp();

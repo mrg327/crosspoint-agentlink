@@ -38,7 +38,10 @@ constexpr uint16_t KB_CP_BACKSPACE = 0x08;
 constexpr uint16_t KB_CP_LAYER = 0x0E;
 constexpr uint16_t KB_CP_SPACE = 0x20;
 constexpr size_t KB_MAX_KEYS = 40;  // 10 B each: kb_start stays inside one 512-byte envelope
-constexpr size_t KB_MAX_POINTS = 8;
+// kb_stroke: 6 B each, one envelope (ext/keys.cddl pts .size 0..1200; BLE fragments it).
+constexpr size_t KB_MAX_POINTS = 200;
+// The largest envelope the device sends: a full kb_stroke and its header.
+constexpr size_t TX_PAYLOAD_MAX = KB_MAX_POINTS * 6 + 64;
 constexpr size_t KB_MAX_CANDS = 4;
 constexpr size_t KB_CANDS_RING = 8;
 constexpr uint8_t KB_ERR_NONE = 0xFF;
@@ -278,7 +281,8 @@ class Link {
 
   uint8_t chunkBuf[MAX_CHUNK];
   char lineBuf[256];
-  uint8_t txBuf[cobsMaxEncoded(512) + 2];
+  uint8_t txPayload[TX_PAYLOAD_MAX];  // one envelope being sent (a member: a stroke is 1.2 KB)
+  uint8_t txBuf[cobsMaxEncoded(TX_PAYLOAD_MAX) + 2];
   Demux demux;
   LineFn lineFn = nullptr;
   void* lineCtx = nullptr;

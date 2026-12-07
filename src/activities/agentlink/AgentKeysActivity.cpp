@@ -1,12 +1,12 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentKeysActivity.h"
 
+#include <AgentLink/Stroke.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 
 #include "AgentDetailActivity.h"
@@ -30,9 +30,13 @@ constexpr int ROW_GAP = 8;
 constexpr int BOTTOM = 16;
 // A repaint waits this long after the last tap (and only when what it shows changed).
 constexpr unsigned long PAUSE_MS = 500;
-// The daemon reads a stroke whose extent stays under 18 px as a tap; anything longer here is a
-// swipe, which this keyboard does not offer.
-constexpr int TAP_SLOP = 18;
+// A swipe that starts this close to the left edge is never a word: the edge swipe there is back.
+// The SDK's back band is the left 25 % (120 px: q w e a s z), too wide for a keyboard whose words
+// start there, so a letter swipe from further in types and only one from here can be back.
+constexpr int BACK_EDGE_PX = 24;
+// The touch rate goes to the log once per boot, from the first swipe at least this long.
+constexpr uint32_t RATE_LOG_MIN_MS = 200;
+bool rateLogged = false;
 
 const char* const LETTERS[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
 // The symbols layer: digits and what PROTOCOL §6a types literally.
@@ -139,6 +143,7 @@ bool AgentKeysActivity::sendLayout() {
 void AgentKeysActivity::apply(const agentlink::KbCands& c) {
   // The key of the tap this answers.
   const uint16_t cp = c.seq >= 1 && c.seq <= seq && seq - c.seq < PENDING ? pendingCp[c.seq % PENDING] : 0;
+  const bool swipe = cp == CP_SWIPE;
   if (c.err == AL_RESULT_ERR_UNSUPPORTED) {
     err = Err::Unsupported;  // not a terminal the daemon can type into (Kitty only today)
     return;
@@ -194,11 +199,12 @@ void AgentKeysActivity::apply(const agentlink::KbCands& c) {
     typed = agentlink::KB_ERR_NONE;
     return;
   }
-  if (!isLetter(cp)) return;  // the layer key types nothing
+  if (!isLetter(cp) && !swipe) return;  // the layer key types nothing
   takeCands();
   if (c.typed == agentlink::KB_ERR_NONE) return;
-  // The tap-run's best spelling replaces the word it typed before; a new run appends.
-  const bool joins = (tapOpen && !words.empty()) || glue;
+  // The tap-run's best spelling replaces the word it typed before; a new run or a swipe appends
+  // (after a symbol both glue on).
+  const bool joins = (!swipe && tapOpen && !words.empty()) || glue;
   const std::string full = (joins ? prefix : std::string()) + c.cands[c.typed];
   if (joins) {
     words.back() = full;
@@ -207,7 +213,7 @@ void AgentKeysActivity::apply(const agentlink::KbCands& c) {
     words.push_back(full);
   }
   glue = false;
-  tapOpen = true;
+  tapOpen = !swipe;  // a swipe is a whole word: the next tap starts a new one
 }
 
 void AgentKeysActivity::onPicked(const uint8_t index) {
@@ -295,6 +301,29 @@ void AgentKeysActivity::returned() {
   shownHash = contentHash();                             // the activity manager repaints this screen now
 }
 
+bool AgentKeysActivity::swipeableAt(const int key, const int x) const {
+  return key >= 0 && !symbols && isLetter(keys[key].cp) && x >= BACK_EDGE_PX;
+}
+
+void AgentKeysActivity::sendSwipe(Link& link) {
+  holdHint = false;
+  // The touch rate, once: what a stroke is sampled at on this panel (the tester needs it).
+  if (!rateLogged && path.durationMs() >= RATE_LOG_MIN_MS) {
+    rateLogged = true;
+    const uint32_t ms = path.durationMs();
+    LOG_INF("ALINK", "keys: touch rate %u Hz (%u samples in %u ms, %u Hz moving), %u points kept",
+            static_cast<unsigned>(path.samples() * 1000u / ms), static_cast<unsigned>(path.samples()),
+            static_cast<unsigned>(ms), static_cast<unsigned>(path.moves() * 1000u / ms),
+            static_cast<unsigned>(path.size()));
+  }
+  if (link.kbStroke(seq + 1, path.points(), path.size())) {
+    ++seq;
+    pendingCp[seq % PENDING] = CP_SWIPE;
+  }
+  LOG_DBG("ALINK", "keys: swipe seq %u, %u points, %u ms", static_cast<unsigned>(seq),
+          static_cast<unsigned>(path.size()), static_cast<unsigned>(path.durationMs()));
+}
+
 int AgentKeysActivity::keyAt(const int x, const int y) const {
   for (int i = 0; i < keyCount; ++i) {
     if (keys[i].box.contains(x, y)) return i;
@@ -319,13 +348,18 @@ void AgentKeysActivity::handleTouch() {
     downKey = keyAt(x, y);
     downCand = candAt(x, y);
     downStrip = stripBox.contains(x, y);
+    downSwipeable = swipeableAt(downKey, x);
+    path.begin(x, y);
   }
+  // Every loop pass while the finger is down; nothing is drawn until it lifts.
   if (down && mappedInput.isScreenTouchHeld(x, y)) {
     lastX = x;
     lastY = y;
+    path.add(x, y, static_cast<uint32_t>(millis() - downAt));
   }
   if (!down || !mappedInput.wasScreenTouchReleased()) return;
   down = false;
+  path.finish();
   const unsigned long held = millis() - downAt;
   lastTapAt = millis();
   if (!link) return;
@@ -344,7 +378,12 @@ void AgentKeysActivity::handleTouch() {
       return;
     }
     if (err == Err::Unsupported) return;  // the keys are off
-    if (!stillOn || std::abs(lastX - downX) >= TAP_SLOP || std::abs(lastY - downY) >= TAP_SLOP) return;
+    const agentlink::StrokeKind kind = agentlink::classifyStroke(downSwipeable, path.extent(), stillOn);
+    if (kind == agentlink::StrokeKind::Ignore) return;
+    if (kind == agentlink::StrokeKind::Swipe) {
+      sendSwipe(*link);
+      return;
+    }
     if (k.cp == agentlink::KB_CP_LAYER) {
       symbols = !symbols;
       {
@@ -446,14 +485,17 @@ void AgentKeysActivity::loop() {
     return;
   }
 
-  // Back: the key, the header chevron (its release ends a touch) or the edge swipe.
-  if (agentscreens::wentBack(mappedInput, backBox)) {
+  // Back: the key, the header chevron (its release ends a touch) or the edge swipe. A swipe from a
+  // letter key (away from the edge) is a word even where the SDK sees the edge swipe: its lift
+  // belongs to handleTouch, never to both.
+  const bool wordLifts = down && downSwipeable && mappedInput.wasScreenTouchReleased();
+  if (!wordLifts && agentscreens::wentBack(mappedInput, backBox)) {
     close(false);
     return;
   }
   handleTouch();
 
-  // No feedback per tap: the box and the candidates repaint once the taps pause.
+  // No feedback per tap or swipe: the box and the candidates repaint once the touches pause.
   if (!down && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
 }
 

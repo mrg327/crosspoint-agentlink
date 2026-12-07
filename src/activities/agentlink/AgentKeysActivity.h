@@ -3,6 +3,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include <AgentLink/Link.h>
 #include <AgentLink/Repaint.h>
+#include <AgentLink/Stroke.h>
 
 #include <string>
 #include <vector>
@@ -10,11 +11,12 @@
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
-// Tap to type into a session's terminal (design canvas frame 11; core PROTOCOL.md §6a, KEYS).
+// Tap or swipe to type into a session's terminal (design canvas frame 11; core PROTOCOL.md §6a,
+// KEYS).
 //
-// The device draws a QWERTY keyboard and sends its key rectangles (kb_start) and each tap as a
-// stroke (kb_stroke); the daemon spells the word being tapped, types its best guess into the
-// terminal (Kitty) and answers up to four candidates (kb_cands). A tap on a candidate swaps it in
+// The device draws a QWERTY keyboard and sends its key rectangles (kb_start) and each touch as a
+// stroke (kb_stroke); the daemon spells the word being tapped, or decodes a swipe, types its best
+// guess into the terminal (Kitty) and answers up to four candidates (kb_cands). A tap on a candidate swaps it in
 // (kb_pick). `?12` switches to digits and symbols on the device, which sends kb_start again with
 // the same kid. Send is held 1 s (the daemon's guard); accepted, the keyboard closes keeping what
 // was typed (kb_end 0) and the screen goes back to the session. Back closes it the same way.
@@ -26,12 +28,17 @@
 // disc in the candidate strip; a tap on the strip opens the request (AgentDetailActivity) over
 // the keyboard, which comes back once it is answered.
 //
-// The panel: the keyboard is drawn once on entry (a half refresh). Taps give no feedback of their
-// own: the text box and the candidates repaint (one fast refresh) only once ~500 ms have passed
-// since the last tap and what they show changed. The text box shows the daemon's composition:
-// kb_cands.line from a daemon with proto 0.27 (the latest only: queued taps are answered once),
-// otherwise rebuilt from each kb_cands in order (the daemon owns the words; the device never
-// sends text).
+// Touches (agentlink::StrokePath, classifyStroke): the path is sampled every loop pass while the
+// finger is down. On lift, an extent under 18 px is a tap (on its key, as before); a longer one
+// that started on a letter key (letters layer, not within BACK_EDGE_PX of the left edge) is one
+// word: the whole path in one kb_stroke, which the daemon decodes and types after a space. A drag
+// from space, ⌫, ?12, Send, a symbol or the strip does nothing (so the ⌫ and Send holds stay).
+//
+// The panel: the keyboard is drawn once on entry (a half refresh). Taps and swipes give no
+// feedback of their own (no trail): the text box and the candidates repaint (one fast refresh)
+// only once ~500 ms have passed since the last touch and what they show changed. The text box shows the daemon's
+// composition: kb_cands.line from a daemon with proto 0.27 (the latest only: queued taps are answered once), otherwise
+// rebuilt from each kb_cands in order (the daemon owns the words; the device never sends text).
 class AgentKeysActivity final : public Activity {
  public:
   AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
@@ -49,8 +56,9 @@ class AgentKeysActivity final : public Activity {
     agentscreens::Box box;
   };
   static constexpr size_t MAX_KEYS = agentlink::KB_MAX_KEYS;
-  static constexpr size_t PENDING = 32;        // taps not yet answered, by seq
-  static constexpr uint16_t CP_SEND = 0xFFFF;  // drawn here, never in kb_start: Send is a hold
+  static constexpr size_t PENDING = 32;         // taps not yet answered, by seq
+  static constexpr uint16_t CP_SEND = 0xFFFF;   // drawn here, never in kb_start: Send is a hold
+  static constexpr uint16_t CP_SWIPE = 0xFFFE;  // in pendingCp: the stroke was a swipe
 
   void buildLayout();
   bool sendLayout();
@@ -63,6 +71,9 @@ class AgentKeysActivity final : public Activity {
   // Back from the request: what the panel will show.
   void returned();
   void handleTouch();
+  // A drag from key `key` started at x would be a word (a letter, away from the back edge).
+  bool swipeableAt(int key, int x) const;
+  void sendSwipe(agentlink::Link& link);
   void close(bool sent);
   int keyAt(int x, int y) const;
   int candAt(int x, int y) const;
@@ -107,6 +118,8 @@ class AgentKeysActivity final : public Activity {
   int downKey = -1;
   int downCand = -1;
   bool downStrip = false;
+  bool downSwipeable = false;  // swipeableAt() at touch-down
+  agentlink::StrokePath path;  // 1.2 KB: the touch being drawn
   int downX = 0, downY = 0, lastX = 0, lastY = 0;
   unsigned long downAt = 0;
   unsigned long lastTapAt = 0;

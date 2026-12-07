@@ -10,7 +10,6 @@ namespace agentlink {
 namespace {
 // Envelope keys.
 constexpr uint64_t K_T = 0, K_ID = 1, K_RE = 2, K_BODY = 3;
-constexpr size_t PAYLOAD_CAP = 512;
 // Extension keys (protocol/ext/keys.cddl): message types not in the base names.
 constexpr uint8_t MT_KB_START = 20;
 constexpr uint8_t MT_KB_STROKE = 21;
@@ -209,8 +208,8 @@ void Link::requestResync() { resyncWanted = true; }
 
 bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bodyLen, const uint32_t re,
                         uint32_t& idOut) {
-  uint8_t payload[PAYLOAD_CAP];
-  CborWriter w(payload, sizeof(payload));
+  uint8_t* const payload = txPayload;
+  CborWriter w(payload, sizeof(txPayload));
   const uint32_t id = nextId++;
   w.map(re ? 4 : 3);
   w.uint(K_T);
@@ -222,7 +221,7 @@ bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bo
     w.uint(re);
   }
   w.uint(K_BODY);
-  if (!w.ok() || w.size() + bodyLen > sizeof(payload)) return false;
+  if (!w.ok() || w.size() + bodyLen > sizeof(txPayload)) return false;
   memcpy(payload + w.size(), body, bodyLen);
   if (port.messageFramed()) {
     port.write(payload, w.size() + bodyLen);
@@ -463,13 +462,6 @@ uint32_t Link::kbStart(const uint32_t kid, const uint32_t sid, const KeyRect* ke
 
 uint32_t Link::kbStroke(const uint32_t seq, const StrokePoint* pts, const size_t count) {
   if (linkState != LinkState::Linked || kbOpenKid == 0 || count == 0 || count > KB_MAX_POINTS) return 0;
-  uint8_t packed[KB_MAX_POINTS * 6];
-  for (size_t i = 0; i < count; ++i) {
-    uint8_t* p = packed + i * 6;
-    putLe16(p, static_cast<uint16_t>(pts[i].x));
-    putLe16(p + 2, static_cast<uint16_t>(pts[i].y));
-    putLe16(p + 4, pts[i].ms);
-  }
   uint8_t body[KB_MAX_POINTS * 6 + 24];
   CborWriter w(body, sizeof(body));
   w.map(3);
@@ -478,8 +470,14 @@ uint32_t Link::kbStroke(const uint32_t seq, const StrokePoint* pts, const size_t
   w.uint(1);
   w.uint(seq);
   w.uint(2);
-  w.bytes(packed, count * 6);
-  if (!w.ok()) return 0;
+  // pts: the bstr head, then the points packed straight after it.
+  uint8_t* p = w.bytesHead(count * 6);
+  if (!w.ok() || !p) return 0;
+  for (size_t i = 0; i < count; ++i, p += 6) {
+    putLe16(p, static_cast<uint16_t>(pts[i].x));
+    putLe16(p + 2, static_cast<uint16_t>(pts[i].y));
+    putLe16(p + 4, pts[i].ms);
+  }
   uint32_t id = 0;
   if (!sendEnvelope(MT_KB_STROKE, body, w.size(), 0, id)) return 0;
   return id;
