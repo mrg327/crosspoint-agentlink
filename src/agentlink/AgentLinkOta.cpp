@@ -15,6 +15,7 @@
 #include <esp_system.h>
 #include <sdkconfig.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -285,7 +286,8 @@ class LinkSink final : public agentlink::FwAckSink {
 EspOtaHal hal;
 LinkSink sink;
 agentlink::Ota ota(hal, sink);
-bool shown = false;
+// The update screen has painted the ending (finalShown, from the render task).
+std::atomic<bool> shown{false};
 uint32_t doneAtMs = 0;
 uint32_t seenEnds = 0;
 bool linkUpdateBoot = false;  // this boot runs an image the link put there, not yet welcomed

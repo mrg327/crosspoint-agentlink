@@ -59,6 +59,7 @@
 #include "agentlink/AgentLinkService.h"
 #include "agentlink/StallGuard.h"
 #if defined(CROSSPOINT_AGENTLINK_OTA)
+#include "activities/agentlink/AgentOtaActivity.h"
 #include "agentlink/AgentLinkOta.h"
 #endif
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -1212,6 +1213,9 @@ void loop() {
   const bool agentlinkOwnsSerial = agentlinksvc::tick(gpio.isUsbConnected(), &onAgentLinkLine, &remoteActed);
 #if defined(CROSSPOINT_AGENTLINK_BLE)
   AgentPairActivity::showIfPairing(renderer, mappedInputManager);
+#endif
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  AgentOtaActivity::showIfUpdating(renderer, mappedInputManager);
 #endif
 #else
   constexpr bool agentlinkOwnsSerial = false;

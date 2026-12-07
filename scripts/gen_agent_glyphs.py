@@ -187,6 +187,19 @@ SHAPES = {
         seg(17, 9, 12, 15, 2),
     ),
     "send": union(poly([(20, 5), (20, 13), (6, 13)], 2.4), poly([(10, 9), (6, 13), (10, 17)], 2.4)),
+    # Firmware update: an arrow down into the device's tray, and the hourglass of a timed-out one.
+    "update": union(
+        seg(12, 2.5, 12, 14, 2.4),
+        poly([(7, 9.5), (12, 14.5), (17, 9.5)], 2.4),
+        poly([(3, 14.5), (3, 20.5), (21, 20.5), (21, 14.5)], 2.4),
+    ),
+    "hourglass": union(
+        seg(5.5, 3, 18.5, 3, 2.2),
+        seg(5.5, 21, 18.5, 21, 2.2),
+        poly([(7.5, 3), (7.5, 6.5), (12, 12), (16.5, 6.5), (16.5, 3)], 2),
+        poly([(7.5, 21), (7.5, 17.5), (12, 12), (16.5, 17.5), (16.5, 21)], 2),
+        fill_poly([(9, 21), (12, 16.5), (15, 21)]),
+    ),
     **{f"digit{d}_": shape for d, shape in enumerate(DIGITS)},
 }
 
@@ -236,6 +249,9 @@ GLYPHS = [
     ("keyboard", 44),  # the keyboard button
     ("backspace", 30),  # keys
     ("send", 34),
+    ("update", 28),  # the Updating screen's header
+    ("update", 96),
+    ("hourglass", 36),  # an update that timed out
 ] + [(f"digit{d}_", 80) for d in range(10)]
 
 
