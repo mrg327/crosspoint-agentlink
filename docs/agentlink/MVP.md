@@ -355,6 +355,7 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
 | `CMD:TAP fx fy [ms]` | a touch at a fraction of the screen as shown, held ms (any build with the test hooks) |
 | `CMD:SWIPE ms fx1 fy1 fx2 fy2 …` | a finger down at the first point, through up to 16, lifted at the last after ms: `SWIPE_OK` / `SWIPE_ERR` |
+| `CMD:BATT` / `CMD:BATT LOG` / `CMD:BATT CLEAR` | the battery now (`BATT_OK up … pct … mv … chg …`); the samples kept once a minute since boot, for drain runs off the cable ([research/power.md](research/power.md)); forget them |
 
 Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. A mode other than the build default,
 `-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in `platformio.agentlink.ini`, is kept in

@@ -1035,6 +1035,89 @@ static void shownToPanel(const float fx, const float fy, float& nx, float& ny) {
 }
 #endif
 
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+// CMD:BATT (docs/agentlink/research/power.md): the battery against time, for drain runs. The cable
+// charges the cell, so a run happens away from the PC: one sample a minute is kept in PSRAM (a
+// day's worth, lost at a reset or a sleep) and read back with CMD:BATT LOG once the cable is in.
+namespace battlog {
+struct Sample {
+  uint32_t upS;   // seconds since boot
+  uint16_t mv;    // 0 = not read
+  uint8_t pct;    // 255 = not read
+  uint8_t flags;  // 1 charging, 2 BLE radio up, 4 linked to a daemon, 8 CPU at the low-power clock
+};
+constexpr size_t CAP = 1440;
+constexpr unsigned long PERIOD_MS = 60000;
+Sample* ring = nullptr;
+size_t count = 0;  // samples held, CAP at most
+size_t next = 0;   // where the next one goes
+unsigned long lastMs = 0;
+
+Sample read() {
+  static const BatteryMonitor battery;
+  const BatteryMonitor::Status s = battery.readStatus();
+  Sample out = {};
+  out.upS = static_cast<uint32_t>(millis() / 1000);
+  out.mv = s.millivoltsKnown ? s.millivolts : 0;
+  out.pct = s.percentageKnown ? static_cast<uint8_t>(std::min<uint16_t>(s.percentage, 100)) : 255;
+  if (s.chargingKnown && s.charging) out.flags |= 1;
+#if defined(CROSSPOINT_AGENTLINK)
+  if (agentlinksvc::holdsCpu()) out.flags |= 2;
+  const agentlink::Link* l = agentlinksvc::link();
+  if (l && l->state() == agentlink::LinkState::Linked) out.flags |= 4;
+#endif
+  if (getCpuFrequencyMhz() <= static_cast<uint32_t>(HalPowerManager::LOW_POWER_FREQ)) out.flags |= 8;
+  return out;
+}
+
+// From loop(). The gauge shares its bus with the themes' reads on the render task: under the
+// render lock, as the capacity load is, and tried again on the next pass when it is taken.
+void tick() {
+#ifdef BOARD_HAS_PSRAM
+  if (lastMs != 0 && millis() - lastMs < PERIOD_MS) return;
+  if (!ring) ring = static_cast<Sample*>(heap_caps_malloc(CAP * sizeof(Sample), MALLOC_CAP_SPIRAM));
+  if (!ring) {
+    lastMs = millis() | 1;  // no memory: try again in a minute
+    return;
+  }
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
+  ring[next] = read();
+  next = (next + 1) % CAP;
+  if (count < CAP) ++count;
+  lastMs = millis() | 1;
+#endif
+}
+
+void print(const char* tag, const Sample& s) {
+  logSerial.printf("%s up %lu pct %d mv %u chg %d ble %d linked %d lowclk %d\n", tag, static_cast<unsigned long>(s.upS),
+                   s.pct == 255 ? -1 : static_cast<int>(s.pct), static_cast<unsigned>(s.mv), s.flags & 1 ? 1 : 0,
+                   s.flags & 2 ? 1 : 0, s.flags & 4 ? 1 : 0, s.flags & 8 ? 1 : 0);
+}
+
+// CMD:BATT: one reading now. CMD:BATT LOG: the kept samples, oldest first. CMD:BATT CLEAR: forget them.
+void command(const String& arg) {
+  if (arg == "LOG") {
+    logSerial.printf("BATT_LOG %u\n", static_cast<unsigned>(count));
+    for (size_t i = 0; i < count; ++i) print("B", ring[(next + CAP - count + i) % CAP]);
+    logSerial.print("BATT_END\n");
+  } else if (arg == "CLEAR") {
+    count = next = 0;
+    logSerial.print("BATT_OK cleared\n");
+  } else if (arg.isEmpty()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) {
+      print("BATT_OK", read());
+    } else {
+      logSerial.print("BATT_ERR busy\n");  // a paint holds the gauge's bus: ask again
+    }
+  } else {
+    logSerial.print("BATT_ERR\n");
+  }
+}
+}  // namespace battlog
+#endif
+
 // One text line from the USB serial console: the CMD: screenshot and test hooks.
 static void handleSerialLine(String& line, bool& remoteActed) {
   (void)remoteActed;  // only the test hooks inject input
@@ -1131,6 +1214,11 @@ static void handleSerialLine(String& line, bool& remoteActed) {
       }
       ok = ok && count >= 2 && gpio.injectSwipe(nx, ny, count, static_cast<unsigned long>(holdMs));
       logSerial.print(ok ? "SWIPE_OK\n" : "SWIPE_ERR\n");
+    } else if (cmd == "BATT" || cmd.startsWith("BATT ")) {
+      String arg = cmd.substring(4);
+      arg.trim();
+      arg.toUpperCase();
+      battlog::command(arg);
 #if defined(CROSSPOINT_AGENTLINK)
     } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
       // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
@@ -1232,6 +1320,10 @@ void loop() {
   }
 
   renderer.setFadingFix(SETTINGS.fadingFix && CrossPointSettings::fadingFixSupported());
+
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  battlog::tick();
+#endif
 
   // The ROM console does not depend on Arduino USB CDC's connection state.
   if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && millis() - lastMemPrint >= 10000) {
