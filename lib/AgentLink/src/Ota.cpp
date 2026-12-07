@@ -18,6 +18,12 @@ Ota::~Ota() {
   if (pendBuf) hal.release(pendBuf);
 }
 
+void Ota::boot(const uint32_t nowMs, const bool unconfirmed, const bool fromLink) {
+  bootMs = nowMs;
+  notConfirmed = unconfirmed;
+  confirmFromLink = fromLink;
+}
+
 uint8_t Ota::percent() const {
   if (imgSize == 0) return 0;
   return static_cast<uint8_t>(static_cast<uint64_t>(nextOff) * 100 / imgSize);
@@ -102,6 +108,11 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
   const char* busy = nullptr;
   if (st != OtaPhase::Idle) {
     busy = "Already updating";
+  } else if (const char* blocked = hal.blocker()) {
+    busy = blocked;
+  } else {
+    const OtaPower p = hal.power();
+    if (p.hasBattery && p.percent < OTA_MIN_BATTERY && !p.charging) busy = "Battery too low";
   }
   if (busy) {
     ack(FwStatus::Busy, busy, id);
@@ -115,7 +126,7 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
   const OtaResult r = hal.begin(b.size);
   if (r != OtaResult::Ok) {
     const char* e = hal.error();
-    const char* msg = e && e[0]                       ? e
+    const char* msg = e && e[0]                     ? e
                       : r == OtaResult::Unsupported ? "This device can't update itself"
                       : r == OtaResult::Fail        ? "Flash error"
                                                     : "Update refused";
@@ -140,8 +151,7 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
   ack(FwStatus::Go, nullptr, id);
 }
 
-void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, const uint32_t id,
-                  const uint32_t nowMs) {
+void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, const uint32_t id, const uint32_t nowMs) {
   if (st != OtaPhase::Receiving) {
     if (st == OtaPhase::Idle) ack(FwStatus::Stopped, nullptr, id);
     return;
@@ -223,6 +233,10 @@ void Ota::finish(const uint32_t nowMs, const uint32_t re) {
 
 void Ota::fwLinked(const bool welcomed, const uint32_t nowMs) {
   (void)nowMs;
+  if (welcomed && notConfirmed) {
+    notConfirmed = false;
+    hal.confirm();
+  }
   if (st == OtaPhase::Receiving) linkDown = !welcomed;
 }
 
@@ -237,6 +251,16 @@ void Ota::tick(const uint32_t nowMs) {
     if (!writeOne(nowMs)) break;
   }
   if (st == OtaPhase::Receiving && nowMs - lastMs >= OTA_IDLE_TIMEOUT_MS) stop(OtaEnd::TimedOut, true);
+  if (notConfirmed) {
+    const uint32_t up = nowMs - bootMs;
+    if (!confirmFromLink && up >= OTA_HEALTHY_MS) {
+      notConfirmed = false;
+      hal.confirm();
+    } else if (confirmFromLink && up >= OTA_CONFIRM_MS) {
+      notConfirmed = false;
+      hal.rollback();  // the bootloader boots the previous image: this one was never welcomed
+    }
+  }
 }
 
 }  // namespace agentlink

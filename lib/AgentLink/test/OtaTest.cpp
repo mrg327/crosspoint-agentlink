@@ -93,8 +93,12 @@ class FakeHal : public OtaHal {
   OtaResult beginResult = OtaResult::Ok;
   OtaResult finishResult = OtaResult::Ok;
   std::string err;
+  OtaPower pw;
+  const char* block = nullptr;
   bool bulkOn = false;
   int bulkCalls = 0;
+  int confirms = 0;
+  int rollbacks = 0;
   int liveAllocs = 0;
 
   OtaResult begin(const uint32_t size) override {
@@ -135,6 +139,8 @@ class FakeHal : public OtaHal {
     open = false;
   }
   const char* error() const override { return err.c_str(); }
+  OtaPower power() override { return pw; }
+  const char* blocker() override { return block; }
   uint8_t* alloc(const size_t len) override {
     ++liveAllocs;
     return new uint8_t[len];
@@ -147,6 +153,8 @@ class FakeHal : public OtaHal {
     bulkOn = on;
     ++bulkCalls;
   }
+  void confirm() override { ++confirms; }
+  void rollback() override { ++rollbacks; }
 };
 
 struct Ack {
@@ -267,7 +275,8 @@ TEST(Sha256, KnownAnswers) {
   // Two blocks, fed in odd pieces.
   const char* s = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
   Sha256 h;
-  for (size_t i = 0; i < strlen(s); i += 5) h.update(reinterpret_cast<const uint8_t*>(s + i), std::min<size_t>(5, strlen(s) - i));
+  for (size_t i = 0; i < strlen(s); i += 5)
+    h.update(reinterpret_cast<const uint8_t*>(s + i), std::min<size_t>(5, strlen(s) - i));
   h.finish(d);
   EXPECT_EQ(hexOf(d, 32), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 }
@@ -505,6 +514,35 @@ TEST(Ota, FlashAndImageFailures) {
 
 TEST(Ota, RefusalsAndTheirWords) {
   {
+    Rig r;  // low battery, not charging
+    r.hal.pw.percent = 14;
+    r.begin();
+    auto a = r.sink.take();
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].st, FwStatus::Busy);
+    EXPECT_EQ(a[0].msg, "Battery too low");
+    EXPECT_EQ(a[0].next, 0u);
+    EXPECT_EQ(r.ota.phase(), OtaPhase::Idle);
+    EXPECT_FALSE(r.hal.open);
+    r.hal.pw.charging = true;  // charging: fine
+    r.begin();
+    EXPECT_EQ(r.sink.take()[0].st, FwStatus::Go);
+  }
+  {
+    Rig r;  // 15% is enough
+    r.hal.pw.percent = 15;
+    r.begin();
+    EXPECT_EQ(r.sink.take()[0].st, FwStatus::Go);
+  }
+  {
+    Rig r;
+    r.hal.block = "USB drive on";
+    r.begin();
+    auto a = r.sink.take();
+    EXPECT_EQ(a[0].st, FwStatus::Busy);
+    EXPECT_EQ(a[0].msg, "USB drive on");
+  }
+  {
     Rig r;  // another image while one is open
     r.begin();
     r.sink.take();
@@ -576,6 +614,47 @@ TEST(Ota, StopAndCancel) {
     EXPECT_EQ(r.ota.lastEnd(), OtaEnd::Cancelled);
     EXPECT_FALSE(r.hal.bulkOn);
     EXPECT_EQ(r.hal.liveAllocs, 0);
+  }
+}
+
+TEST(Ota, RollbackGuard) {
+  {
+    Rig r;  // an update from this link: a welcome keeps it
+    r.ota.boot(0, true, true);
+    r.ota.tick(OTA_HEALTHY_MS * 2);
+    EXPECT_EQ(r.hal.confirms, 0);
+    r.ota.fwLinked(true, 1000);
+    EXPECT_EQ(r.hal.confirms, 1);
+    EXPECT_FALSE(r.ota.unconfirmed());
+    r.ota.fwLinked(true, 2000);  // a re-welcome changes nothing
+    r.ota.tick(OTA_CONFIRM_MS + 1);
+    EXPECT_EQ(r.hal.confirms, 1);
+    EXPECT_EQ(r.hal.rollbacks, 0);
+  }
+  {
+    Rig r;  // never welcomed: the old image after 5 min
+    r.ota.boot(100, true, true);
+    r.ota.tick(100 + OTA_CONFIRM_MS - 1);
+    EXPECT_EQ(r.hal.rollbacks, 0);
+    r.ota.tick(100 + OTA_CONFIRM_MS);
+    EXPECT_EQ(r.hal.rollbacks, 1);
+    EXPECT_EQ(r.hal.confirms, 0);
+  }
+  {
+    Rig r;  // unconfirmed but not from the link (the Wi-Fi updater): keeps itself after a minute
+    r.ota.boot(0, true, false);
+    r.ota.tick(OTA_HEALTHY_MS - 1);
+    EXPECT_EQ(r.hal.confirms, 0);
+    r.ota.tick(OTA_HEALTHY_MS);
+    EXPECT_EQ(r.hal.confirms, 1);
+    EXPECT_EQ(r.hal.rollbacks, 0);
+  }
+  {
+    Rig r;  // a confirmed image does nothing
+    r.ota.boot(0, false, false);
+    r.ota.fwLinked(true, 10);
+    r.ota.tick(OTA_CONFIRM_MS * 2);
+    EXPECT_EQ(r.hal.confirms + r.hal.rollbacks, 0);
   }
 }
 

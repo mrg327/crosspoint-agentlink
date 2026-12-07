@@ -7,9 +7,10 @@
 
 // Firmware update, device side (core PROTOCOL.md §6c, protocol/ext/fw.cddl; the StopWatch's
 // core/ota.c is the reference): the daemon pushes an app image into the spare slot in 2 KB chunks,
-// the device checks it against the SHA-256 it announced and restarts into it.
+// the device checks it against the SHA-256 it announced and restarts into it. Also the rollback
+// guard: an image an update put there keeps itself only once a daemon welcomes it.
 //
-// Portable: the flash comes through OtaHal; acks go out through FwAckSink
+// Portable: the flash, the power and the clock come through OtaHal; acks go out through FwAckSink
 // (the link, while there is one). Single-threaded: everything from the main loop.
 namespace agentlink {
 
@@ -17,6 +18,12 @@ enum class FwStatus : uint8_t { Go = 0, Done = 1, Busy = 2, Bad = 3, Fail = 4, S
 
 constexpr uint32_t OTA_IDLE_TIMEOUT_MS = 30000;  // no chunk for this long: the transfer is dropped
 constexpr uint32_t OTA_RESTART_DELAY_MS = 1000;  // from the `done` ack to the restart
+// An image an update put in place and no daemon welcomed by then restarts into the old one.
+constexpr uint32_t OTA_CONFIRM_MS = 300000;
+// An image that booted unconfirmed but not from this link (upstream's Wi-Fi update) keeps itself
+// after running this long: nothing will ever welcome it.
+constexpr uint32_t OTA_HEALTHY_MS = 60000;
+constexpr uint8_t OTA_MIN_BATTERY = 15;  // percent; below it, and not charging: busy
 constexpr size_t OTA_CHUNK_MAX = 2048;   // fw_chunk.data (ext/fw.cddl)
 constexpr size_t OTA_MSG_MAX = 48;       // fw_ack.msg
 constexpr size_t OTA_VER_MAX = 32;       // fw_begin.ver
@@ -30,6 +37,12 @@ constexpr size_t OTA_WRITES_PER_TICK = 2;
 
 // What the flash driver says.
 enum class OtaResult : uint8_t { Ok, Bad, Fail, Unsupported };
+
+struct OtaPower {
+  bool hasBattery = true;
+  uint8_t percent = 100;
+  bool charging = false;  // or on external power
+};
 
 // fw_begin, decoded. `shaLen` and `patch.baseLen` say what came, so a wrong length is refused.
 struct FwPatch {
@@ -78,12 +91,19 @@ class OtaHal {
   virtual void abort() = 0;
   // The words for the last failure (≤ OTA_MSG_MAX), "" when it has none.
   virtual const char* error() const = 0;
+  virtual OtaPower power() = 0;
+  // Why an update cannot start now apart from the battery ("USB drive on"), or nullptr.
+  virtual const char* blocker() = 0;
   // A buffer for the chunks between the link and the flash (OTA_PENDING × OTA_CHUNK_MAX), off the
   // internal RAM where there is PSRAM; nullptr when there is no room.
   virtual uint8_t* alloc(size_t len) = 0;
   virtual void release(uint8_t* p) = 0;
   // The transfer runs (true) or ended (false): BLE asks for its shortest connection interval.
   virtual void bulk(bool on) { (void)on; }
+  // The rollback guard: the running image keeps itself (confirm) or gives way to the previous one
+  // (rollback: restarts, does not return on the device).
+  virtual void confirm() {}
+  virtual void rollback() {}
 };
 
 enum class OtaPhase : uint8_t { Idle, Receiving, Restart };
@@ -98,11 +118,15 @@ class Ota final : public FwHandler {
   Ota(const Ota&) = delete;
   Ota& operator=(const Ota&) = delete;
 
+  // At boot: whether the running image is still unconfirmed, and whether this link's update put it
+  // there (then only a welcome keeps it; otherwise it keeps itself after OTA_HEALTHY_MS).
+  void boot(uint32_t nowMs, bool unconfirmed, bool fromLink);
+
   void fwBegin(const FwBegin& begin, uint32_t id, uint32_t nowMs) override;
   void fwChunk(uint32_t off, const uint8_t* data, size_t len, uint32_t id, uint32_t nowMs) override;
   void fwLinked(bool welcomed, uint32_t nowMs) override;
 
-  // Writes waiting chunks and runs the timeout. Every main loop pass.
+  // Writes waiting chunks, runs the timeouts and the rollback guard. Every main loop pass.
   void tick(uint32_t nowMs);
   // The user cancelled on the device (Back): stopped, the daemon told.
   void cancel(uint32_t nowMs);
@@ -124,6 +148,7 @@ class Ota final : public FwHandler {
   OtaEnd lastEnd() const { return endWhy; }
   const char* lastMessage() const { return endMsg; }
   uint32_t endCount() const { return ends; }
+  bool unconfirmed() const { return notConfirmed; }
 
  private:
   void ack(FwStatus s, const char* msg, uint32_t re);
@@ -164,6 +189,10 @@ class Ota final : public FwHandler {
   OtaEnd endWhy = OtaEnd::None;
   char endMsg[OTA_MSG_MAX + 1] = {};
   uint32_t ends = 0;
+
+  bool notConfirmed = false;
+  bool confirmFromLink = false;
+  uint32_t bootMs = 0;
 };
 
 }  // namespace agentlink

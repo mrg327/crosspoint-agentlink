@@ -58,6 +58,9 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "agentlink/AgentLinkService.h"
 #include "agentlink/StallGuard.h"
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+#include "agentlink/AgentLinkOta.h"
+#endif
 #if defined(CROSSPOINT_AGENTLINK_BLE)
 #include "activities/agentlink/AgentPairActivity.h"
 #endif
@@ -1224,7 +1227,13 @@ void loop() {
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep()) {
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  // An update in progress, or an updated image not yet welcomed (a reset would roll it back).
+  const bool otaAwake = agentlinkota::holdsAwake();
+#else
+  constexpr bool otaAwake = false;
+#endif
+  if (userInput || activityManager.preventAutoSleep() || otaAwake) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }

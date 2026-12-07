@@ -27,6 +27,8 @@ bool tick(bool usbPower, agentlink::Link::LineFn lineFn, void* lineCtx);
 void stop();
 // On the way to deep sleep: no radio while the reader sleeps.
 void beforeSleep();
+// USB Drive has the USB PHY (stop() was called): no firmware update now.
+bool usbDriveActive();
 
 // nullptr while no transport is up (or after an allocation failure).
 agentlink::Link* link();

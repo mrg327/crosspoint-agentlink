@@ -3,7 +3,11 @@
 
 #include <AgentLink/Needle.h>
 #include <Arduino.h>
+#include <HalGPIO.h>
+#include <HalPowerManager.h>
 #include <Logging.h>
+#include <Preferences.h>
+#include <WiFi.h>
 #include <esp_app_desc.h>
 #include <esp_app_format.h>
 #include <esp_heap_caps.h>
@@ -15,7 +19,12 @@
 #include <cstring>
 
 #include "AgentLinkService.h"
+#include "StallGuard.h"
 #include "network/FirmwareBoardTag.h"
+
+// The running image confirms itself (agentlinkota::begin, the engine's rollback guard), not
+// initArduino(): Arduino marks a pending image valid before setup() unless this says to wait.
+extern "C" bool verifyRollbackLater() { return true; }
 
 // In every image that can take an update over the link. An image without it would leave the reader
 // unable to update itself again over the link, so it is refused ("Not agentlink firmware"); the
@@ -51,9 +60,38 @@ extern "C" const __attribute__((section(".rodata_desc"))) __attribute__((used)) 
 namespace agentlinkota {
 
 namespace {
+constexpr const char* PREFS_NAMESPACE = "alink";
+// Set when an update over the link made the spare slot the boot slot: the next boot's image then
+// keeps itself only once a daemon welcomes it. Cleared once that boot is settled.
+constexpr const char* PREFS_FROM_LINK = "otanew";
 // The restart waits for the Updating screen's last paint, but not longer than this.
 constexpr uint32_t RESTART_WAIT_MS = 4000;
 constexpr size_t HEAD_LEN = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
+
+void setFromLink(const bool on) {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
+  if (on) {
+    prefs.putUChar(PREFS_FROM_LINK, 1);
+  } else if (prefs.isKey(PREFS_FROM_LINK)) {
+    prefs.remove(PREFS_FROM_LINK);
+  }
+  prefs.end();
+}
+
+bool fromLinkSaved() {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/true)) return false;
+  const bool v = prefs.getUChar(PREFS_FROM_LINK, 0) != 0;
+  prefs.end();
+  return v;
+}
+
+bool runningUnconfirmed() {
+  esp_ota_img_states_t st;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  return run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+}
 
 // The spare app slot through esp_ota_*, erased sector by sector as the image arrives.
 class EspOtaHal final : public agentlink::OtaHal {
@@ -86,7 +124,8 @@ class EspOtaHal final : public agentlink::OtaHal {
 
   agentlink::OtaResult write(const uint8_t* data, const size_t len) override {
     if (!handle) return fail(agentlink::OtaResult::Fail, "No update open", ESP_ERR_INVALID_STATE);
-    if (len > total - written) return fail(agentlink::OtaResult::Bad, "Image longer than announced", ESP_ERR_INVALID_SIZE);
+    if (len > total - written)
+      return fail(agentlink::OtaResult::Bad, "Image longer than announced", ESP_ERR_INVALID_SIZE);
     if (written < HEAD_LEN) {
       const size_t n = len < HEAD_LEN - written ? len : HEAD_LEN - written;
       memcpy(head + written, data, n);
@@ -115,7 +154,11 @@ class EspOtaHal final : public agentlink::OtaHal {
     if (written != total) return fail(agentlink::OtaResult::Bad, "Image incomplete", ESP_ERR_INVALID_SIZE);
     if (!marker.found()) return fail(agentlink::OtaResult::Bad, "Not agentlink firmware", ESP_ERR_INVALID_ARG);
     // Verifies the image (segments, checksum, the appended SHA-256); frees the handle either way.
+    // It reads the whole slot back (about a second for 5 MB): the stall guard hears a beat on each
+    // side, though it would take two minutes to trip.
+    stallguard::beat();
     esp_err_t e = esp_ota_end(handle);
+    stallguard::beat();
     handle = 0;
     if (e != ESP_OK) {
       part = nullptr;
@@ -130,6 +173,7 @@ class EspOtaHal final : public agentlink::OtaHal {
     }
     LOG_INF("OTA", "image verified, boots next from %s", part->label);
     part = nullptr;
+    setFromLink(true);
     return agentlink::OtaResult::Ok;
   }
 
@@ -142,12 +186,42 @@ class EspOtaHal final : public agentlink::OtaHal {
 
   const char* error() const override { return err; }
 
+  agentlink::OtaPower power() override {
+    agentlink::OtaPower p;
+    p.hasBattery = true;
+    const uint16_t pct = powerManager.getBatteryPercentage();
+    p.percent = static_cast<uint8_t>(pct > 100 ? 100 : pct);
+    p.charging = gpio.isUsbConnected();
+    return p;
+  }
+
+  const char* blocker() override {
+    // USB Drive hands the card and the USB PHY to the host (the link is off meanwhile anyway); the
+    // Wi-Fi updater writes the same spare slot.
+    if (agentlinksvc::usbDriveActive()) return "USB drive on";
+    if (WiFi.getMode() != WIFI_MODE_NULL) return "Wi-Fi on";
+    return nullptr;
+  }
+
   uint8_t* alloc(const size_t len) override {
     void* p = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return static_cast<uint8_t*>(p ? p : heap_caps_malloc(len, MALLOC_CAP_8BIT));
   }
 
   void release(uint8_t* p) override { heap_caps_free(p); }
+
+  void confirm() override {
+    const esp_err_t e = esp_ota_mark_app_valid_cancel_rollback();
+    setFromLink(false);
+    LOG_INF("OTA", "image confirmed (%s)", esp_err_to_name(e));
+  }
+
+  void rollback() override {
+    LOG_ERR("OTA", "image not welcomed in %u s: rolling back", static_cast<unsigned>(agentlink::OTA_CONFIRM_MS / 1000));
+    setFromLink(false);
+    esp_ota_mark_app_invalid_rollback_and_reboot();  // returns only when there is nothing to go back to
+    esp_restart();
+  }
 
  private:
   agentlink::OtaResult fail(const agentlink::OtaResult r, const char* msg, const esp_err_t e) {
@@ -203,7 +277,21 @@ agentlink::Ota ota(hal, sink);
 bool shown = false;
 uint32_t doneAtMs = 0;
 uint32_t seenEnds = 0;
+bool linkUpdateBoot = false;  // this boot runs an image the link put there, not yet welcomed
 }  // namespace
+
+void begin() {
+  const bool unconfirmed = runningUnconfirmed();
+  const bool fromLink = fromLinkSaved();
+  // A boot that is not pending (a USB flash, or the bootloader rolled back): the flag is stale.
+  if (!unconfirmed && fromLink) setFromLink(false);
+  linkUpdateBoot = unconfirmed && fromLink;
+  ota.boot(millis(), unconfirmed, linkUpdateBoot);
+  if (unconfirmed) {
+    LOG_INF("OTA", "running %s unconfirmed (%s)", CROSSPOINT_VERSION,
+            fromLink ? "kept once a daemon welcomes it" : "kept after a minute");
+  }
+}
 
 agentlink::Ota& engine() { return ota; }
 
@@ -223,6 +311,14 @@ void tick() {
 }
 
 void finalShown() { shown = true; }
+
+bool holdsAwake() { return ota.active() || (linkUpdateBoot && ota.unconfirmed()); }
+
+void beforeSleep() {
+  if (ota.active()) ota.cancel(millis());
+  // The wake is a reset: an image the link did not put there would roll back for nothing.
+  if (ota.unconfirmed() && !linkUpdateBoot) hal.confirm();
+}
 
 }  // namespace agentlinkota
 #endif

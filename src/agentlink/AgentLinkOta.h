@@ -12,12 +12,19 @@
 // resumes on the next one. Everything on the main loop task.
 namespace agentlinkota {
 
+// Once at boot, before the link: the rollback state of the running image.
+void begin();
 // The engine, for the link (Link::setFwHandler) and the Updating screen.
 agentlink::Ota& engine();
-// Every main loop pass, after the link's tick: writes waiting chunks, the timeout, and the restart once `done` is out and the screen has shown it.
+// Every main loop pass, after the link's tick: writes waiting chunks, timeouts, the rollback guard,
+// and the restart once `done` is out and the screen has shown it.
 void tick();
 // The Updating screen has painted the finished update: the restart need not wait any longer.
 void finalShown();
+// Auto-sleep would reset the reader, and a reset before the welcome rolls the update back.
+bool holdsAwake();
+// On the way to deep sleep: an image that is not this link's keeps itself (the wake is a reset).
+void beforeSleep();
 
 }  // namespace agentlinkota
 #endif

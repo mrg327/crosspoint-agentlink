@@ -66,6 +66,8 @@ void loopBeat(const bool isArmed) {
   armed.store(isArmed);
 }
 
+void beat() { beatMs.store(millis()); }
+
 void renderBegin() { renderSinceMs.store(nowMs()); }
 
 void renderEnd() { renderSinceMs.store(0); }

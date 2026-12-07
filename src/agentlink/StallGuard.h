@@ -24,6 +24,9 @@ constexpr uint32_t STALL_MS = 120000;
 void begin();
 // Top of loop(): the main loop is alive. `armed`: a daemon is linked.
 void loopBeat(bool armed);
+// The main loop is alive inside one long step (a firmware update's image check, its base hash):
+// a beat without changing whether the guard is armed.
+void beat();
 // Render task: around one render.
 void renderBegin();
 void renderEnd();

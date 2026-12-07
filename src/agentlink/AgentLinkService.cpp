@@ -331,9 +331,16 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 #endif
 
   if (want == Transport::Usb && !bundle) allocLink(Transport::Usb);
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  static bool otaBooted = false;
+  if (!otaBooted) {
+    otaBooted = true;
+    agentlinkota::begin();
+  }
+#endif
   if (!bundle) {
 #if defined(CROSSPOINT_AGENTLINK_OTA)
-    agentlinkota::tick();  // the timeout runs without a link too
+    agentlinkota::tick();  // timeouts and the rollback guard run without a link too
 #endif
     return false;
   }
@@ -359,6 +366,9 @@ void stop() {
 }
 
 void beforeSleep() {
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  agentlinkota::beforeSleep();
+#endif
   sleeping = true;
   freeLink("sleep");
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -367,6 +377,8 @@ void beforeSleep() {
 }
 
 agentlink::Link* link() { return bundle ? &bundle->link : nullptr; }
+
+bool usbDriveActive() { return stopped; }
 
 Transport transport() { return bundle ? bundle->via : Transport::None; }
 
