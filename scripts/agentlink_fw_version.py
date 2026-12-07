@@ -28,7 +28,7 @@ def git(project_dir, args):
 def fw_version(project_dir, base):
     sha = git(project_dir, ['rev-parse', '--short=7', 'HEAD']) or 'unknown'
     version = f'{base}-agentlink+{sha}'
-    status = git(project_dir, ['status', '--porcelain', '--untracked-files=no'])
+    status = git(project_dir, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
     if status is None or status:
         version += '.d' + datetime.datetime.now().strftime('%H%M%S')
     version = ''.join(c for c in version if c not in '"\\')
