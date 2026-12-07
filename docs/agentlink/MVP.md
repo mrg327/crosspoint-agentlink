@@ -351,6 +351,8 @@ peripheral role. `agentlink` stays USB only.
   over. USB still wins whenever a daemon answers there. `agentlink::UsbFallback`, host-tested.
 - One link at a time: the link on the old transport is freed before the new one is made, so the
   screens see "link lost" (hatched tiles) for a moment, then a fresh welcome and snapshot.
+- The **Bluetooth tile** (swipe-down panel) is the radio's master switch in this build (below). Off:
+  no BLE at all, USB only.
 - BLE runs only when nothing else wants the radio: never with Wi-Fi on, never while the page turner
   runs, starts or stops, and it gives the radio back when the page turner asks (the page turner's
   start task waits in `releaseCaches()` until the main loop has stopped it). It starts only with the
@@ -361,6 +363,31 @@ peripheral role. `agentlink` stays USB only.
 - Advertising: every 100-150 ms for 30 s after the radio starts or a PC disconnects, then every
   1-1.5 s. None while a PC is connected (one connection).
 
+### The Bluetooth tile
+
+The panel's Bluetooth tile, Settings > Bluetooth's first row (labelled "Bluetooth" in this build) and
+the reader menu's page turner row all flip one setting, `SETTINGS.ble.enabled`
+(`blePageTurnerEnabled` in `settings.json`). Upstream it is the page turner's switch only; in
+`agentlink-x4pro` it is Bluetooth as a whole:
+
+- **Off:** no radio. `TransportInputs::bluetoothOff` makes `bleAllowed()` false (host-tested), so
+  agentlink BLE stops and stays off, even when forced with `CMD:ALINK BLE`; USB still works. The page
+  turner stays off as upstream. Log: `bluetooth off: no radio, USB only`, then `ble off (bluetooth
+  off): heap free …` if the radio was up.
+- **On:** agentlink BLE as above, and the pair window opens for 2 min (`pair window open 120 s
+  (bluetooth on)`). The page turner runs too, but only for a chosen remote (`blePeerAddr`): with none
+  it never scans or takes the radio by itself (`radioVerdict` answers `NoBond` in a book and
+  `NotReading` at Home, as upstream), and Settings > Bluetooth starts it only for a chosen remote,
+  or when the user picks Scan for Remotes or Paired Remotes there (it then stops agentlink BLE first,
+  `ble off (page turner)`, since the screen starts the stack on the main loop). Non-AgentLink builds
+  are unchanged.
+- **Default and migration.** The switch defaults to on here (a settings file without the key reads
+  as on). A reader updated from a build where the switch was the page turner's alone, saved off,
+  comes up with it on once (`bluetooth switch on (once, for the agentlink BLE link)`), so the BLE link
+  does not drop with the update; the NVS key `btmaster` in namespace `alink` marks that done, so a
+  later choice of off sticks. A full-flash `firmware.factory.bin` erases it (the next boot turns the
+  switch on once more).
+
 Log lines (`ALINK`): `transport usb -> ble (mode auto, usb host 0)`, `link up transport usb|ble`,
 `link down transport usb|ble (why)` (plus the old `USB up: …` and `…: link freed`), `ble on as
 AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `ble connect (handle h,
@@ -369,7 +396,8 @@ exchange; `ready` can come before it),
 `ble params: interval i ms, latency l, timeout t ms` (at connect and each update), `ble params asked: …`,
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
 `pair ok|failed`, `pair cancelled: advertising paused 30 s`, `pair refused: a bonded PC asked to
-pair (…)`, `pair window open 120 s: …`.
+pair (…)`, `pair window open 120 s (why): …`, `pair window open (Agents screen waits for the PC): …`,
+`bluetooth off: no radio, USB only` / `bluetooth on`.
 
 ### Pairing
 
@@ -390,9 +418,17 @@ pair (…)`, `pair window open 120 s: …`.
 already holds a bond for (NimBLE's repeat pairing, or a PC it holds an LTK for) is refused at once:
 the bond is kept, the link is dropped, no passkey screen, and the PC's next connect encrypts with the
 bond (`pair refused: a bonded PC asked to pair (its bond|our key), dropped to encrypt`). A PC that
-really lost its side of the bond (Bluetooth reset, `bluetoothctl remove`) pairs again after
-`CMD:ALINK PAIR` (a 2 min window, `pair window open 120 s`; a pairing closes it, as does Back on the
-pairing screen) or `CMD:ALINK UNPAIR`. Before this, NimBLE-Arduino deleted the bond on any such
+really lost its side of the bond (Bluetooth reset, `bluetoothctl remove`) pairs again inside a pair
+window, which opens:
+
+- for 2 min when the Bluetooth tile is turned on;
+- while the Agents screen shows no link ("Waiting for the PC", or the crossed-out PC over hatched
+  tiles), and for 2 min after it leaves that state or closes (`pair window open (Agents screen waits
+  for the PC)`, logged once each time it opens);
+- for 2 min on `CMD:ALINK PAIR` (test hook).
+
+A pairing closes it, as does Back on the pairing screen; `CMD:ALINK UNPAIR` also lets the PC pair
+again. A PC the reader has no bond for pairs at any time, with no window. Before this, NimBLE-Arduino deleted the bond on any such
 request and showed a passkey; a reader reset while linked showed one for 30 s (the SMP timeout) with
 nobody typing (firmware a56e7095). `scripts/patch_nimble_repeat_pairing.py` gives the reader that say
 (NimBLE-Arduino 2.5.1 has no callback for it); `test/test_patch_nimble_repeat_pairing.py`.
@@ -441,6 +477,26 @@ Hardware test (not run yet), on Linux with BlueZ:
    reconnect). Then stop `bluetooth`, delete `/var/lib/bluetooth/<adapter>/identity` (BlueZ makes a
    new IRK), start it, `bluetoothctl remove` the reader, and repeat 3–5.
 
+Hardware test (not run yet): the Bluetooth tile and the pair window, on Linux with BlueZ, the
+reader paired and linked over BLE, the serial console open:
+
+1. Tile off (swipe down, Bluetooth). Pass: `bluetooth off: no radio, USB only` and `ble off
+   (bluetooth off)`; the daemon's link drops, or moves to USB with the cable in and the daemon's USB
+   on (`link up transport usb`); `CMD:BATT` shows `ble 0`. `CMD:ALINK BLE` gives no radio either.
+2. Reboot with the tile off. Pass: it stays off (`bluetooth off (saved)`), no `ble on` line.
+3. Tile on. Pass: `bluetooth on`, `pair window open 120 s (bluetooth on)`, `ble on as AgentLink-XXXX`,
+   and the PC relinks encrypted with no passkey screen (`ble ready: subscribed, encrypted`).
+4. No remote chosen (Settings > Bluetooth > Paired Remotes empty), tile on, open a book for a minute.
+   Pass: no `Reader BLE start requested` and agentlink BLE stays up.
+5. Re-pair: on the PC `bluetoothctl remove <reader address>`; on the reader open the Agents screen
+   (it shows the crossed-out PC). Pass: `pair window open (Agents screen waits for the PC)`;
+   `agentlink pair` gets the passkey screen, `ALINK pair ok`, the link comes up. Repeat with the
+   Agents screen closed and the window expired (more than 2 min since the tile or the screen): `pair
+   refused`, no passkey.
+6. Migration (once per device): flash a build from before this change, turn the page turner off in
+   Settings > Bluetooth, flash this one. Pass: `bluetooth switch on (once, …)`, BLE links; turn the
+   tile off and reboot: it stays off.
+
 ### Test hooks (no unplugging)
 
 Unplugging has wedged the owner's USB hub, so the transport can be forced with the cable in. Run the
@@ -453,7 +509,7 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK AUTO` | back to the rule above |
 | `CMD:ALINK STATUS` | one line: mode, transport, linked, BLE name/ready, reconnects, last PC |
 | `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
-| `CMD:ALINK PAIR` | for 2 min a PC with a bond here may pair again (a new passkey replaces the bond) |
+| `CMD:ALINK PAIR` | for 2 min a PC with a bond here may pair again (a new passkey replaces the bond); the Bluetooth tile and the Agents screen open the same window |
 | `CMD:TAP fx fy [ms]` | a touch at a fraction of the screen as shown, held ms (any build with the test hooks) |
 | `CMD:SWIPE ms fx1 fy1 fx2 fy2 …` | a finger down at the first point, through up to 16, lifted at the last after ms: `SWIPE_OK` / `SWIPE_ERR` |
 | `CMD:BATT` / `CMD:BATT LOG` / `CMD:BATT CLEAR` | the battery now (`BATT_OK up … pct … mv … chg …`); the samples kept once a minute since boot, for drain runs off the cable ([research/power.md](research/power.md)); forget them |
