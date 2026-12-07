@@ -362,7 +362,8 @@ reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypte
 exchange; `ready` can come before it),
 `ble params: interval i ms, latency l, timeout t ms` (at connect and each update), `ble params asked: …`,
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
-`pair ok|failed`, `pair cancelled: advertising paused 30 s`.
+`pair ok|failed`, `pair cancelled: advertising paused 30 s`, `pair refused: a bonded PC asked to
+pair (…)`, `pair window open 120 s: …`.
 
 ### Pairing
 
@@ -378,6 +379,32 @@ exchange; `ready` can come before it),
    ble`). The bond is kept: next time the PC reconnects encrypted, with no screen.
 5. Back (key, header chevron or edge swipe) cancels: the PC is dropped and the reader stops
    advertising for 30 s. A failed or abandoned pairing also closes the screen.
+
+**A PC with a bond here pairs again only in a pair window.** A Pairing Request from a PC the reader
+already holds a bond for (NimBLE's repeat pairing, or a PC it holds an LTK for) is refused at once:
+the bond is kept, the link is dropped, no passkey screen, and the PC's next connect encrypts with the
+bond (`pair refused: a bonded PC asked to pair (its bond|our key), dropped to encrypt`). A PC that
+really lost its side of the bond (Bluetooth reset, `bluetoothctl remove`) pairs again after
+`CMD:ALINK PAIR` (a 2 min window, `pair window open 120 s`; a pairing closes it, as does Back on the
+pairing screen) or `CMD:ALINK UNPAIR`. Before this, NimBLE-Arduino deleted the bond on any such
+request and showed a passkey; a reader reset while linked showed one for 30 s (the SMP timeout) with
+nobody typing (firmware a56e7095). `scripts/patch_nimble_repeat_pairing.py` gives the reader that say
+(NimBLE-Arduino 2.5.1 has no callback for it); `test/test_patch_nimble_repeat_pairing.py`.
+
+Hardware test (not run yet), reset while linked, on Linux with BlueZ and the reader paired:
+
+1. Daemon linked over BLE (`link up transport ble`), the serial console open (any build with the
+   test hooks; the cable in, `CMD:ALINK BLE`, `AGENTLINK_USB=0`).
+2. Reset the reader by RTS (e.g. `python -m serial.tools.miniterm` with `--rts 1` then `0`, or
+   `esptool.py --after hard_reset read_mac`). `CMD:ALINK BLE` is kept across the reset (NVS), so
+   the radio comes up at boot with no USB fallback wait.
+3. Repeat 10 times, waiting for the relink each time.
+4. Pass: no passkey screen and no `pair start` line in any run; the daemon relinks within about 10 s
+   of each reset (`ble ready: subscribed, encrypted`, daemon `link up`). A `pair refused` line is a
+   pass (the stray request was dropped); note how many runs show one.
+5. A run that still shows the passkey: keep its `pair start: … (peer addr type t[ rpa], window
+   closed)` line, the daemon log and a `btmon` capture of that connect. Type 1 with `rpa` means the
+   PC connected from a private address the reader did not resolve to its bond.
 
 NimBLE's bond store is shared with the page turner's remote; the agentlink build makes room for six
 bonds (`scripts/agentlink_nimble.h`) so a PC does not push the remote out.
@@ -397,7 +424,9 @@ Hardware test (not run yet), on Linux with BlueZ:
 1. Pair as above (`ALINK pair ok`). Note the PC's adapter address (`bluetoothctl show`).
 2. On the PC only, forget the reader: `bluetoothctl remove <reader address>`. The reader keeps its
    bond (no `CMD:ALINK UNPAIR`).
-3. Pair again with `agentlink pair` and type the new passkey (`ALINK pair ok`).
+3. `CMD:ALINK PAIR` (the reader keeps its bond, so the request needs the window), then pair again
+   with `agentlink pair` and type the new passkey (`ALINK pair ok`). Without the window: `pair
+   refused`, and the old bond stays.
 4. Reboot the reader (reset button, or unplug and replug).
 5. Pass: the PC reconnects encrypted with no pairing screen (`ble ready: subscribed, encrypted`), and
    no `ble disconnect (reason 0x23d)`. Without the patch, step 5 is a `0x23d` disconnect.
@@ -418,6 +447,7 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK AUTO` | back to the rule above |
 | `CMD:ALINK STATUS` | one line: mode, transport, linked, BLE name/ready, reconnects, last PC |
 | `CMD:ALINK UNPAIR` | forget the last paired PC's bond (to pair again) |
+| `CMD:ALINK PAIR` | for 2 min a PC with a bond here may pair again (a new passkey replaces the bond) |
 | `CMD:TAP fx fy [ms]` | a touch at a fraction of the screen as shown, held ms (any build with the test hooks) |
 | `CMD:SWIPE ms fx1 fy1 fx2 fy2 …` | a finger down at the first point, through up to 16, lifted at the last after ms: `SWIPE_OK` / `SWIPE_ERR` |
 | `CMD:BATT` / `CMD:BATT LOG` / `CMD:BATT CLEAR` | the battery now (`BATT_OK up … pct … mv … chg …`); the samples kept once a minute since boot, for drain runs off the cable ([research/power.md](research/power.md)); forget them |
