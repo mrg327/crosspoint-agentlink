@@ -113,6 +113,9 @@ void AgentsActivity::loop() {
             static_cast<unsigned>(wantUrgent), static_cast<unsigned>(wantAll));
   }
   if (gate.due(wantUrgent, wantAll, millis())) show();
+  // Waiting for the PC (never linked, or lost): a PC that lost its bond may pair again while this
+  // shows, and 2 min after.
+  if (!isLive) agentlinksvc::holdPairWindow();
 
   if (agentscreens::wentBack(mappedInput, backBox)) {
     finish();
