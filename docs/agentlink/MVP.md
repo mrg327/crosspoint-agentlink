@@ -464,6 +464,42 @@ The last message and the keyboard (frames 9-11):
 Measured before this, with Agents open during agent work: about two fast refreshes per tool call
 (PreToolUse and PostToolUse), and no sleep while linked.
 
+## Power (X4 Pro)
+
+The first two changes from [research/power.md](research/power.md) (#5 and #6):
+
+- **Clock.** The BLE radio no longer holds 240 MHz. Idle 3 s, the loop drops to 80 MHz and 50 ms
+  slices as it does without the radio (240 to 80 MHz keeps the radio's 80 MHz APB). It stays at
+  240 MHz and 10 ms while the keyboard is open, a pairing runs, a USB host is on the port (HWCDC
+  flaps at 80 MHz; the cable pays), a request waits or an update runs or is on trial; each paint
+  raises it for itself. The radio starts and stops at 240 MHz. `[PWR] cpu 80 MHz (idle)` and
+  `cpu 240 MHz (busy)` log each change once; `CMD:BATT` reports `lowclk`.
+- **Panel.** On every screen, 30 s after the last input and the last frame, the panel's clock and
+  analog supply go off (`display.controllerIdle()`); the next paint's own sequence powers it up.
+  On the SSD1677 this needs the freeink-sdk change that makes `controllerIdle()` power down
+  (`feat: power the SSD1677 down on controllerIdle`); without it the call does nothing there, as
+  before. UC8179 and UC8279 batches are unchanged.
+
+Hardware tests, on battery unless noted:
+
+1. **Link across the switch.** Linked over BLE, Agents open, untouched: `cpu 80 MHz (idle)` after
+   3 s. Make agents change state for 10 minutes: the screen follows, `CMD:ALINK STATUS` shows
+   `linked 1` and `reconnects` unchanged. Answer a request from the reader after a minute idle.
+2. **Taps after idle.** At 80 MHz, tap a tile: it opens at once (one 50 ms slice at most). Ten
+   taps in a row after 5 s idle each: none lost.
+3. **Typing.** Open the keyboard, wait 10 s, type a sentence and swipe two words: the clock stays
+   at 240 MHz (no `idle` line) and the text box keeps up as before.
+4. **Panel after idle.** Leave Agents 60 s, then make an agent change state, and press a button:
+   both paint cleanly, no blank or faded frame, no extra flash. The same on a book page after 60 s.
+   Repeat with a half refresh due (the Nth paint).
+5. **USB CDC.** With the cable and a host: no `idle` line, `CMD:SCREENSHOT` and `CMD:BATT LOG`
+   come back whole, the USB link stays up. Unplug: `cpu 80 MHz (idle)` within 5 s.
+6. **Pairing and update.** Pair a new PC from idle: the passkey screen, pairing completes. Send a
+   firmware update from idle: no `idle` line until it is welcomed.
+7. **Run A'** ([research/power.md](research/power.md), Measurement plan): as run A, 2 hours or
+   more, with `CMD:BATT LOG`. Samples should read `lowclk 1` while untouched. Compare %/h and mV/h
+   with run A; about 11 mA (#5) and 1 mA or more (#6) less is the estimate.
+
 ## Firmware update (X4 Pro)
 
 The PC pushes a new app image over the link, USB or BLE (core PROTOCOL.md §6c, `ext/fw.cddl`; the
