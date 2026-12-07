@@ -464,5 +464,14 @@ bool forgetPeer() {
 #endif
 }
 
+bool openPairWindow() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  agentlinkble::openPairWindow();
+  return true;
+#else
+  return false;
+#endif
+}
+
 }  // namespace agentlinksvc
 #endif

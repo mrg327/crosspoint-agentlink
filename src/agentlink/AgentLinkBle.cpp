@@ -61,10 +61,16 @@ constexpr uint32_t BULK_GRACE_MS = 3000;
 constexpr uint32_t FAST_FAIL_MS = 1000;
 constexpr uint32_t QUIET_FIRST_MS = 60000;
 constexpr uint32_t QUIET_MAX_MS = 15 * 60000;
+// A pairing from a PC the reader holds a bond for is a stray (a connect racing the stale link after a
+// reset, an OS pairing on its own): refused at once, the bond kept, so the PC reconnects encrypted. Only
+// inside a pair window (openPairWindow, CMD:ALINK PAIR) may it replace the bond with a new passkey.
+constexpr uint32_t PAIR_WINDOW_MS = 120000;
 // end(): how long to wait for the host task to report the disconnect before tearing NimBLE down.
 constexpr uint32_t END_WAIT_MS = 1000;
 
 enum class PairEnd : uint8_t { None, Ok, Failed };
+// Why a pairing was refused: NimBLE found the PC's bond (a repeat pairing), or only our key for it.
+enum class Refused : uint8_t { Repeat, OurKey };
 
 char devName[16] = {};
 bool up = false;
@@ -102,6 +108,15 @@ std::atomic<bool> lost{false};
 std::atomic<bool> refuse{false};  // pairing cancelled: drop the central that asks again
 ble_addr_t lastPeer{};            // the last paired PC (host task writes, test hook reads)
 std::atomic<bool> lastPeerValid{false};
+// The pair window's end (millis), 0 when closed. Main loop writes, host task reads.
+std::atomic<uint32_t> windowUntil{0};
+// Pairings refused from a bonded PC (host task counts, tick() logs).
+std::atomic<uint32_t> refusals{0};
+std::atomic<uint8_t> refusedWhy{0};
+// The pairing peer's over-the-air address type and whether it is resolvable private, for the log:
+// a bonded PC the reader did not know is how the next spurious pairing would show (MVP.md).
+std::atomic<uint8_t> pairAddrType{0};
+std::atomic<bool> pairAddrRpa{false};
 
 // Host task only: the message being reassembled.
 uint8_t* rasmBuf = nullptr;
@@ -123,6 +138,7 @@ uint32_t pausedUntil = 0;
 uint32_t seenConnects = 0;
 uint32_t seenDisconnects = 0;
 uint32_t seenParamSeq = 0;
+uint32_t seenRefusals = 0;
 bool seenReady = false;
 bool seenPairActive = false;
 uint32_t reconnectCount = 0;
@@ -142,6 +158,30 @@ void* bigAlloc(const size_t n) {
 }
 
 bool quiet() { return quietUntil != 0 && static_cast<int32_t>(millis() - quietUntil) < 0; }
+
+bool windowOpen() {
+  const uint32_t until = windowUntil.load();
+  return until != 0 && static_cast<int32_t>(millis() - until) < 0;
+}
+
+// Whether the store holds a key for the peer on h (ours or its own): a bonded PC. NimBLE's repeat
+// pairing check reads only the peer's entry; the LTK it encrypts with is ours.
+bool bonded(const uint16_t h) {
+  ble_gap_conn_desc desc{};
+  if (ble_gap_conn_find(h, &desc) != 0) return false;
+  ble_store_key_sec key{};
+  key.peer_addr = desc.peer_id_addr;
+  ble_store_value_sec value{};
+  return ble_store_read_our_sec(&key, &value) == 0 || ble_store_read_peer_sec(&key, &value) == 0;
+}
+
+// Host task: drop the link so the PC's next connect encrypts with the bond it has. No screen, and
+// no pairing backoff (nobody was asked for the passkey).
+void refusePairing(const uint16_t h, const Refused why) {
+  refusedWhy.store(static_cast<uint8_t>(why));
+  refusals.fetch_add(1);
+  if (server && h == conn.load()) server->disconnect(h);
+}
 
 void endPairing(const bool ok) {
   if (!pairActive.exchange(false)) return;
@@ -213,10 +253,21 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
 
   uint32_t onPassKeyDisplay() override {
     const uint32_t key = esp_random() % 1000000u;
+    const uint16_t h = conn.load();
     if (refuse.load() || quiet()) {
-      const uint16_t h = conn.load();
       if (h != NO_CONN && server) server->disconnect(h);
       return key;
+    }
+    // NimBLE found no bond of the PC's own (else crosspoint_nimble_repeat_pairing ran), but a key of
+    // ours for it is a bond all the same.
+    if (h != NO_CONN && !windowOpen() && bonded(h)) {
+      refusePairing(h, Refused::OurKey);
+      return key;
+    }
+    ble_gap_conn_desc desc{};
+    if (h != NO_CONN && ble_gap_conn_find(h, &desc) == 0) {
+      pairAddrType.store(desc.peer_ota_addr.type);
+      pairAddrRpa.store(BLE_ADDR_IS_RPA(&desc.peer_ota_addr));
     }
     passkey.store(key);
     pairStartMs.store(millis());
@@ -229,6 +280,7 @@ class ServerCallbacks final : public NimBLEServerCallbacks {
     const bool ok = info.isEncrypted() && info.isAuthenticated();
     if (info.getConnHandle() != conn.load()) return;
     secure.store(ok);
+    if (ok && pairActive.load()) windowUntil.store(0);  // paired: the window has done its job
     endPairing(ok);
     if (ok) {
       lastPeer = *info.getIdAddress().getBase();
@@ -314,6 +366,7 @@ void resetState() {
   seenPairActive = false;
   seenConnects = connects.load();
   seenDisconnects = disconnects.load();
+  seenRefusals = refusals.load();
   rasmDrops = 0;
 }
 }  // namespace
@@ -449,10 +502,18 @@ void tick(const uint32_t nowMs) {
   const bool pa = pairActive.load();
   if (pa && !seenPairActive) {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-    LOG_INF("ALINK", "pair start: passkey %06u on the screen", static_cast<unsigned>(passkey.load()));
+    LOG_INF("ALINK", "pair start: passkey %06u on the screen (peer addr type %u%s, window %s)",
+            static_cast<unsigned>(passkey.load()), static_cast<unsigned>(pairAddrType.load()),
+            pairAddrRpa.load() ? " rpa" : "", windowOpen() ? "open" : "closed");
 #else
     LOG_INF("ALINK", "pair start: passkey on the screen");
 #endif
+  }
+  const uint32_t rf = refusals.load();
+  if (rf != seenRefusals) {
+    seenRefusals = rf;
+    LOG_INF("ALINK", "pair refused: a bonded PC asked to pair (%s), dropped to encrypt",
+            static_cast<Refused>(refusedWhy.load()) == Refused::Repeat ? "its bond" : "our key");
   }
   seenPairActive = pa;
   if (const uint32_t q = quietFor.exchange(0)) {
@@ -577,7 +638,17 @@ Pairing pairing() {
   return p;
 }
 
+void openPairWindow() {
+  uint32_t until = millis() + PAIR_WINDOW_MS;
+  if (until == 0) until = 1;
+  windowUntil.store(until);
+  LOG_INF("ALINK", "pair window open %u s: a bonded PC may pair again", PAIR_WINDOW_MS / 1000);
+}
+
+bool pairWindowOpen() { return windowOpen(); }
+
 void cancelPairing() {
+  windowUntil.store(0);
   if (!up) return;
   refuse.store(true);
   pausedUntil = millis() + CANCEL_PAUSE_MS;
@@ -600,4 +671,15 @@ const char* name() { return devName; }
 uint32_t reconnects() { return reconnectCount; }
 
 }  // namespace agentlinkble
+
+// NimBLE asks (scripts/patch_nimble_repeat_pairing.py) before it deletes the bond of a peer that asks
+// to pair again. Host task. Outside a pair window the bond stays and the link is dropped at once, so
+// the PC encrypts with it on its next connect instead of holding a passkey screen for the 30 s SMP
+// timeout; inside one NimBLE replaces the bond (deletes it, pairs anew with the passkey).
+extern "C" int crosspoint_nimble_repeat_pairing(const struct ble_gap_repeat_pairing* rp) {
+  using namespace agentlinkble;
+  if (windowOpen()) return BLE_GAP_REPEAT_PAIRING_RETRY;
+  refusePairing(rp->conn_handle, Refused::Repeat);
+  return BLE_GAP_REPEAT_PAIRING_IGNORE;
+}
 #endif

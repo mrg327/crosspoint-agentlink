@@ -45,8 +45,13 @@ struct Pairing {
   uint32_t ageMs = 0;  // since this passkey was made
 };
 Pairing pairing();
-// Back on the pairing screen: drop the central and pause advertising for 30 s.
+// Back on the pairing screen: drop the central and pause advertising for 30 s. Closes the window.
 void cancelPairing();
+// For 2 min a PC the reader holds a bond for may pair again (a new passkey replaces the bond).
+// Outside it such a pairing is refused at once and the bond kept: only a PC with no bond here gets
+// the passkey screen without it (CMD:ALINK PAIR).
+void openPairWindow();
+bool pairWindowOpen();
 // Forgets the bond of the last paired PC (test hook).
 bool forgetPeer();
 

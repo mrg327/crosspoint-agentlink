@@ -1240,7 +1240,8 @@ static void handleSerialLine(String& line, bool& remoteActed) {
 #if defined(CROSSPOINT_AGENTLINK)
     } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
       // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
-      // CMD:ALINK STATUS: one status line; CMD:ALINK UNPAIR: forget the last paired PC's bond.
+      // CMD:ALINK STATUS: one status line; CMD:ALINK UNPAIR: forget the last paired PC's bond;
+      // CMD:ALINK PAIR: for 2 min a PC with a bond here may pair again.
       String arg = cmd.substring(5);
       arg.trim();
       arg.toUpperCase();
@@ -1253,6 +1254,8 @@ static void handleSerialLine(String& line, bool& remoteActed) {
         agentlinksvc::setMode(agentlink::TransportMode::Auto);
       } else if (arg == "UNPAIR") {
         ok = agentlinksvc::forgetPeer();
+      } else if (arg == "PAIR") {
+        ok = agentlinksvc::openPairWindow();
       } else if (arg != "STATUS") {
         ok = false;
       }

@@ -68,6 +68,8 @@ Pairing pairing();
 void cancelPairing();
 // Forgets the last paired PC's bond (CMD:ALINK UNPAIR).
 bool forgetPeer();
+// Lets a PC the reader holds a bond for pair again for 2 min (CMD:ALINK PAIR); false without BLE.
+bool openPairWindow();
 
 }  // namespace agentlinksvc
 #endif
