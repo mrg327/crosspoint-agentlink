@@ -11,6 +11,9 @@
 #include "I18nKeys.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentLinkService.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -26,13 +29,36 @@ constexpr StrId MAP_LABELS[] = {StrId::STR_NEXT_PAGE,       StrId::STR_PREV_PAGE
 static_assert(std::size(MAP_ACTIONS) == std::size(MAP_LABELS));
 constexpr uint32_t SCAN_MS = 15000;
 constexpr unsigned long CLEAR_HOLD_MS = 700;
+
+// AgentLink BLE builds: the switch is all of Bluetooth (the AgentLink link uses the radio while it is
+// on), so the page turner takes the radio on this screen only for a chosen remote, or when the user
+// asks to scan or to see the paired remotes. Elsewhere: a saved opt-in brings the radio up here.
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+constexpr bool RADIO_ON_DEMAND = true;
+#else
+constexpr bool RADIO_ON_DEMAND = false;
+#endif
+
+// switchOn() starts the stack on this task, and its cache release waits for the AgentLink link to give
+// the radio back, which only the main loop (this task) does: hand it over first.
+bool switchOnHere() {
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::yieldRadio();
+#endif
+  return bleturner::switchOn();
+}
+
+bool startsHere() { return SETTINGS.ble.enabled && (!RADIO_ON_DEMAND || SETTINGS.ble.peerAddr[0] != '\0'); }
+
+// The radio for a scan or the remotes list: already up, or started now.
+bool radioForUser() { return bleturner::status().running || switchOnHere(); }
 }  // namespace
 
 void BleSettingsActivity::onEnter() {
   UiListActivity::onEnter();
   radioVisit = activityManager.visit();
   // A saved opt-in brings the radio up here, so scanning and pairing work at once.
-  if (SETTINGS.ble.enabled) bleturner::switchOn();
+  if (startsHere()) switchOnHere();
   refresh();
   requestUpdate();
 }
@@ -42,7 +68,7 @@ void BleSettingsActivity::loop() {
   const uint32_t currentVisit = activityManager.visit();
   if (radioVisit != currentVisit) {
     radioVisit = currentVisit;
-    if (SETTINGS.ble.enabled) bleturner::switchOn();
+    if (startsHere()) switchOnHere();
   }
   // Holding Confirm on an action clears it (touch: a long press on the row, onRowLongPress).
   if (view == View::Mapping && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, CLEAR_HOLD_MS)) {
@@ -121,6 +147,8 @@ void BleSettingsActivity::refresh() {
     status = tr(STR_STATE_OFF);
   } else if (bleturner::takeConnectFailure(failure, sizeof(failure))) {
     status = failure;
+  } else if (!st.running && RADIO_ON_DEMAND && SETTINGS.ble.peerAddr[0] == '\0') {
+    status = tr(STR_STATE_ON);  // no remote: the radio is the AgentLink link's until a scan
   } else if (!st.running) {
     status = tr(STR_BT_START_FAILED);
   } else if (st.connected) {
@@ -154,12 +182,15 @@ void BleSettingsActivity::refresh() {
   };
   switch (view) {
     case View::Menu: {
-      auto& enable = add(tr(STR_BT_PAGE_TURNER), static_cast<int16_t>(MenuAction::Enable));
+      // AgentLink BLE builds: the same switch as the panel's tile, all of Bluetooth.
+      auto& enable =
+          add(RADIO_ON_DEMAND ? tr(STR_BLUETOOTH) : tr(STR_BT_PAGE_TURNER), static_cast<int16_t>(MenuAction::Enable));
       enable.subtitle = status.c_str();
       enable.toggle = true;
       enable.toggleChecked = SETTINGS.ble.enabled != 0;
-      add(tr(STR_BT_SCAN), static_cast<int16_t>(MenuAction::Scan), st.running);
-      add(tr(STR_BT_PAIRED_REMOTES), static_cast<int16_t>(MenuAction::Paired), st.running);
+      const bool radioRows = st.running || (RADIO_ON_DEMAND && SETTINGS.ble.enabled && !st.stopping);
+      add(tr(STR_BT_SCAN), static_cast<int16_t>(MenuAction::Scan), radioRows);
+      add(tr(STR_BT_PAIRED_REMOTES), static_cast<int16_t>(MenuAction::Paired), radioRows);
       auto& mapping = add(tr(STR_BT_MAP_BUTTONS), static_cast<int16_t>(MenuAction::Mapping), st.connected);
       if (!st.connected) mapping.subtitle = tr(STR_BT_CONNECT_REMOTE);
       break;
@@ -215,17 +246,22 @@ void BleSettingsActivity::activateIndex(const int index) {
       switch (static_cast<MenuAction>(code)) {
         case MenuAction::Enable:
           SETTINGS.ble.enabled = SETTINGS.ble.enabled ? 0 : 1;
-          if (SETTINGS.ble.enabled)
-            bleturner::switchOn();
-          else
+          if (startsHere())
+            switchOnHere();
+          else if (!SETTINGS.ble.enabled)
             bleturner::switchOff();
           SETTINGS.saveToFile();
+#if defined(CROSSPOINT_AGENTLINK)
+          agentlinksvc::bluetoothSwitched(SETTINGS.ble.enabled != 0);
+#endif
           break;
         case MenuAction::Scan:
+          if (RADIO_ON_DEMAND && !radioForUser()) break;
           bleturner::scan(SCAN_MS);
           showView(View::Scan);
           return;
         case MenuAction::Paired:
+          if (RADIO_ON_DEMAND && !radioForUser()) break;
           showView(View::Paired);
           return;
         case MenuAction::Mapping:
