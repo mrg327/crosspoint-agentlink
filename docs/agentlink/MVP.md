@@ -417,6 +417,144 @@ The last message and the keyboard (frames 9-11):
 Measured before this, with Agents open during agent work: about two fast refreshes per tool call
 (PreToolUse and PostToolUse), and no sleep while linked.
 
+## Firmware update (X4 Pro)
+
+The PC pushes a new app image over the link, USB or BLE (core PROTOCOL.md §6c, `ext/fw.cddl`; the
+StopWatch's `core/ota.c` is the reference). `agentlink-x4pro` builds it in
+(`-DCROSSPOINT_AGENTLINK_OTA=1`). The engine is portable and host-tested
+(`lib/AgentLink/src/Ota.cpp`). The flash, power and rollback go through `src/agentlink/AgentLinkOta.cpp`.
+
+**What hello claims.** `caps.ext {"fw": 21}` and feature 9 in `caps.feats_more`. `dev.fw` is the
+image's own app description version (`esp_app_get_description()->version`). Each build gets its own
+version, `<CROSSPOINT_VERSION>+<sha7>`, plus `.dHHMMSS` for a dirty tree (`scripts/agentlink_fw_version.py`;
+`esp_app_desc` is overridden in `AgentLinkOta.cpp`, project `crosspoint-agentlink`). This is
+because Arduino's default names the library builder's commit, the same in every build. Core reads the
+same field from the image it sends to tell an update from a rollback.
+
+**What the PC must provide** (core's daemon at proto 0.27 does):
+
+- `fw_begin`: the size, the image's SHA-256 and its version. For a delta, `patch {psize, base,
+  bsize}`, where `base` is the SHA-256 of the first `bsize` bytes of the image now running, as the
+  device reports it in `dev.fw`.
+- `fw_chunk`: at most 2048 bytes each and at most 4 unanswered, resent from each ack's `next`.
+- A `fw_begin` naming the same image (and the same patch) within 30 s of a drop resumes.
+- `bad` on a patch ("Base mismatch", "Patch too big", "Bad patch", "Out of memory") means the PC
+  sends the whole image.
+- The image must be an ESP32-S3 app for this board (the board tag) that carries the AgentLink marker
+  (`AGENTLINK-OTA-DESK-V1;`, so an update cannot remove the update path).
+- Nothing is signed. The x4pro uses the prebuilt Arduino libraries, which have no signed-app
+  verification. Trust is the bonded LESC BLE link or the cable, plus the checks below.
+- No slot size, battery level or running hash goes over the wire.
+
+**Checks and refusals** (the exact `msg` strings):
+
+- `busy`: "Already updating", "USB drive on", "Wi-Fi on", "Battery too low" (below 15% and not on
+  USB power).
+- `bad`:
+  - Request and image: "Bad update request", "No spare app slot", "Image too small", "Image too
+    big", "Not an app image", "Built for another chip", "Built for another board", "Image longer
+    than announced", "Image incomplete", "Not agentlink firmware", "Checksum mismatch", "Image check
+    failed" (`esp_ota_end`'s verify), "Not confirmed yet" (the running image is itself still on
+    trial), "Too much data".
+  - Delta only: "Base mismatch", "Patch too big", "Bad patch".
+- `fail`: "Flash error", "Out of memory".
+- `stopped`: a begin with size 0, Back on the device, or no chunk for 30 s (sent unasked).
+
+**Flow.**
+
+- Chunks are taken off the link at once into a 4 × 2 KB PSRAM queue. At most 2 are written and
+  acked per main-loop pass, so the USB RX queue (6 KB) and the BLE ring (12 KB, up from 8) never
+  fill while the flash blocks.
+- `done` goes out after the SHA-256, `esp_ota_end` and `esp_ota_set_boot_partition`. The reader
+  restarts once the screen has shown the check, or after 4 s at most.
+- The stall guard is fed around `esp_ota_end`.
+- The reader does not auto-sleep while an update runs. Deep sleep cancels a transfer (`stopped`).
+
+**Delta updates** (`lib/Detools`: detools 0.53.1's sequential bsdiff decoder with heatshrink, window
+11, lookahead 10, vendored as the StopWatch did).
+
+- The first `bsize` bytes of the running slot are hashed against `base` before anything is opened.
+  This reads about 5 MB and blocks the loop for well under a second.
+- The patch, at most 1 MB, is kept whole in PSRAM and acked as it arrives.
+- Once all of it is in, it is decoded 16 bytes at a time for about 40 ms per main-loop pass. The
+  rebuilt image goes to flash in 4 KB pieces through the same checks as a whole image.
+- Decoding waits for the whole patch, so nothing the PC sends waits on a slice.
+- While it rebuilds, a `go` repeating `next` every 3 s keeps the daemon's 10 s ack timeout from
+  firing.
+- The screen's bar counts rebuilt bytes.
+
+**BLE speed.** While a transfer runs, the reader asks the central for a 7.5 ms interval. It asks
+only once the link has been encrypted for `PARAMS_DELAY_MS`, never while encryption is starting. A
+central that has not granted 7.5 ms after 3 s keeps 15-30 ms. When the transfer ends, the reader
+asks for 15-30 ms with the 4 s supervision timeout again. Each connection starts afresh.
+
+**The screen** (`AgentOtaActivity`).
+
+- It opens by itself over any screen when a transfer starts.
+- Glyphs: the arrow into a tray, a progress bar, the version in small type, and the crossed-out PC
+  while the link is away.
+- It repaints at most once per 10%, with a fast refresh. Entry and the ending get a half refresh.
+- The ending shows a check (then the restart), a cross (cancelled or stopped), an hourglass (timed
+  out) or the error disc with the reason. After 2.5 s, or on Back, it returns to the page.
+- Back cancels.
+
+**Rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is on in the Arduino libraries, and the build's
+`bootloader.bin` must be flashed, see [Flash](#flash)).
+
+- `verifyRollbackLater()` returns true, so Arduino no longer confirms a new image before `setup()`.
+- An image this link put there (NVS `alink/otanew`) boots on trial. It is kept (`esp_ota_mark_app_valid_cancel_rollback`)
+  when a daemon welcomes it.
+- If no welcome comes within 5 minutes, it is marked invalid and the reader restarts into the
+  previous image. The PC sees the old `dev.fw` and reports a rollback.
+- A reset or crash before the welcome also rolls back, because the bootloader only gives a pending
+  image one boot.
+- An unconfirmed image from elsewhere (upstream's Wi-Fi or SD update) keeps itself after 60 s of
+  running, or before deep sleep, since nothing will welcome it.
+- The reader stays awake while a link-updated image is on trial.
+- Caveats:
+  - Entering USB Drive (which stops the link) or a power-button sleep before the welcome rolls
+    back.
+  - A USB flash with esptool boots a confirmed image.
+
+**Sizes** (`pio run -e agentlink-x4pro`, slot 6 553 600 B):
+
+| Step | Static RAM | Flash |
+| --- | --- | --- |
+| before (`af77d6d`) | 114 172 B | 5 449 602 B (83.2%) |
+| whole-image update (`3ecfeb9`) | 114 876 B (+704) | 5 454 970 B (+5 368) |
+| rollback, battery, busy, app description (`b58a559`) | 114 884 B | 5 456 706 B |
+| 7.5 ms BLE interval (`dfc297b`) | 114 892 B | 5 457 214 B |
+| updating screen and glyphs (`e2277dc`) | 114 892 B | 5 461 146 B |
+| delta updates (`3441166`) | 114 980 B | 5 464 758 B (83.4%, +15 156 in all) |
+
+Heap while a transfer runs, in PSRAM: 8 KB of chunk queue. A delta adds the patch (at most 1 MB),
+the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the transfer ends.
+
+**Untested on hardware.** Nothing here has run on a device yet. Test plan, driven from core's daemon
+(its update command, or `daemon/tools/ota_e2e.py` against the reader):
+
+1. **Whole image over USB, then BLE.** Expect `done`, a restart, the new `dev.fw` in hello and
+   "kept" in the log on the welcome. Time both transports, and check `ble params asked: interval
+   7.5 ms` in the log.
+2. **Link drop mid-transfer.** Unplug USB, or turn the PC's Bluetooth off, at about 40%. The screen
+   shows the crossed-out PC. Reconnect within 20 s: it resumes at the same `next`. Wait over 30 s
+   instead: an hourglass, `stopped`, the old image still runs, and a new transfer starts at 0.
+3. **Cancel.** Press Back mid-transfer. Expect a cross, `stopped` to the PC, and the old image.
+4. **Bad image.** Send an image of another board or chip, a non-app file, a build without the
+   marker, and one with a wrong SHA-256. Each ends `bad` with its reason on the screen, and the old
+   image still boots.
+5. **Low battery.** Below 15% on battery (or a stubbed `getBatteryPercentage`), expect `busy`
+   "Battery too low". On USB power it is accepted.
+6. **Busy.** Try with USB Drive on, then Wi-Fi on. Expect `busy` with the reason.
+7. **Rollback after a broken image.** Flash an image with the marker that crashes in `setup()`, or
+   never starts the link. The bootloader returns to the previous image on the next reset, or after
+   5 minutes, and the PC sees the old `dev.fw`. Also power-cycle a good image before its welcome:
+   it rolls back too.
+8. **Delta.** With core's default policy, patches go to proto 0.27. Expect "Base mismatch" and then
+   the whole image when the running image differs from the PC's base. A matching base gives a
+   rebuild with a `go` every 3 s and `done`. Log the hashing time of the base.
+9. **Sleep.** The reader stays awake during a transfer and while an updated image is on trial.
+
 ## Sizes
 
 `pio run`, pioarduino, against the `default` build before this work:
