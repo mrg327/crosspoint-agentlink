@@ -135,6 +135,53 @@ struct Fixture {
     const auto f = frameOf({buf, buf + w.size()});
     link->feed(f.data(), f.size(), now);
   }
+  // A session_upd for `sid` with a state and, when given, seen (key 10) and hush (key 26).
+  void finishUpd(const uint32_t sid, const uint8_t state, const int seen = -1, const bool hush = false) {
+    uint8_t buf[64];
+    CborWriter w(buf, sizeof(buf));
+    w.map(2);
+    w.uint(0);
+    w.uint(AL_MT_SESSION_UPD);
+    w.uint(3);
+    w.map(2 + (seen >= 0 ? 1 : 0) + (hush ? 1 : 0));
+    w.uint(0);
+    w.uint(sid);
+    w.uint(2);
+    w.uint(state);
+    if (seen >= 0) {
+      w.uint(10);
+      w.boolean(seen != 0);
+    }
+    if (hush) {
+      w.uint(26);
+      w.boolean(true);
+    }
+    ASSERT_TRUE(w.ok());
+    const auto f = frameOf({buf, buf + w.size()});
+    link->feed(f.data(), f.size(), now);
+  }
+  // A snapshot holding one session: `sid` in `state`, with seen.
+  void snapshotOne(const uint32_t sid, const uint8_t state, const bool seen) {
+    uint8_t buf[64];
+    CborWriter w(buf, sizeof(buf));
+    w.map(2);
+    w.uint(0);
+    w.uint(AL_MT_SNAPSHOT);
+    w.uint(3);
+    w.map(1);
+    w.uint(0);
+    w.array(1);
+    w.map(3);
+    w.uint(0);
+    w.uint(sid);
+    w.uint(2);
+    w.uint(state);
+    w.uint(10);
+    w.boolean(seen);
+    ASSERT_TRUE(w.ok());
+    const auto f = frameOf({buf, buf + w.size()});
+    link->feed(f.data(), f.size(), now);
+  }
   // A detail chunk of session `sid`'s last message `lm`.
   void lastMessageChunk(const uint32_t sid, const uint32_t lm, const std::string& text, const uint32_t off,
                         const uint32_t total) {
@@ -1286,4 +1333,101 @@ TEST(Keys, BackspaceTapIsACharacterAndAHoldTheWord) {
   EXPECT_EQ(kbBackspace(KB_DEL_WORD_MS - 1, 27), KbBackspace::Char);
   EXPECT_EQ(kbBackspace(KB_DEL_WORD_MS, 27), KbBackspace::Word);
   EXPECT_EQ(kbBackspace(1500, 28), KbBackspace::Word);
+}
+
+// ---- the done banner: seen, hush and the finishes this link watched ------------------------------
+
+namespace {
+const Session* sessionOf(const Model& m, const uint32_t sid) {
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    if (m.session(i).sid == sid) return &m.session(i);
+  }
+  return nullptr;
+}
+}  // namespace
+
+TEST(DoneBanner, SeenDecodesFromSnapshotsAndDeltas) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");  // both seen: false
+  const Model& m = fx.link->model();
+  EXPECT_FALSE(sessionOf(m, 1)->seen);
+  EXPECT_FALSE(sessionOf(m, 2)->seen);
+  fx.finishUpd(1, AL_SESS_STATE_WORK, 1);
+  EXPECT_TRUE(sessionOf(m, 1)->seen);
+  fx.sessionUpd(1, 9, "Linting");  // a delta without key 10 leaves it
+  EXPECT_TRUE(sessionOf(m, 1)->seen);
+  fx.deliver("base/session_job_exit");  // sid 4: error, seen false (new to the device)
+  EXPECT_FALSE(sessionOf(m, 4)->seen);
+}
+
+TEST(DoneBanner, ADeltaIntoDoneOrErrorIsAFinish) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");  // sid 1 working, sid 2 waiting
+  const Model& m = fx.link->model();
+  EXPECT_EQ(sessionOf(m, 1)->finished, 0u);
+
+  fx.deliver("base/session_delta_done");  // sid 1 enters done, no hush
+  const uint32_t first = sessionOf(m, 1)->finished;
+  EXPECT_NE(first, 0u);
+  EXPECT_FALSE(sessionOf(m, 1)->hush);
+  fx.finishUpd(2, AL_SESS_STATE_ERROR, 0);  // sid 2 fails later: the most recent
+  EXPECT_GT(sessionOf(m, 2)->finished, first);
+  EXPECT_FALSE(sessionOf(m, 2)->seen);
+
+  // Kept while it stays finished, whatever else changes; seen comes back on an ack anywhere.
+  fx.sessionUpd(1, 9, "Done");
+  fx.finishUpd(1, AL_SESS_STATE_DONE, 1);
+  EXPECT_EQ(sessionOf(m, 1)->finished, first);
+  EXPECT_TRUE(sessionOf(m, 1)->seen);
+
+  // A new turn ends it; the next finish gets a new number.
+  fx.finishUpd(1, AL_SESS_STATE_WORK);
+  EXPECT_EQ(sessionOf(m, 1)->finished, 0u);
+  fx.finishUpd(1, AL_SESS_STATE_DONE, 0);
+  EXPECT_GT(sessionOf(m, 1)->finished, sessionOf(m, 2)->finished);
+}
+
+TEST(DoneBanner, HushHoldsForItsFinishOnly) {
+  Fixture fx;
+  fx.linkUp();
+  fx.finishUpd(3, AL_SESS_STATE_WORK);
+  fx.deliver("base/session_hush");  // sid 3 enters done in front of its terminal
+  const Model& m = fx.link->model();
+  EXPECT_NE(sessionOf(m, 3)->finished, 0u);
+  EXPECT_TRUE(sessionOf(m, 3)->hush);
+  fx.sessionUpd(3, 9, "x");  // later deltas without it keep it for this finish
+  EXPECT_TRUE(sessionOf(m, 3)->hush);
+  fx.finishUpd(3, AL_SESS_STATE_WORK);
+  EXPECT_FALSE(sessionOf(m, 3)->hush);
+  fx.finishUpd(3, AL_SESS_STATE_DONE);  // the next finish, away from the terminal
+  EXPECT_FALSE(sessionOf(m, 3)->hush);
+  EXPECT_NE(sessionOf(m, 3)->finished, 0u);
+}
+
+TEST(DoneBanner, SessionsFirstSeenFinishedAreNotFinishes) {
+  Fixture fx;
+  fx.linkUp();
+  const Model& m = fx.link->model();
+  // Finished before the link: in the first snapshot, or a delta for a session the device lacks.
+  fx.snapshotOne(5, AL_SESS_STATE_DONE, false);
+  EXPECT_FALSE(sessionOf(m, 5)->seen);
+  EXPECT_EQ(sessionOf(m, 5)->finished, 0u);
+  fx.deliver("base/session_last_message");  // sid 3, done, new to the device
+  EXPECT_EQ(sessionOf(m, 3)->finished, 0u);
+
+  // A snapshot never starts one (it has no hush), but keeps one already counted.
+  fx.snapshotOne(6, AL_SESS_STATE_WORK, true);
+  fx.snapshotOne(6, AL_SESS_STATE_DONE, false);
+  EXPECT_EQ(sessionOf(m, 6)->finished, 0u);
+  fx.finishUpd(6, AL_SESS_STATE_WORK);
+  fx.finishUpd(6, AL_SESS_STATE_DONE, 0);
+  const uint32_t f = sessionOf(m, 6)->finished;
+  ASSERT_NE(f, 0u);
+  fx.snapshotOne(6, AL_SESS_STATE_DONE, false);
+  EXPECT_EQ(sessionOf(m, 6)->finished, f);
+  EXPECT_FALSE(sessionOf(m, 6)->seen);
+  fx.snapshotOne(6, AL_SESS_STATE_DONE, true);
+  EXPECT_TRUE(sessionOf(m, 6)->seen);
 }

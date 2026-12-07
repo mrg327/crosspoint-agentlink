@@ -319,6 +319,7 @@ class Link {
   uint32_t ver = 1;
   uint32_t bad = 0;
   uint32_t welcomes = 0;
+  uint32_t finishes = 0;  // sessions seen entering done / error (Session::finished)
 };
 
 }  // namespace agentlink

@@ -49,7 +49,18 @@ struct Session {
   uint32_t lm = 0;
   uint32_t ll = 0;
   char lp[161] = {};
+  // The daemon's `seen` (key 10): false from the entry into done / error until an `ack` from any
+  // device. True when unknown, so a session never looks unread for want of the key.
+  bool seen = true;
+  // Device-side, for the done banner. `finished`: this link watched the session enter done / error
+  // through a session delta, numbered in arrival order (0 = it did not: it was first seen finished,
+  // or entered it in a snapshot). `hush`: that delta carried hush (key 26; the user was at that
+  // terminal). Both are kept while the session stays in done / error and reset when it leaves.
+  uint32_t finished = 0;
+  bool hush = false;
 };
+
+inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE || state == AL_SESS_STATE_ERROR; }
 
 struct Question {
   char header[17] = {};

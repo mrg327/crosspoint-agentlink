@@ -36,6 +36,8 @@ enum : uint16_t {
   P_LM = 1 << 11,
   P_LL = 1 << 12,
   P_LP = 1 << 13,
+  P_SEEN = 1 << 14,
+  P_HUSH = 1 << 15,
 };
 
 void putLe16(uint8_t* p, const uint16_t v) {
@@ -947,6 +949,14 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
         in.ctx = static_cast<uint8_t>(v > 255 ? 255 : v);
         present |= P_CTX;
         break;
+      case 10:
+        ok = r.readBool(in.seen);
+        present |= P_SEEN;
+        break;
+      case 26:
+        ok = r.readBool(in.hush);
+        present |= P_HUSH;
+        break;
       case 36:
         ok = readSmall(r, in.lm);
         present |= P_LM;
@@ -965,6 +975,13 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (!ok) return false;
   }
   if (!hasSid) return false;
+  // The state before this message, for the done banner: a known session that a delta moves into
+  // done / error finished in front of this link.
+  const Session* before = mdl.sessionFor(in.sid, false, 0);
+  const bool known = before != nullptr;
+  const uint8_t wasState = known ? before->state : static_cast<uint8_t>(AL_SESS_STATE_IDLE);
+  const uint32_t wasFinished = known ? before->finished : 0;
+  const bool wasHush = known && before->hush;
   Session* slot = mdl.sessionFor(in.sid, true, sessionRank(in));
   if (!slot) return false;
   // A new tool call (the step count moved, or another tool) goes to the front of the history.
@@ -996,6 +1013,19 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (present & P_LM) slot->lm = in.lm;
     if (present & P_LL) slot->ll = in.ll;
     if (present & P_LP) memcpy(slot->lp, in.lp, sizeof(in.lp));
+    if (present & P_SEEN) slot->seen = in.seen;
+  }
+  // hush is never stored by the daemon: it holds here only for the finish it came with.
+  slot->finished = 0;
+  slot->hush = false;
+  if (isFinished(slot->state)) {
+    if (known && isFinished(wasState)) {
+      slot->finished = wasFinished;
+      slot->hush = wasHush;
+    } else if (known && !full && (present & P_STATE)) {
+      slot->finished = ++finishes;
+      slot->hush = (present & P_HUSH) && in.hush;
+    }
   }
   if (newStep) pushStep(*slot, stepOf(in.tool), unixNow());
   mdl.markSeen(slot);
