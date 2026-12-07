@@ -341,6 +341,30 @@ exchange; `ready` can come before it),
 NimBLE's bond store is shared with the page turner's remote; the agentlink build makes room for six
 bonds (`scripts/agentlink_nimble.h`) so a PC does not push the remote out.
 
+A pairing with a PC the reader already has a bond for replaces it. NimBLE-Arduino 2.5.1's store
+replaced it in RAM only (its NVS mirror compares entry counts, and a replacement keeps the count),
+so after a reboot the reader had the old key and the PC's reconnect failed (MIC failure, `0x23d`).
+`scripts/patch_nimble_bond_store.py` patches the libdep at build time: the old entry is deleted
+first, then the new one added, both saved to NVS ("nimble_bond" layout unchanged).
+`test/test_patch_nimble_bond_store.py` builds NimBLE's store on the host and shows both. A PC with
+a public address takes NimBLE's repeat-pairing path, which deletes the bond first, so it was not
+hit. A PC the reader does not know at connect, but whose identity address matches a bond, was: a
+private address under a new IRK (the PC's Bluetooth state reset, with `Privacy = device` in BlueZ).
+
+Hardware test (not run yet), on Linux with BlueZ:
+
+1. Pair as above (`ALINK pair ok`). Note the PC's adapter address (`bluetoothctl show`).
+2. On the PC only, forget the reader: `bluetoothctl remove <reader address>`. The reader keeps its
+   bond (no `CMD:ALINK UNPAIR`).
+3. Pair again with `agentlink pair` and type the new passkey (`ALINK pair ok`).
+4. Reboot the reader (reset button, or unplug and replug).
+5. Pass: the PC reconnects encrypted with no pairing screen (`ble ready: subscribed, encrypted`), and
+   no `ble disconnect (reason 0x23d)`. Without the patch, step 5 is a `0x23d` disconnect.
+6. The path the patch changes: set `Privacy = device` under `[General]` in
+   `/etc/bluetooth/main.conf`, restart `bluetooth`, pair, reboot the reader once (a normal
+   reconnect). Then stop `bluetooth`, delete `/var/lib/bluetooth/<adapter>/identity` (BlueZ makes a
+   new IRK), start it, `bluetoothctl remove` the reader, and repeat 3–5.
+
 ### Test hooks (no unplugging)
 
 Unplugging has wedged the owner's USB hub, so the transport can be forced with the cable in. Run the
