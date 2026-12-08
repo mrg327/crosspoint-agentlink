@@ -445,10 +445,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 28], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 29], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1c"
+      "1d"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -474,7 +474,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0885"
       "0001020308");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181c"));  // [0, 28]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181d"));  // [0, 29]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1430,4 +1430,175 @@ TEST(DoneBanner, SessionsFirstSeenFinishedAreNotFinishes) {
   EXPECT_FALSE(sessionOf(m, 6)->seen);
   fx.snapshotOne(6, AL_SESS_STATE_DONE, true);
   EXPECT_TRUE(sessionOf(m, 6)->seen);
+}
+
+// ---- power reports (ext/power.cddl, proto 0.19; span keys 0.29) ------------------------------------------
+
+namespace {
+// base/welcome as a daemon of proto 0.`minor` (0-255) sends it.
+void welcomeAt(Fixture& fx, const uint32_t minor) {
+  fx.link->tick(fx.now);
+  fx.port.sent();
+  std::string hex = vec("base/welcome").hex;
+  const size_t at = hex.find("a40082000101");
+  ASSERT_NE(at, std::string::npos);
+  char head[24];
+  if (minor < 24) {
+    snprintf(head, sizeof(head), "a4008200%02x01", static_cast<unsigned>(minor));
+  } else {
+    snprintf(head, sizeof(head), "a400820018%02x01", static_cast<unsigned>(minor));
+  }
+  hex.replace(at, 12, head);
+  const auto f = frameOf(unhex(hex.c_str()));
+  fx.link->feed(f.data(), f.size(), fx.now);
+  ASSERT_EQ(fx.link->state(), LinkState::Linked);
+  ASSERT_EQ(fx.link->peerMinor(), minor);
+}
+
+// The body of a vector's envelope.
+std::vector<uint8_t> vectorBody(const char* path) { return bodyOf(unhex(vec(path).hex)); }
+
+// ext/power/power_after_deep's report.
+PowerReport afterDeep() {
+  PowerReport r;
+  r.mv = 4012;
+  r.mvf = 4012;
+  r.vin = 5080;
+  r.chg = true;
+  r.usb = true;
+  r.pct = 78;
+  r.on = 3500;
+  r.off = 612000;
+  r.deep = 7200000;
+  r.lk = 1200;
+  r.seq = 12;
+  r.nd = 1;
+  return r;
+}
+
+// A result for `re`, ok or not.
+void resultFor(Fixture& fx, const uint32_t re, const bool ok) {
+  uint8_t buf[32];
+  CborWriter w(buf, sizeof(buf));
+  w.map(4);
+  w.uint(0);
+  w.uint(AL_MT_RESULT);
+  w.uint(1);
+  w.uint(77);
+  w.uint(2);
+  w.uint(re);
+  w.uint(3);
+  w.map(1);
+  w.uint(0);
+  w.boolean(ok);
+  const auto f = frameOf({buf, buf + w.size()});
+  fx.link->feed(f.data(), f.size(), fx.now);
+}
+}  // namespace
+
+TEST(Power, HelloClaimsFeaturePowerInFeatsMore) {
+  Fixture fx;
+  fx.cfg.power = true;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  fx.link->tick(fx.now);
+  const auto body = bodyOf(fx.port.sent()[0]);
+  // feats [focus, ack, approve, reply], feats_more [power]; no ext: power is at the protocol minor
+  const auto tail = unhex(
+      "088400010203"
+      "0a810a");
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+  const auto caps = unhex("02aa");  // disp + 8 keys + feats_more
+  EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
+
+  // With firmware updates too: ext {fw}, then feats_more [ota, power].
+  fx.cfg.ota = true;
+  fx.cfg.fwMinor = 21;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  fx.link->tick(fx.now);
+  const auto both = bodyOf(fx.port.sent()[0]);
+  const auto tail2 = unhex(
+      "09a162667715"
+      "0a82090a");
+  EXPECT_TRUE(std::equal(tail2.rbegin(), tail2.rend(), both.rbegin()));
+  const auto caps2 = unhex("02ab");
+  EXPECT_NE(std::search(both.begin(), both.end(), caps2.begin(), caps2.end()), both.end());
+}
+
+TEST(Power, NothingGoesBeforeAWelcomeOrToADaemonBelow019) {
+  Fixture fx;
+  EXPECT_EQ(fx.link->sendPower(afterDeep()), 0u);
+  welcomeAt(fx, 18);
+  EXPECT_EQ(fx.link->sendPower(afterDeep()), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+TEST(Power, ADaemonBelow029GetsTheBaseKeysOnlyAndAnswersNothing) {
+  Fixture fx;
+  welcomeAt(fx, 28);
+  PowerReport r = afterDeep();
+  r.hi = 5;  // a span key: not sent at 0.28
+  r.boot = 9;
+  const uint32_t id = fx.link->sendPower(r);
+  ASSERT_NE(id, 0u);
+  EXPECT_FALSE(fx.link->powerAnswered());
+  const auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(sent[0], &type), vectorBody("ext/power/power_after_deep"));
+  EXPECT_EQ(type, 27u);
+}
+
+TEST(Power, ADaemonOf029GetsTheSpanKeysAndItsResultIsTheAck) {
+  Fixture fx;
+  welcomeAt(fx, 29);
+  // core protocol/vectors/ext/power/power_span.json (proto 0.29), as the device builds it.
+  PowerReport r;
+  r.mv = 3952;
+  r.mvf = 3955;
+  r.pct = 72;
+  r.on = 300000;
+  r.lk = 300000;
+  r.ble = 300000;
+  r.itvl = 30000;
+  r.seq = 41;
+  r.hi = 21500;
+  r.pnl = 18400;
+  r.lt = 300000;
+  r.ltp = 40;
+  r.drf = 12;
+  r.tch = 14;
+  r.rd = 300000;
+  r.radio = 300000;
+  r.t = 1796745600;
+  r.boot = 318;
+  r.rst = 1;
+  r.bf = false;
+  r.mv0 = 3961;
+  r.pct0 = 73;
+  const uint32_t id = fx.link->sendPower(r);
+  ASSERT_NE(id, 0u);
+  EXPECT_TRUE(fx.link->powerAnswered());
+  const auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  const auto want = unhex(
+      "b81e00190f7001190f73020003f404f4051848061a000493e00700080009000a1a000493e00b1a000493e00c1975300d18290e000f1953"
+      "fc101947e0111a000493e0121828130c140e151a000493e01600171a000493e018181a6b182980181919013e181a01181bf4181c190f79"
+      "181d1849");
+  EXPECT_EQ(bodyOf(sent[0]), want);
+
+  EXPECT_EQ(fx.link->powerAck(id), PowerAck::Waiting);
+  resultFor(fx, id + 5, true);  // a command's result
+  EXPECT_EQ(fx.link->powerAck(id), PowerAck::Waiting);
+  const uint32_t ver = fx.link->version();
+  resultFor(fx, id, true);
+  EXPECT_EQ(fx.link->powerAck(id), PowerAck::Ok);
+  EXPECT_EQ(fx.link->version(), ver);            // an ack repaints nothing
+  EXPECT_EQ(fx.link->lastOutcome().id, id + 5);  // nor is it a command's outcome
+
+  const uint32_t again = fx.link->sendPower(r);
+  ASSERT_NE(again, 0u);
+  EXPECT_EQ(fx.link->powerAck(again), PowerAck::Waiting);
+  EXPECT_EQ(fx.link->powerAck(id), PowerAck::Waiting);  // only the last one is tracked
+  resultFor(fx, again, false);
+  EXPECT_EQ(fx.link->powerAck(again), PowerAck::Refused);
 }

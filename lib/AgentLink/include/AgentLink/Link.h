@@ -12,7 +12,7 @@
 namespace agentlink {
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 28;
+constexpr uint32_t PROTO_MINOR = 29;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -59,6 +59,11 @@ constexpr uint32_t KB_DEL_WORD_MS = 600;
 constexpr uint32_t KB_REPLIES_MINOR = 28;
 constexpr size_t KB_MAX_TILES = 8;
 constexpr size_t KB_TILE_ID_MAX = 12;  // kb_tile.g: the glyph id, also the word under it
+// The power report (core PROTOCOL.md §6f, ext/power.cddl, type 27): sent only to a daemon of proto
+// >= 0.19; its span keys (15-29) only to one of >= 0.29, which answers each report it kept with a
+// result (re = its id).
+constexpr uint32_t POWER_MINOR = 19;
+constexpr uint32_t POWER_SPAN_MINOR = 29;
 
 // What kb_del erases.
 enum class KbDel : uint8_t { Char, Word };
@@ -84,6 +89,8 @@ class LinkPort {
   // A message port: whether a message was lost since the last call (a broken reassembly or a full
   // queue). The link then asks for a fresh welcome and snapshot, as for a damaged USB frame.
   virtual bool takeLoss() { return false; }
+  // Whether the last write went out whole (a BLE notify queue that stayed full drops it).
+  virtual bool lastWriteOk() const { return true; }
 };
 
 struct LinkConfig {
@@ -100,7 +107,23 @@ struct LinkConfig {
   // minor in caps.ext (15: whole images; 21: patches too).
   bool ota = false;
   uint8_t fwMinor = 15;
+  // Power reports (feature_power, ext/power.cddl): claimed in feats_more.
+  bool power = false;
 };
+
+// One power message (ext/power.cddl). Keys 0-14 go to a daemon of proto >= 0.19, the span keys from
+// `hi` on only to one of >= 0.29.
+struct PowerReport {
+  uint32_t mv = 0, mvf = 0, vin = 0;
+  bool chg = false, usb = false;
+  uint32_t pct = 0, on = 0, dim = 0, off = 0, deep = 0, lk = 0, ble = 0, itvl = 0, seq = 0, nd = 0;
+  uint32_t hi = 0, pnl = 0, lt = 0, ltp = 0, drf = 0, tch = 0, rd = 0, ag = 0, radio = 0, t = 0, boot = 0, rst = 0;
+  bool bf = false;
+  uint32_t mv0 = 0, pct0 = 0;
+};
+
+// What became of the last power report sent.
+enum class PowerAck : uint8_t { Waiting, Ok, Refused };
 
 enum class LinkState : uint8_t { Searching, Linked };
 
@@ -243,6 +266,13 @@ class Link {
 
   static uint32_t ruleHash(const char* rule, uint8_t scope, bool wide);
 
+  // Power report: the envelope id, or 0 when not sent (not linked, a daemon below 0.19, or the port
+  // dropped it). A daemon of >= 0.29 answers it (powerAck); an older one answers nothing.
+  uint32_t sendPower(const PowerReport& r);
+  bool powerAnswered() const { return minor >= POWER_SPAN_MINOR; }
+  // The answer to report `id` (the last one sent): Waiting until the daemon's result comes.
+  PowerAck powerAck(uint32_t id) const { return id == powerId ? powerState : PowerAck::Waiting; }
+
   // Firmware update (ext/fw.cddl): fw_begin and fw_chunk go to `handler` (none: ignored), and so do
   // the welcome and the link's loss. Kept across reset().
   void setFwHandler(FwHandler* handler) { fwHandler = handler; }
@@ -293,6 +323,8 @@ class Link {
   uint8_t kbTilesN = 0;
   char kbTileIds[KB_MAX_TILES][KB_TILE_ID_MAX + 1] = {};  // 104 B: the open keyboard's tiles
   FwHandler* fwHandler = nullptr;
+  uint32_t powerId = 0;  // the last power report sent
+  PowerAck powerState = PowerAck::Waiting;
 
   uint8_t chunkBuf[MAX_CHUNK];
   char lineBuf[256];

@@ -19,6 +19,8 @@ constexpr uint8_t MT_KB_REPLIES = 32;  // proto 0.28
 constexpr uint8_t MT_FW_BEGIN = 24;
 constexpr uint8_t MT_FW_CHUNK = 25;
 constexpr uint8_t MT_FW_ACK = 26;
+// protocol/ext/power.cddl.
+constexpr uint8_t MT_POWER = 27;
 
 // Presence bits for a session delta.
 enum : uint16_t {
@@ -258,7 +260,7 @@ void Link::sendHello() {
   w.uint(3);
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
-  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 2 : 0));
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (cfg.ota || cfg.power ? 1 : 0));
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -301,15 +303,60 @@ void Link::sendHello() {
     w.map(1);
     w.text("fw");
     w.uint(cfg.fwMinor);
+  }
+  if (cfg.ota || cfg.power) {
+    // feats_more: ota (9) and power (10); the power extension is at the protocol minor.
     w.uint(10);
-    w.array(1);
-    w.uint(AL_FEATURE_OTA);
+    w.array((cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0));
+    if (cfg.ota) w.uint(AL_FEATURE_OTA);
+    if (cfg.power) w.uint(AL_FEATURE_POWER);
   }
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
   helloSent = true;
   lastHello = now;
+}
+
+uint32_t Link::sendPower(const PowerReport& r) {
+  if (linkState != LinkState::Linked || minor < POWER_MINOR) return 0;
+  const bool span = minor >= POWER_SPAN_MINOR;
+  uint8_t body[192];
+  CborWriter w(body, sizeof(body));
+  w.map(span ? 30 : 15);  // keys in ascending order (PROTO-15)
+  const uint32_t base[] = {r.mv, r.mvf, r.vin};
+  for (uint8_t k = 0; k < 3; ++k) {
+    w.uint(k);
+    w.uint(base[k]);
+  }
+  w.uint(3);
+  w.boolean(r.chg);
+  w.uint(4);
+  w.boolean(r.usb);
+  const uint32_t times[] = {r.pct, r.on, r.dim, r.off, r.deep, r.lk, r.ble, r.itvl, r.seq, r.nd};
+  for (uint8_t k = 0; k < 10; ++k) {
+    w.uint(5u + k);
+    w.uint(times[k]);
+  }
+  if (span) {
+    const uint32_t more[] = {r.hi, r.pnl, r.lt, r.ltp, r.drf, r.tch, r.rd, r.ag, r.radio, r.t, r.boot, r.rst};
+    for (uint8_t k = 0; k < 12; ++k) {
+      w.uint(15u + k);
+      w.uint(more[k]);
+    }
+    w.uint(27);
+    w.boolean(r.bf);
+    w.uint(28);
+    w.uint(r.mv0);
+    w.uint(29);
+    w.uint(r.pct0);
+  }
+  if (!w.ok()) return 0;
+  uint32_t id = 0;
+  if (!sendEnvelope(MT_POWER, body, w.size(), 0, id) || !port.lastWriteOk()) return 0;
+  powerId = id;
+  powerState = PowerAck::Waiting;
+  return id;
 }
 
 void Link::sendPing() {
@@ -1357,6 +1404,10 @@ bool Link::decodeResult(const uint8_t* body, const size_t len, const uint32_t re
         ok = r.skip();
     }
     if (!ok) return false;
+  }
+  if (re != 0 && re == powerId) {
+    powerState = out.ok ? PowerAck::Ok : PowerAck::Refused;
+    return false;  // nothing a screen shows: no repaint
   }
   if (re != 0 && re == detailCmdId) {
     detailCmdId = 0;
