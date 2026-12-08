@@ -1,0 +1,11 @@
+{
+  "name": "DrainLog",
+  "version": "0.1.0",
+  "description": "The battery drain log: 5-minute power spans, their counters and a bounded ring of them in a flash region. Pure C++; the device supplies the flash and the clock.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include"
+  },
+  "frameworks": "*",
+  "platforms": "*"
+}
