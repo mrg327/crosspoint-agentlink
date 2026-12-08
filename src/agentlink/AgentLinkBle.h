@@ -28,6 +28,8 @@ void tick(uint32_t nowMs);
 bool connected();
 // A central is connected, subscribed to tx, and the link is encrypted with an authenticated key.
 bool ready();
+// The connection interval in force (1.25 ms units); 0 without a connection.
+uint16_t interval();
 // One whole message, cut into fragments of the connection's MTU. Waits up to 1 s for room.
 bool send(const uint8_t* msg, size_t len);
 // The oldest whole message received, or 0.
@@ -65,9 +67,13 @@ uint32_t reconnects();
 class BlePort final : public agentlink::LinkPort {
  public:
   size_t read(uint8_t* buf, size_t cap) override { return readMessage(buf, cap); }
-  void write(const uint8_t* data, size_t len) override { send(data, len); }
+  void write(const uint8_t* data, size_t len) override { sent = send(data, len); }
   bool messageFramed() const override { return true; }
   bool takeLoss() override { return agentlinkble::takeLoss(); }
+  bool lastWriteOk() const override { return sent; }
+
+ private:
+  bool sent = true;
 };
 
 }  // namespace agentlinkble

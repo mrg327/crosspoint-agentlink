@@ -46,6 +46,13 @@ void describe(char* out, size_t cap);
 
 // The agentlink radio is up.
 bool radioUp();
+// A BLE central holds the connection, and its interval in force (1.25 ms units; 0 without one).
+bool bleConnected();
+uint16_t bleInterval();
+// A USB host was on the port at the last tick (the S3's SOF watchdog; the C3's USB detect).
+bool usbHostPresent();
+// The link has something more urgent than a late power span: the keyboard is open or an update runs.
+bool busy();
 // Keep 240 MHz: the keyboard is open, a USB host is there, or a pairing runs. An idle link, radio
 // up or not, lets the loop drop to 80 MHz: the radio runs on the 80 MHz APB, which the switch
 // keeps. An update holds the CPU through agentlinkota::holdsAwake(), a paint through the render

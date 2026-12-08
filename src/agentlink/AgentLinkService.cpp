@@ -223,6 +223,9 @@ agentlink::LinkConfig makeConfig() {
   cfg.ota = true;
   cfg.fwMinor = 21;  // whole images and detools patches (ext/fw.cddl as of proto 0.21)
 #endif
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+  cfg.power = true;  // the drain log's spans (DrainLog.h)
+#endif
   return cfg;
 }
 
@@ -434,6 +437,31 @@ bool radioUp() {
 #else
   return false;
 #endif
+}
+
+bool bleConnected() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return agentlinkble::connected();
+#else
+  return false;
+#endif
+}
+
+uint16_t bleInterval() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return agentlinkble::interval();
+#else
+  return 0;
+#endif
+}
+
+bool usbHostPresent() { return usbHost; }
+
+bool busy() {
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  if (agentlinkota::engine().active()) return true;
+#endif
+  return typing;
 }
 
 bool holdsCpu() {

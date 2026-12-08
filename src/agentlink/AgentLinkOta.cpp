@@ -21,6 +21,9 @@
 
 #include "AgentLinkService.h"
 #include "StallGuard.h"
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+#include "DrainLog.h"
+#endif
 #include "network/FirmwareBoardTag.h"
 #if defined(CROSSPOINT_AGENTLINK_BLE)
 #include "AgentLinkBle.h"
@@ -281,6 +284,9 @@ class EspOtaHal final : public agentlink::OtaHal {
   void rollback() override {
     LOG_ERR("OTA", "image not welcomed in %u s: rolling back", static_cast<unsigned>(agentlink::OTA_CONFIRM_MS / 1000));
     setFromLink(false);
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+    drainlog::beforeRestart();
+#endif
     esp_ota_mark_app_invalid_rollback_and_reboot();  // returns only when there is nothing to go back to
     esp_restart();
   }
@@ -375,6 +381,9 @@ void tick() {
   }
   if (ota.restartDue(now) && (shown || now - doneAtMs >= RESTART_WAIT_MS)) {
     LOG_INF("OTA", "restarting into %s", ota.version());
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+    drainlog::beforeRestart();
+#endif
     delay(50);  // the log line and the last ack out
     esp_restart();
   }

@@ -474,6 +474,8 @@ bool connected() { return up && conn.load() != NO_CONN; }
 
 bool ready() { return up && conn.load() != NO_CONN && subscribed.load() && secure.load(); }
 
+uint16_t interval() { return connected() ? paramItvl.load() : 0; }
+
 void tick(const uint32_t nowMs) {
   if (!up) return;
 
