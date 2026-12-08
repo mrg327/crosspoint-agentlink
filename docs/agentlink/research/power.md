@@ -140,32 +140,47 @@ No lab gear: the gauge's percent and millivolts against time, fitted to a slope.
 **The catch.** The X4 Pro has no USB-C socket: serial and charging share the pogo-pin adapter
 ([CNX Software][cnx]), so any cable that carries serial also charges the cell, and the reader cannot see the
 cable once the cell is full. So a run happens
-off the adapter, and its samples are read afterwards.
+off the adapter, and its spans are read afterwards.
 
-**Firmware hook (added with this document, test-hook builds only).** `battlog` in `src/main.cpp`
-keeps one sample a minute in PSRAM, 1440 of them (a day). They are lost at a reset or a deep sleep.
+**Firmware hook: the drain log.** The reader keeps every span it is awake (5 minutes at most, cut
+at deep sleep, an update's restart and a charger change) in a ring in flash, with the battery at
+both ends and the time in each state: high clock, panel powered, light, book, agent screens, radio,
+BLE, linked, deep sleep before the boot. The open span's counters sit in RTC memory, so a reset or
+a sleep loses nothing and a power loss at most the open span. About 3200 spans fit, 11 days awake.
+What it logs, where and why (flash, not SD: power, wear, a torn write), and its hardware test are
+in [MVP.md, Drain log](../MVP.md#drain-log-x4-pro). It replaces the first hook here, which kept a
+sample a minute in PSRAM, lost at a reset or a sleep.
 
 | Line | Answer |
 | --- | --- |
 | `CMD:BATT` | `BATT_OK up S pct P mv M chg C ble B linked L lowclk K`: one reading now (`BATT_ERR busy` during a paint: ask again) |
-| `CMD:BATT LOG` | `BATT_LOG n`, then n lines `B up S pct P mv M chg C ble B linked L lowclk K` oldest first, then `BATT_END` |
-| `CMD:BATT CLEAR` | `BATT_OK cleared` |
+| `CMD:BATT LOG` | `BATT_LOG n`, then n lines `S boot B seq N … mv0 MV mv MV pct0 P pct P chg C usb U … rec R sent S`, one per stored span, oldest first (the fields are in MVP.md), then `BATT_OPEN …` for the open span, then `BATT_END` |
+| `CMD:BATT CLEAR` | `BATT_OK cleared`: the ring is erased |
 
-`up` is seconds since boot; `pct` is the gauge's (-1 unread); `mv` the cell (0 unread); `chg` the
-charger's STAT pin; `ble` the radio is up; `linked` a daemon has welcomed the reader; `lowclk` the
-CPU is at 80 MHz.
+In `CMD:BATT`, `up` is seconds since boot; `pct` is the gauge's (-1 unread); `mv` the cell (0
+unread); `chg` the charger's STAT pin; `ble` the radio is up; `linked` a daemon has welcomed the
+reader; `lowclk` the CPU is at 80 MHz.
+
+**Read it from the PC, not the port.** A daemon of proto 0.29 or later gets each span as a `power`
+report when it closes, and every unsent one at its next welcome. `agentlink power` then reads the
+drain per state from the daemon's log, with no cable on the reader. The serial path is a fallback.
+Opening the port with DTR or RTS toggled resets the ESP32-S3, and the cable charges the cell. The
+spans survive the reset (the open one is closed at the next boot, `rec 1`), but the run's last span
+ends there.
 
 **Is the cable charging?** `chg 1` in `CMD:BATT`, and `mv` rising from one reading to the next.
-`chg 0` with the cable in and `mv` near 4.2 V means full. Samples with `chg 1`, and the ten minutes
+`chg 0` with the cable in and `mv` near 4.2 V means full. Spans with `chg 1`, and the ten minutes
 after the last one, are left out of every fit: the cell relaxes after a charge.
 
 **A run.**
 
-1. Charge until `chg 0`. Frontlight off, Time to Sleep at Never (a deep sleep loses the samples),
-   the screen and the link as the run needs. `CMD:BATT CLEAR`. Note the time.
+1. Charge until `chg 0`. Frontlight off, Time to Sleep at Never (a sleep cuts the run into more
+   spans and makes the fit harder), the screen and the link as the run needs. Note the time; the
+   spans carry it (`t`) once a daemon has welcomed the reader.
 2. Unplug. Leave the reader at least 2 hours within reach of the PC (today's floor moves the gauge
    about 9 points in that time; after the fixes a run needs 6 hours or a night).
-3. Plug in and read `CMD:BATT LOG` before anything else, and before flashing.
+3. Read the run with `agentlink power --hours H`, or plug in and read `CMD:BATT LOG`. The spans
+   stay in flash: flashing or a reset does not lose them.
 
 | Run | Set up before unplugging | It measures |
 | --- | --- | --- |
@@ -176,28 +191,27 @@ after the last one, are left out of every fit: the cell relaxes after a charge.
 | E | as A, frontlight at the usual level | the frontlight |
 | A' | A again after each firmware change | the change |
 
-**Script (`battrun.py`, PC side, pyserial; to write in the test session).**
+**Script (`battrun.py`, PC side, pyserial), only where no daemon is at hand.** `agentlink power`
+does this fit from the daemon's log. Without a daemon:
 
 - `battrun.py now --port P`: send `CMD:BATT`, print the answer.
 - `battrun.py dump --port P --label A --out runs.csv`: send `CMD:BATT LOG`, read to `BATT_END`
-  (10 s timeout), append rows `label,up_s,pct,mv,chg,ble,linked,lowclk` to the CSV, then send
-  `CMD:BATT CLEAR` only if n lines arrived.
-- `battrun.py fit runs.csv [--capacity-mah 1100]`: for each label, take the rows with `chg` 0, drop
-  those within 600 s after a `chg` 1 row or the first row, and fit least squares of `pct` and of
-  `mv` against hours. Print %/h, mV/h, mA (= %/h x capacity / 100), hours from full to empty and
-  the span fitted. Refuse a fit under 60 minutes or under 3 points of movement, as the StopWatch's
-  `agentlink power` does. Where a label has both values of `ble`, `linked` or `lowclk` for 30
-  minutes each, fit them apart.
-- Open the port without toggling DTR or RTS, so the reader is not reset and its samples lost. The
-  daemon holds the port on USB: stop it, or run it with `AGENTLINK_USB=0`, for the dump.
+  (10 s timeout), and append one row per `S` line to the CSV.
+- `battrun.py fit runs.csv [--capacity-mah 1100]`: for each label, take the spans with `chg` 0 and
+  `usb` 0, and drop the first 10 minutes after the last span with `chg` 1. Fit `mv0`/`mv` and
+  `pct0`/`pct` against the awake hours, and print %/h, mV/h, mA (= %/h x capacity / 100) and the
+  hours from full to empty. Refuse a fit under 60 minutes or under 3 points of movement, as the
+  StopWatch's `agentlink power` does.
+- Open the port without toggling DTR or RTS, which resets the reader. The daemon holds the port on
+  USB: stop it, or run it with `AGENTLINK_USB=0`, for the dump.
 
 **Limits.** Whole percent points from a modelled gauge; the millivolt slope is finer but flat in
 the middle of the curve. Trust differences between runs of the same length from the same starting
 charge more than any one figure. The mA figure assumes 1100 mAh and a new cell.
 
-**Later, no cable.** The protocol has a battery message (`AL_MT_BATT`) and the StopWatch's power
-report with times per state; the reader sends neither. Sending one every five minutes would let the
-daemon log every day's drain without a run. That is a protocol and daemon change, not made here.
+**No cable.** Done: the reader sends each span as the protocol's `power` report (type 27, the
+0.29 keys for its per-state times), and the core daemon logs every day's drain without a run. See
+MVP.md, Drain log.
 
 ## Sources
 

@@ -512,7 +512,7 @@ daemon with `AGENTLINK_USB=0` so the serial port stays free, then on the serial 
 | `CMD:ALINK PAIR` | for 2 min a PC with a bond here may pair again (a new passkey replaces the bond); the Bluetooth tile and the Agents screen open the same window |
 | `CMD:TAP fx fy [ms]` | a touch at a fraction of the screen as shown, held ms (any build with the test hooks) |
 | `CMD:SWIPE ms fx1 fy1 fx2 fy2 …` | a finger down at the first point, through up to 16, lifted at the last after ms: `SWIPE_OK` / `SWIPE_ERR` |
-| `CMD:BATT` / `CMD:BATT LOG` / `CMD:BATT CLEAR` | the battery now (`BATT_OK up … pct … mv … chg …`); the samples kept once a minute since boot, for drain runs off the cable ([research/power.md](research/power.md)); forget them |
+| `CMD:BATT` / `CMD:BATT LOG` / `CMD:BATT CLEAR` | the battery now (`BATT_OK up … pct … mv … chg …`); the drain log's stored spans and the open one ([Drain log](#drain-log-x4-pro)); erase them |
 
 Each answers `ALINK_OK <status>` or `ALINK_ERR <status>`. A mode other than the build default,
 `-DCROSSPOINT_AGENTLINK_TRANSPORT=0|1|2` (auto, USB, BLE) in `platformio.agentlink.ini`, is kept in
@@ -634,8 +634,119 @@ Hardware tests, on battery unless noted:
 7. **Pairing and update.** Pair a new PC from idle: the passkey screen, pairing completes. Send a
    firmware update from idle: no `idle` line until it is welcomed.
 8. **Run A'** ([research/power.md](research/power.md), Measurement plan): as run A, 2 hours or
-   more, with `CMD:BATT LOG`. Samples should read `lowclk 1` while untouched. Compare %/h and mV/h
+   more, with `CMD:BATT LOG` ([Drain log](#drain-log-x4-pro)). Spans untouched should read `hi`
+   near 0. Compare %/h and mV/h
    with run A; about 11 mA (#5) and 1 mA or more (#6) less is the estimate.
+
+## Drain log (X4 Pro)
+
+The reader keeps its own battery log, so a day's drain can be read without a timed run: what it did
+while awake, cut into **spans**, each with the battery at both ends. Built into `agentlink-x4pro`
+(`CROSSPOINT_AGENTLINK_DRAINLOG`). The code is `lib/DrainLog` (the span, the meter, the ring; host
+tests in `test/drain_log`) and `src/agentlink/DrainLog.cpp` (the device side).
+
+**Spans.** A span closes every 5 minutes awake, at deep sleep entry, before an update's restart and
+when the charger is plugged in or pulled (not before the span is 30 s old: a flickering STAT pin
+would write a record a second). Each closed span holds:
+
+| Field | What |
+| --- | --- |
+| `mv0` `pct0`, `mv` `pct` | battery at the start and the end (the start of a wake is the reading before the sleep) |
+| `on` | ms awake (the span's length) |
+| `hi` | ms with the CPU above the low-power clock (80 MHz) |
+| `pnl` `drf` | ms with the panel powered (PON to POF, including the idle POF), and the refreshes |
+| `lt` `ltp` | ms with the frontlight on, and its mean brightness (%) |
+| `tch` | touch presses |
+| `rd` `ag` | ms in a book, ms on the AgentLink screens |
+| `radio` `ble` `lk` | ms the BLE radio up, with a central connected, welcomed by a daemon |
+| `deep` `nd` | ms in deep sleep before this boot (from the RTC timer), on the first span of a wake |
+| `chg` `usb` | the charger said charging at a reading in the span; external power or a USB host seen |
+| `boot` `rst` `seq` | a persistent boot counter (NVS), `esp_reset_reason()`, the span's number in its boot |
+| `t` | unix s at the span's end: the last welcome's `time.unix`, carried on the RTC timer; 0 before any |
+| `itvl` | the BLE connection interval at the end (µs; 0 off BLE) |
+| `sent` | the daemon has it |
+
+Every timer is added up when its state changes, from the hooks that make the change (the clock
+switch in `HalPowerManager`, the panel's power in `HalDisplay`, which asks the driver through the
+SDK's `panelPowered()`, patch `0003`) or from `loop()`'s pass. Nothing polls for it. The cost is
+one spinlock and a few additions per change.
+
+**Where.** The open span's counters live in RTC slow memory (112 B, `RTC_NOINIT`, with a CRC),
+copied every 10 s and at each close. A crash, a watchdog, a soft reset or a USB-serial reset keeps
+them, and the next boot closes that span (`rec 1`, ended at that boot's first reading). A power-on
+reset or a brownout clears RTC memory, so at most the open span is lost.
+
+Closed spans go to **flash**: a ring in the last 256 KB of the `spiffs` partition, which this build
+does not mount (`FlashBlobCache` uses its start on boards without PSRAM; the ring refuses a
+partition too small for both). Flash over SD:
+
+- **Power.** A record is 80 B, written once by one page program (~1 ms at a few mA). The SD card
+  needs its rail up, a mount and a FAT update for each write, and it sleeps between books.
+- **Wear.** The ring is 64 sectors of 4 KB, 51 records each, written in order. A sector is erased
+  once per 51 spans (about 4 hours awake), so each sector sees an erase every 11 days or so: about
+  33 a year, against NOR's 100 000 cycles. The `sent` mark is one byte programmed from 0xFF to
+  0x00 in place, without an erase.
+- **Reliability.** Each record has a magic, a version and a CRC-32. A write cut by a power loss
+  fails its CRC and is skipped; the ring's head is the highest index found when it is scanned at
+  boot. Nothing depends on a card being in, on a file system, or on the card's own wear levelling.
+  A FAT file torn at a power loss can lose more than the open span.
+
+**Size.** 64 × 51 = 3264 slots. Entering a sector erases it first, so at least 63 × 51 = 3213 spans
+are kept: 11 days awake around the clock (288 spans a day), and more than 7 days with a few hundred
+sleeps, wakes and charger changes a day, each of which adds a short span. The oldest spans are
+overwritten, sent or not.
+
+**To the daemon.** The reader claims `feature_power` in its hello. While a daemon of proto 0.19 or
+later has welcomed it, each span goes out as a `power` message (type 27, `protocol/ext/power.cddl`
+in core). It sends keys 0-14 to every daemon: `on` is the awake ms, `mvf` = `mv`, and `vin`, `dim`
+and `off` are 0. A daemon of 0.29 or later also gets keys 15-29, and answers each span with a
+`result`. Only then is the span marked sent. On each welcome every unsent span goes, oldest first,
+one at a time, 250 ms apart on BLE (50 ms on USB), with `bf` set. A span with no answer in 10 s is
+tried again 30 s later, and nothing goes while an update runs or the keyboard is open. The daemon
+dedupes on (`boot`, `seq`). A 0.19-0.28 daemon gets only the span that just closed, without the new
+keys, marked sent when the write succeeded. A span sent every 5 minutes is one write of under
+200 B on a link that is already up. It does not start the radio, change the connection interval or
+hold the clock high: its `result` is not input and asks for no paint.
+The `power` encoder in `Link.cpp` is hand-written, as the reader's other messages are.
+
+**Reading it.**
+
+- `agentlink power` on the PC (core daemon): the daemon's log of every span it was sent, per state,
+  with nothing plugged into the reader. This is the preferred way.
+- `CMD:BATT LOG` (test-hook builds): `BATT_LOG n`, then a line `S boot B seq N rst R t T on MS hi MS
+  pnl MS lt MS ltp P drf N tch N rd MS ag MS radio MS ble MS lk MS deep MS nd D mv0 MV mv MV pct0 P
+  pct P chg C usb U itvl US rec R sent S` per stored span, oldest first. Then one `BATT_OPEN …` line
+  for the open span, whose end reading is the last one taken, and `BATT_END`. `CMD:BATT CLEAR`
+  erases the ring. `CMD:BATT` is still one reading now.
+- A USB-serial port opened with DTR or RTS toggled resets the ESP32-S3. The spans survive this (the
+  open one is closed at the next boot, `rec 1`), but the reset starts a new boot, and the cable
+  charges the cell. Read it from the PC through the daemon where you can.
+
+The log lines are `DRAIN boot B rst R: N spans in 3264 slots, deep MS ms` at boot, and `DRAIN span
+B.S (5 min|sleep|restart|charger in|charger out): …` at each close.
+
+Hardware test, on battery unless noted:
+
+1. **Boot.** Flash, then read the log: `DRAIN boot B rst R: N spans in 3264 slots`. Wait 30 s and
+   reset it with the port's RTS (or a crash): `B` is one more, and the open span is written as
+   `kept across the reset` (`rec 1` in `CMD:BATT LOG`).
+2. **Five minutes.** Leave Agents open, linked over BLE, for 11 minutes, then plug in. Expect two
+   `DRAIN span B.0 (5 min)` and `B.1 (5 min)` lines, and a `charger in` close. `CMD:BATT LOG`: `on`
+   near 300000 each; `radio`, `lk` and `ag` near `on`; `hi` small; `pnl` about 30 s per paint;
+   `mv` at or below `mv0`; the third span with `chg 1` or `usb 1`.
+3. **Light, book, touch.** Open a book, light at 50 %, turn 10 pages by touch, then wait 5 minutes:
+   that span has `rd` near `on`, `lt` > 0 and `ltp 50`, `drf` 10 or more, `tch` 10 or more.
+4. **Deep sleep.** Let the reader sleep for 10 minutes, then wake it. `CMD:BATT LOG`: a `sleep`
+   span, and the wake's first span with `nd 1`, `deep` near 600000, and `mv0` equal to the sleep
+   span's `mv`.
+5. **Power loss.** Let the cell run flat, or cut its power: on the next boot (`rst 1`, or 9 for a
+   brownout) the stored spans are all there, at most the open span is missing, and the boot counter
+   still goes up.
+6. **Daemon.** With a 0.29 daemon on BLE, link after 30 minutes unlinked: the backfill sends the
+   spans one by one (`bf` true), then `agentlink power` lists them all once. `CMD:BATT LOG` shows
+   `sent 1` on each. Unlink, then link again: nothing is sent twice.
+7. **Update.** Send a firmware update: a `restart` span before the restart, and the new boot's
+   first span starts from its `mv`.
 
 ## Firmware update (X4 Pro)
 
@@ -791,6 +902,7 @@ the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the t
 | `agentlink-x4pro`, last message and keyboard | 114 148 B (+0) | 5 446 414 B (83.1%, +19 024) |
 | `agentlink-x4pro`, KEYS 0.27 (from `ca36bc7`, 5 446 430 B) | 114 148 B (+0) | 5 447 814 B (83.1%, +1 384) |
 | `agentlink-x4pro`, swipe typing (from `2ab08d2`: 114 980 B, 5 464 758 B) | 115 116 B (+136) | 5 466 842 B (83.4%, +2 084) |
+| `agentlink-x4pro`, drain log (from 115 236 B, 5 478 770 B) | 115 692 B (+456) | 5 486 534 B (83.7%, +7 764) |
 
 The link itself is heap (above), so static RAM barely moves. The last message and the keyboard add
 no static RAM: the link grows by 2.6 KB of heap (PSRAM on the X4 Pro; 120 B of it the 0.27
@@ -799,6 +911,8 @@ when opened (the message's lines, at most 4 KB of text). Heap free with the link
 not yet been measured on a device; the service logs it (`ALINK`) each time it allocates. Swipe
 typing adds 2 KB of heap to the link (a 1.26 KB envelope buffer, moved off the stack, and a larger
 COBS buffer: a full `kb_stroke` is 1.2 KB) and 1.2 KB to the keyboard screen (its 200 points).
+The drain log adds 112 B of RTC slow memory (`RTC_NOINIT`) for the open span; its ring is in
+flash, and the scan at boot borrows a 4 KB buffer from the heap.
 
 ## Deferred
 
