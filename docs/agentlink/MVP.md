@@ -611,7 +611,8 @@ The first two changes from [research/power.md](research/power.md) (#5 and #6):
   analog supply go off (`display.controllerIdle()`); the next paint's own sequence powers it up.
   On the SSD1677 this needs the freeink-sdk change that makes `controllerIdle()` power down
   (`feat: power the SSD1677 down on controllerIdle`); without it the call does nothing there, as
-  before. UC8179 and UC8279 batches are unchanged.
+  before. X4 Pros that probe as `promoted SSD1677 -> UC8279` need the second one
+  (`feat: power the UC8279 X4 down on controllerIdle`, POF). UC8179 batches are unchanged.
 
 Hardware tests, on battery unless noted:
 
@@ -625,11 +626,14 @@ Hardware tests, on battery unless noted:
 4. **Panel after idle.** Leave Agents 60 s, then make an agent change state, and press a button:
    both paint cleanly, no blank or faded frame, no extra flash. The same on a book page after 60 s.
    Repeat with a half refresh due (the Nth paint).
-5. **USB CDC.** With the cable and a host: no `idle` line, `CMD:SCREENSHOT` and `CMD:BATT LOG`
+5. **Panel power log.** On the Agents screens, untouched: about 30 s after the last frame the log
+   shows one POF (`8279x4_idle_POF` on a UC8279 unit), then nothing; the next frame logs one PON
+   (`8279x4_PON`) and paints as a fast refresh, no flash.
+6. **USB CDC.** With the cable and a host: no `idle` line, `CMD:SCREENSHOT` and `CMD:BATT LOG`
    come back whole, the USB link stays up. Unplug: `cpu 80 MHz (idle)` within 5 s.
-6. **Pairing and update.** Pair a new PC from idle: the passkey screen, pairing completes. Send a
+7. **Pairing and update.** Pair a new PC from idle: the passkey screen, pairing completes. Send a
    firmware update from idle: no `idle` line until it is welcomed.
-7. **Run A'** ([research/power.md](research/power.md), Measurement plan): as run A, 2 hours or
+8. **Run A'** ([research/power.md](research/power.md), Measurement plan): as run A, 2 hours or
    more, with `CMD:BATT LOG`. Samples should read `lowclk 1` while untouched. Compare %/h and mV/h
    with run A; about 11 mA (#5) and 1 mA or more (#6) less is the estimate.
 
