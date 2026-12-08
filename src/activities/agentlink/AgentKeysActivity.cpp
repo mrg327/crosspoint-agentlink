@@ -382,10 +382,16 @@ int AgentKeysActivity::tileAt(const int x, const int y) const {
   return i < tileCount() ? i : -1;
 }
 
+bool AgentKeysActivity::underTiles(const Box& b) const {
+  // By row, not by tilesBox's sides: the outer keys of the 10-key row and of ?12's row stick out
+  // past the box's 16 px margins, and were drawn (and tappable) beside the tiles.
+  return tilesShown && b.y < tilesBox.y + tilesBox.h && b.y + b.h > tilesBox.y;
+}
+
 int AgentKeysActivity::keyAt(const int x, const int y) const {
   if (tilesShown && tilesBox.contains(x, y)) return -1;  // the tiles cover the letter rows
   for (int i = 0; i < keyCount; ++i) {
-    if (keys[i].box.contains(x, y)) return i;
+    if (!underTiles(keys[i].box) && keys[i].box.contains(x, y)) return i;
   }
   return -1;
 }
@@ -679,7 +685,8 @@ void AgentKeysActivity::render(RenderLock&&) {
   for (int i = 0; i < keyCount; ++i) {
     const Key& k = keys[i];
     const Box& b = k.box;
-    if (tilesShown && (tilesBox.contains(b.x, b.y) || k.cp == agentlink::KB_CP_SPACE)) continue;
+    // Under the tiles: no letter row and no space; the tiles key (as the keyboard) and Send stay.
+    if (underTiles(b) || (tilesShown && k.cp == agentlink::KB_CP_SPACE)) continue;
     if (k.cp == CP_SEND) {
       renderer.fillRoundedRect(b.x, b.y, b.w, b.h, 8, Color::Black);
       agentscreens::drawGlyph(renderer, agentglyph::send34, b.x + (b.w - 34) / 2, b.y + (b.h - 34) / 2, false);

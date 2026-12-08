@@ -87,6 +87,8 @@ class AgentKeysActivity final : public Activity {
   void sendSwipe(agentlink::Link& link);
   void close(bool sent);
   int keyAt(int x, int y) const;
+  // The key's row is covered by the tiles while they are shown (the letter rows).
+  bool underTiles(const agentscreens::Box& b) const;
   int candAt(int x, int y) const;
   // The tile under a touch while the tiles are shown, else -1.
   int tileAt(int x, int y) const;
