@@ -10,6 +10,7 @@ neither way aborts the build rather than build without it (upstream moved: refre
 sequence leaves them on), so idleDisplayWhileAwake() saves power on the X4 Pro (power.md #6).
 0002: Uc8279X4Driver::controllerIdle sends POF (paints leave the panel powered), the same for X4 Pros
 whose probe promotes the SSD1677 to a UC8279; the next paint's PON brings it back, still a fast DU.
+0003: panelPowered() on both drivers and the facade (PON to POF), which the drain log times.
 """
 
 import glob

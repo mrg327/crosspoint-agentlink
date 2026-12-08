@@ -1,0 +1,59 @@
+Subject: [PATCH] feat: panelPowered() on the SSD1677 and UC8279 X4 drivers
+
+Whether the panel is powered (PON to POF), read after each paint and idle
+by the reader's drain log. Drivers that do not track it report false.
+---
+--- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
++++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+@@ -315,6 +315,8 @@
+   void runMaintenance();
+   bool hasPendingMaintenance() const;
+   void controllerIdle();
++  // The panel is powered (PON without POF since); false on drivers that do not track it.
++  bool panelPowered() const;
+ 
+   // debug function
+   void grayscaleRevert();
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -1252,6 +1252,8 @@
+   _driver->controllerIdle(_bus);
+ }
+ 
++bool FreeInkDisplay::panelPowered() const { return _driver && _driver->panelPowered(); }
++
+ void FreeInkDisplay::requestCompleteWaveformNextRefresh() {
+   if (_driver) _driver->requestCompleteWaveformNextRefresh();
+ }
+--- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
++++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+@@ -278,6 +278,9 @@
+   // and maintenance queues are empty. Panels which keep their analog/clock
+   // domains alive across adjacent waveforms can shut them down here.
+   virtual void controllerIdle(EpdBus& bus) { (void)bus; }
++  // Whether the panel's analog supply is on (from PON to POF), for a power log. Drivers that do not
++  // track it report false.
++  virtual bool panelPowered() const { return false; }
+   virtual void requestCompleteWaveformNextRefresh() {}
+   // Standing-image policy (ED2208): when enabled, RefreshMode::Full always
+   // runs the panel's complete OTP waveform (~15 s, DC-balanced, true white,
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
+@@ -97,6 +97,7 @@
+   uint32_t spiHz() const override;
+   BusyPolarity busyPolarity() const override { return BusyPolarity::ActiveHigh; }
+   PanelGeometry geometry() const override;
++  bool panelPowered() const override { return _isScreenOn; }
+ 
+   void begin(EpdBus& bus) override;
+   void deepSleep(EpdBus& bus) override;
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
+@@ -71,6 +71,7 @@
+   uint32_t spiHz() const override;
+   BusyPolarity busyPolarity() const override { return BusyPolarity::UcIdleHigh; }
+   PanelGeometry geometry() const override;
++  bool panelPowered() const override { return _isScreenOn; }
+ 
+   void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
+   void begin(EpdBus& bus) override;

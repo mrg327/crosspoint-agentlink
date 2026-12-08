@@ -15,6 +15,10 @@
 #include <HalFrontlight.h>
 #endif
 
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+#include <HalPowerHooks.h>
+#endif
+
 #if FREEINK_DEVICE_PICCO
 #include <driver/gpio.h>
 #endif
@@ -24,6 +28,16 @@
 #endif
 
 HalPowerManager powerManager;  // Singleton instance
+
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+HalPowerHooks halPowerHooks;
+
+static void noteClock(const bool high) {
+  if (halPowerHooks.cpuClock) halPowerHooks.cpuClock(high);
+}
+#else
+static void noteClock(bool) {}
+#endif
 
 // GPIO13 controls the X4 battery latch and the X3 SD power rail on the C3
 // Xteink boards. Other boards use it for unrelated signals, including the
@@ -66,6 +80,7 @@ void HalPowerManager::setPowerSaving(bool enabled) {
       return;
     }
     isLowPower = true;
+    noteClock(false);
 
   } else if ((!enabled || mode != None) && isLowPower) {
     LOG_DBG("PWR", "Restoring normal CPU frequency");
@@ -75,6 +90,7 @@ void HalPowerManager::setPowerSaving(bool enabled) {
       return;
     }
     isLowPower = false;
+    noteClock(true);
   }
 
   // Otherwise, no change needed
