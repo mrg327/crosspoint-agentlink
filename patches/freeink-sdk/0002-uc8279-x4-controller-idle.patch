@@ -1,0 +1,119 @@
+From 6214bd21470133bd8c941dd3205d6d80be9ebd25 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 01:38:26 +0000
+Subject: [PATCH] feat: power the UC8279 X4 down on controllerIdle
+
+---
+ .../src/driver/Uc8279X4Driver.cpp             |  7 +++
+ .../src/driver/Uc8279X4Driver.h               |  4 ++
+ .../FreeInkDisplay/test/host/test_pro.cpp     | 54 +++++++++++++++++++
+ 3 files changed, 65 insertions(+)
+
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+index ebbf4bb..a4f75b7 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+@@ -592,6 +592,13 @@ void Uc8279X4Driver::requestResync(uint8_t settlePasses) {
+ 
+ void Uc8279X4Driver::skipInitialResync() { _needFullClear = false; }
+ 
++void Uc8279X4Driver::controllerIdle(EpdBus& bus) {
++  if (!_isScreenOn || _pendingRefresh) return;
++  bus.cmd(CMD_POWER_OFF);
++  bus.waitBusy(" 8279x4_idle_POF");
++  _isScreenOn = false;
++}
++
+ void Uc8279X4Driver::deepSleep(EpdBus& bus) {
+   _textAa.invalidate();
+   _directGrayOnPanel = false;
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
+index 1ce5d6b..7d2423c 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
+@@ -75,6 +75,10 @@ class Uc8279X4Driver : public PanelDriver {
+   void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
+   void begin(EpdBus& bus) override;
+   void deepSleep(EpdBus& bus) override;
++  // The B/W and AA paths leave the panel powered after a paint (turnOff false); this sends POF.
++  // Registers and both RAM planes survive it, and every refresh path runs powerOnIfNeeded()
++  // before DRF, so the next Fast is still a differential DU: no PON-time promotion to Half.
++  void controllerIdle(EpdBus& bus) override;
+ 
+   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+   bool displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+diff --git a/libs/display/FreeInkDisplay/test/host/test_pro.cpp b/libs/display/FreeInkDisplay/test/host/test_pro.cpp
+index b7c0f50..6b1a171 100644
+--- a/libs/display/FreeInkDisplay/test/host/test_pro.cpp
++++ b/libs/display/FreeInkDisplay/test/host/test_pro.cpp
+@@ -1311,6 +1311,59 @@ static void testUc8279X4LeavingReaderHalf() {
+   for (size_t i = 0; i < half.size(); ++i) assert(fast[i].command == half[i].command && fast[i].bytes == half[i].bytes);
+ }
+ 
++// Paints leave the UC8279 powered (turnOff false); idle sends one POF. The next Fast still
++// runs the differential DU (PTIN, DU TSSET, OLD plane kept) and powers itself up with PON.
++static void testUc8279X4ControllerIdle() {
++  const auto count = [](const EpdBus& bus, uint8_t command) {
++    return std::count_if(bus.writes.begin(), bus.writes.end(), [&](const auto& w) { return w.command == command; });
++  };
++  const auto a = frame(5), b = frame(6);
++  Uc8279X4Driver d;
++  EpdBus bus;
++  d.begin(bus);
++  d.display(bus, a.data(), nullptr, RefreshMode::Full, false);
++  d.display(bus, b.data(), nullptr, RefreshMode::Fast, false);
++  assert(d._isScreenOn && d._oldPlaneValid && !d._needFullClear);
++  bus.clear();
++  d.controllerIdle(bus);
++  assert(bus.writes.size() == 1 && bus.writes[0].command == 0x02 && bus.waits == 1 && !d._isScreenOn);
++  bus.clear();
++  d.controllerIdle(bus);
++  assert(bus.writes.empty() && bus.waits == 0);
++  d.display(bus, a.data(), nullptr, RefreshMode::Fast, false);
++  assert(count(bus, 0x04) == 1 && count(bus, 0x91) == 1 && count(bus, 0x12) == 1 && count(bus, 0x02) == 0);
++  assert(lastRegister(bus, 0xe5) == d._cfg.tssetFast && lastRegister(bus, 0x50) == d._cfg.cdiBwFast);
++  // PON comes before the paint, and the only OLD-plane write is the post-paint sync.
++  const auto at = [&](uint8_t command) {
++    return std::find_if(bus.writes.begin(), bus.writes.end(), [&](const auto& w) { return w.command == command; });
++  };
++  assert(at(0x04) < at(0x12) && at(0x10) > at(0x12) && count(bus, 0x10) == 1);
++  assert(d._isScreenOn);
++  // Mid-refresh (async split), idle must not cut the waveform's power.
++  bus.clear();
++  d.displayStart(bus, b.data(), nullptr, RefreshMode::Fast, false);
++  d.controllerIdle(bus);
++  assert(count(bus, 0x02) == 0 && d._isScreenOn);
++  d.displayFinish(bus, b.data());
++  d.controllerIdle(bus);
++  assert(count(bus, 0x02) == 1 && !d._isScreenOn);
++  // The facade finishes a pending async refresh, then idles.
++  FreeInkDisplay display(12, 11, 13, 18, 14, 6);
++  Uc8279X4Driver facadeDriver;
++  display._driver = &facadeDriver;
++  display.begin();
++  std::memcpy(display.getFrameBuffer(), a.data(), a.size());
++  display.displayBufferAsync(FreeInkDisplay::FAST_REFRESH);
++  assert(display.isRefreshPending());
++  display._bus.clear();
++  display.controllerIdle();
++  assert(!display.isRefreshPending() && !facadeDriver._isScreenOn);
++  assert(display._bus.writes.back().command == 0x02 && count(display._bus, 0x02) == 1);
++  display.releaseBuffers();
++  free(facadeDriver._grayBase);
++  free(d._grayBase);
++}
++
+ // SSD1677 cleanup leaves text selectors in RED. The next text page overwrites
+ // them; a B/W refresh that diffs against RED first restores the shown page.
+ static void testSsd1677DeferredTextRestore() {
+@@ -1478,6 +1531,7 @@ int main(int argc, char** argv) {
+     testOnePassText<Uc8179Driver>();
+     testUc8179DeferredTextRestore();
+     testUc8279X4LeavingReaderHalf();
++    testUc8279X4ControllerIdle();
+     testTextAaAllocationFailure<Ssd1677Driver>();
+     testTextAaAllocationFailure<Uc8179Driver>();
+     testTextAaAllocationFailure<Uc8279X4Driver>();
+-- 
+2.43.0
+
