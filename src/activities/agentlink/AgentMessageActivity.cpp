@@ -142,7 +142,14 @@ void AgentMessageActivity::startFetch() {
     asked = Asked::Review;
     return;
   }
-  // Else the full text when the request holds only its start.
+  // Else the full text when the request holds only its start: the request screen may have it in
+  // already (no second fetch, and the first paint shows it).
+  const agentlink::Detail& d = link->detail();
+  if (a->textLen > strlen(a->text) && d.rid == rid && d.rv == 0 && d.done && !d.failed) {
+    fetch = Fetch::Done;
+    take(d.text, std::min<size_t>(d.len, agentlink::DETAIL_MAX), textKind(sessionOf(link->model(), sid), *a));
+    return;
+  }
   if (a->textLen > strlen(a->text) && a->textLen <= agentlink::DETAIL_MAX && link->privacy() != AL_PRIVACY_META &&
       link->fetchDetail(rid)) {
     asked = Asked::Detail;
@@ -353,12 +360,15 @@ void AgentMessageActivity::act(const ReviewHit hit, const uint32_t heldMs) {
   ReviewButton button = ReviewButton::None;
   switch (hit) {
     case ReviewHit::Allow:
+      // A request that cleared mid-hold (on the PC, or its window) takes no answer.
+      if (view.cleared) return;
       // Let go before the hold time: nothing is sent and nothing is painted.
       if (heldMs < agentlink::APPROVE_HOLD_MS) return;
       button = ReviewButton::Allow;
       id = link->approve(rid, heldMs);
       break;
     case ReviewHit::Deny:
+      if (view.cleared) return;
       button = ReviewButton::Deny;
       id = link->deny(rid);
       break;
@@ -418,8 +428,9 @@ void AgentMessageActivity::loop() {
     if (painted) show();
   }
   if (foldUntil && static_cast<long>(now - foldUntil) >= 0) {
+    // No result yet: repaint (the inverted button goes), but keep `sent`, so a late accept or the
+    // request's clear still closes the screen rather than drawing the buttons off.
     foldUntil = 0;
-    sent = ReviewButton::None;
     show();
   }
 

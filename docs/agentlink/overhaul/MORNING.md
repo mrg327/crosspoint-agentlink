@@ -370,6 +370,17 @@ a message.
    keyboard (black, when the session takes typing) and on PC. Tap the keyboard: the keyboard opens;
    send a reply and you are back on the book. Back from Review returns to the page without the
    banner.
+7. **Back from a diff.** Repeat 1, then Back from Review without answering: the request screen's
+   text box shows the request's own text (its start), **not** the diff, and it repaints nothing by
+   itself. (Review's body and the request's full text share the link's one detail buffer; the
+   request screen now takes it only when it holds no review body.)
+8. **A cut text read twice.** On a request whose text was cut (step 5), wait until its text box
+   shows the whole start without the `…`, then tap it: Review opens with **one** fast refresh and
+   no `ALINK review rid` fetch line (it takes the text the request screen already fetched).
+9. **A slow answer.** On BLE, hold Allow and lift; if `ALINK cmd <id> ok` comes after 1.5 s the
+   screen repaints once (the inverted button goes), then closes on the `ok` or the request's
+   clear; it does not show the hatched "cleared" buttons. Pressing Allow with Confirm while the
+   request clears sends nothing.
 
 Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
 ctest --test-dir build/aui` (67 tests, 12 of them S5's: every mark, malformed bodies, CRLF, a

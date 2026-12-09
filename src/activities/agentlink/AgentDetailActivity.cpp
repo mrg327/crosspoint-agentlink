@@ -126,8 +126,10 @@ void AgentDetailActivity::rebuild() {
       for (uint8_t q = 0; q < a->questionCount; ++q) complete &= picks[q] != 0;
       if (complete) add(Kind::Send, Shape::Big, tr(STR_AGENTS_SEND), agentlink::APPROVE_HOLD_MS, true);
     } else {
-      body = d.rid == a->rid && d.done && !d.failed ? d.text : a->text;
-      if (d.rid == a->rid && !d.done && !d.failed) body += " \xE2\x80\xA6";
+      // The link's detail is this request's text only without rv: with it, it is Review's body.
+      const bool mine = d.rid == a->rid && d.rv == 0;
+      body = mine && d.done && !d.failed ? d.text : a->text;
+      if (mine && !d.done && !d.failed) body += " \xE2\x80\xA6";
       if (a->hasRule) {
         body += "\n\n";
         body += a->rule;
