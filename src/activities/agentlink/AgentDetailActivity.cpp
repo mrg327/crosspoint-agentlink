@@ -13,7 +13,6 @@
 
 #include "AgentKeysActivity.h"
 #include "AgentMessageActivity.h"
-#include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "fontIds.h"
@@ -277,7 +276,7 @@ void AgentDetailActivity::hashScreen() {
   all.add(preview.c_str());
   all.add(static_cast<uint32_t>(selected));
   all.add(static_cast<uint32_t>(page));
-  all.byte(armed ? 1 : 0);
+  all.byte(hold.armed() ? 1 : 0);
   wantUrgent = urgent.value();
   wantAll = all.value();
 }
@@ -304,6 +303,25 @@ void AgentDetailActivity::openMessage() {
   auto screen = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, sid);
   if (!screen) {
     LOG_ERR("ALINK", "OOM: message screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
+    return;
+  }
+  startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
+}
+
+bool AgentDetailActivity::reviewable() const {
+  const Link* link = agentlinksvc::link();
+  if (!link || !rid || link->privacy() == AL_PRIVACY_META) return false;
+  const Attention* a = link->model().attentionFor(rid);
+  return a && a->questionCount == 0 && (a->rv != 0 || a->textLen > strlen(a->text));
+}
+
+void AgentDetailActivity::openReview() {
+  const Link* link = agentlinksvc::link();
+  const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
+  if (!a) return;
+  auto screen = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, a->sid, a->rid);
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: review screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
     return;
   }
   startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
@@ -486,7 +504,7 @@ void AgentDetailActivity::loop() {
   // While a command's result or the request's clear is awaited, its repaint is held (foldUntil).
   if (!foldUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
 
-  if (!holding && !touchHolding && agentscreens::wentBack(mappedInput, backBox)) {
+  if (!hold.active() && agentscreens::wentBack(mappedInput, backBox)) {
     finish();
     return;
   }
@@ -494,22 +512,14 @@ void AgentDetailActivity::loop() {
   if (handleTouch()) return;
 
   const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-    holding = true;
-    armed = false;
-    holdStart = millis();
+  const AgentHold::Event key = hold.pollKey(mappedInput, button ? selected : -1, button ? button->holdMs : 0, millis());
+  if (key == AgentHold::Event::Armed) {
+    // A buzz says let go to send; without one the button inverts (one repaint).
+    if (!AgentHold::armedCue()) repaint();
+    return;
   }
-  if (holding && button && button->holdMs && !armed && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
-      millis() - holdStart >= button->holdMs) {
-    armed = true;  // one repaint: the button inverts, let go to send
-    repaint();
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    const uint32_t held = static_cast<uint32_t>(millis() - holdStart);
-    const bool wasHolding = holding;
-    holding = false;
-    armed = false;
-    if (wasHolding && button && activate(*button, held)) return;
+  if (key == AgentHold::Event::Up) {
+    if (button && activate(*button, hold.heldMs())) return;
     {
       RenderLock lock(*this);
       rebuild();
@@ -518,7 +528,7 @@ void AgentDetailActivity::loop() {
     repaintAfterActivate();
     return;
   }
-  if (holding) return;  // no navigation mid-hold
+  if (hold.active()) return;  // no navigation mid-hold
 
   // Side keys: the previous / next waiting request; with one, they page its text.
   const bool next = mappedInput.wasReleased(MappedInputManager::Button::Down);
@@ -555,9 +565,8 @@ int AgentDetailActivity::buttonAt(const int x, const int y) const {
 
 // Returns true while a touch owns the screen (a finger is down on a button, or it just acted).
 bool AgentDetailActivity::handleTouch() {
-  if (!mappedInput.hasTouch() || holding) return false;
-  int tx = 0, ty = 0;
-  if (!touchHolding) {
+  if (!mappedInput.hasTouch() || hold.byConfirm()) return false;
+  if (!hold.active()) {
     // A swipe up/down in the text box pages it.
     int sx = 0, sy = 0;
     const auto swipe = mappedInput.wasSwipe(&sx, &sy);
@@ -571,39 +580,39 @@ bool AgentDetailActivity::handleTouch() {
       }
       return true;
     }
-    if (!mappedInput.wasScreenTouchPressed(tx, ty)) return false;
-    const int idx = buttonAt(tx, ty);
-    if (idx < 0) return false;
-    selected = idx;  // no repaint yet: a tap repaints once, when it acts
-    touchHolding = true;
-    touchOnButton = true;
-    armed = false;
-    holdStart = millis();
-  }
-  if (mappedInput.isScreenTouchHeld(tx, ty)) touchOnButton = buttonAt(tx, ty) == selected;
-  const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
-  if (button && button->holdMs && !armed && touchOnButton && millis() - holdStart >= button->holdMs) {
-    armed = true;
-    // Held long enough: a buzz says let go to send, saving the panel a refresh. With vibration off,
-    // the button inverts instead (one repaint).
-    if (SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF) {
-      haptic_feedback::touchAction(true);
-    } else {
-      repaint();
+    // A tap in the text box opens Review when there is more to read than the box shows.
+    int tx = 0, ty = 0;
+    if (rid && mappedInput.wasScreenTapped(tx, ty) && textBox.contains(tx, ty) && reviewable()) {
+      openReview();
+      return true;
     }
   }
-  if (mappedInput.wasScreenTouchReleased()) {
-    const uint32_t held = static_cast<uint32_t>(millis() - holdStart);
-    touchHolding = false;
-    armed = false;
-    // A finger that slid off the button (or swiped) sends nothing.
-    if (button && touchOnButton && activate(*button, held)) return true;
-    {
-      RenderLock lock(*this);
-      rebuild();
-      layout();
+  const AgentHold::Event ev = hold.pollTouch(
+      mappedInput, [this](const int x, const int y) { return buttonAt(x, y); },
+      [this](const int i) { return static_cast<uint32_t>(buttons[i].holdMs); }, millis());
+  switch (ev) {
+    case AgentHold::Event::None:
+      return hold.active();
+    case AgentHold::Event::Down:
+      selected = hold.target();  // no repaint yet: a tap repaints once, when it acts
+      return true;
+    case AgentHold::Event::Armed:
+      // Held long enough: a buzz says let go to send, saving the panel a refresh; without one the
+      // button inverts instead (one repaint).
+      if (!AgentHold::armedCue()) repaint();
+      return true;
+    case AgentHold::Event::Up: {
+      // A finger that slid off the button (or swiped) sends nothing.
+      const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
+      if (button && hold.onTarget() && activate(*button, hold.heldMs())) return true;
+      {
+        RenderLock lock(*this);
+        rebuild();
+        layout();
+      }
+      repaintAfterActivate();
+      return true;
     }
-    repaintAfterActivate();
   }
   return true;
 }
@@ -740,7 +749,7 @@ void AgentDetailActivity::render(RenderLock&&) {
     const Button& b = buttons[i];
     if (b.shape == Shape::Card) continue;  // drawn above
     const Box& r = b.box;
-    const bool inverted = armed && i == selected;
+    const bool inverted = hold.armed() && i == selected;
     const bool black = b.filled != inverted;
     const int border = b.shape == Shape::Big ? 3 : 2;
     if (black) {

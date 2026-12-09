@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "AgentHold.h"
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
@@ -17,7 +18,8 @@
 // question request lists its choices as rows instead. Allow and Always need the finger (or Confirm)
 // held 1 s / 1.5 s: the daemon refuses shorter holds. When the request is answered here or on the
 // PC, the next waiting request opens, or the screen closes (back to the book from the banner).
-// With several waiting, a chip shows which and the side keys switch.
+// With several waiting, a chip shows which and the side keys switch. A tap in the text box opens
+// Review (AgentMessageActivity) when the request has a review body or its text was cut.
 //
 // Without one: the state glyph and how long since it changed, the last three steps as glyphs
 // (newest black), and Open on PC. When the agent's turn left a last message (frame 9) the steps
@@ -64,6 +66,10 @@ class AgentDetailActivity final : public Activity {
   // Returns true when it opened another screen (nothing to repaint here).
   bool activate(const Button& button, uint32_t heldMs);
   void openMessage();
+  // Review (AgentMessageActivity) for the request: its review body, or its whole text.
+  void openReview();
+  // The request has more to read than its box: a review body, or a text cut to its start.
+  bool reviewable() const;
   void openKeys();
   // Back from the message or the keyboard: rebuild and mark what the panel will show.
   void returned();
@@ -127,11 +133,7 @@ class AgentDetailActivity final : public Activity {
   const char* feedback = nullptr;  // a tr() string, or nullptr
   char feedbackMsg[48] = {};
 
-  // A press on a hold button: by Confirm or by finger.
-  bool holding = false;
-  bool touchHolding = false;
-  bool touchOnButton = false;
-  bool armed = false;
-  unsigned long holdStart = 0;
+  // A press on a button, by finger or by Confirm; hold buttons arm after their time.
+  AgentHold hold;
 };
 #endif
