@@ -414,36 +414,10 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
       button(l.action[1], ReviewButton::OnPc, ButtonStyle::Quiet, ag::monitor36);
     }
   }
-  if (v.refused != ReviewButton::None && v.reason[0]) {
-    // The reason as a mark when it is a known one, else its words in Label (Tiny was too small).
-    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
-      Box row = l.dots;
-      const int w = 20 + GAP + 20;
-      row = Box{row.x + (row.w - w) / 2, row.y, w, row.h};
-      glyphIn(c, ag::warn20, row.cutLeft(20));
-      row.cutLeft(GAP);
-      glyphIn(c, *g, row);
-    } else {
-      char buf[64];
-      const size_t n =
-          fitText(c, Font::Label, v.reason, strlen(v.reason), l.dots.w - 2 * PAD, Cut::End, buf, sizeof(buf));
-      if (n) {
-        const int w = c.textWidth(Font::Label, buf, n);
-        c.text(Font::Label, l.dots.x + (l.dots.w - w) / 2, l.dots.y + (l.dots.h - lineHeightOf(Font::Label)) / 2, buf,
-               n);
-      }
-    }
-  } else if (v.holdHint && v.holdText) {
-    // Allow let go too early: its mark and what to do, in place of the page dots.
-    char buf[64];
-    const size_t n = fitText(c, Font::Label, v.holdText, strlen(v.holdText), l.dots.w - 2 * PAD - 20 - GAP, Cut::End,
-                             buf, sizeof(buf));
-    const int w = 20 + GAP + c.textWidth(Font::Label, buf, n);
-    Box row{l.dots.x + (l.dots.w - w) / 2, l.dots.y, w, l.dots.h};
-    glyphIn(c, ag::hold20, row.cutLeft(20));
-    row.cutLeft(GAP);
-    c.text(Font::Label, row.x, row.y + (row.h - lineHeightOf(Font::Label)) / 2, buf, n);
-  } else {
+  // A refusal (the warning, the reason as a mark or in words), else Allow let go too early (the hold
+  // mark and what to do), in place of the page dots.
+  const char* refusal = v.refused != ReviewButton::None ? v.reason : nullptr;
+  if (!drawNoticeRow(c, l.dots, refusal, v.holdHint ? v.holdText : nullptr, true)) {
     drawPageDots(c, l.dots, v.page, v.pages);
   }
 }
@@ -468,6 +442,8 @@ uint32_t urgentHash(const ReviewView& v) {
   h.byte(v.lost ? 1 : 0);
   h.byte(static_cast<uint8_t>(v.actions));
   h.byte(v.keys ? 1 : 0);
+  // A request's time left, by the step it is drawn at (the user test: it froze; audit P1-10).
+  if (v.request) h.add(countdownStep(v.leftS));
   return h.value();
 }
 
@@ -482,7 +458,7 @@ uint32_t allHash(const ReviewView& v) {
   h.byte(static_cast<uint8_t>(v.armed));
   h.byte(static_cast<uint8_t>(v.refused));
   h.byte(v.holdHint ? 1 : 0);
-  h.add(v.leftS);
+  h.add(countdownStep(v.leftS));
   h.add(v.addN);
   h.add(v.delN);
   h.add(static_cast<uint32_t>(v.page) << 16 | v.pages);

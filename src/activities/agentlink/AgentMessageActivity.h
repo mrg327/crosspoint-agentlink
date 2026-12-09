@@ -74,6 +74,9 @@ class AgentMessageActivity final : public Activity {
   Fetch fetch = Fetch::Waiting;
   Asked asked = Asked::None;
   bool denied = false;  // the daemon withholds the text (privacy meta)
+  // While a request counts down, how often to look at its time left (paints only a new step).
+  static constexpr unsigned long COUNTDOWN_CHECK_MS = 5000;
+  unsigned long countdownCheckedAt = 0;
   uint8_t refetches = 0;
   unsigned long enteredAt = 0;
   bool painted = false;

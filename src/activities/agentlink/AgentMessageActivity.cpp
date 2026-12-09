@@ -495,6 +495,20 @@ void AgentMessageActivity::loop() {
     if (painted) show();
   }
 
+  // A request's time left counts down (audit P1-10, the user test): looked at every few seconds,
+  // painted only when the step it is drawn at changes (urgentHash), never during a hold.
+  if (rid && painted && !view.cleared && view.leftS && !hold.active() && !foldUntil &&
+      now - countdownCheckedAt >= COUNTDOWN_CHECK_MS) {
+    countdownCheckedAt = now;
+    if (const Attention* a = link->model().attentionFor(rid)) {
+      {
+        RenderLock lock(*this);
+        view.leftS = secondsLeft(*a, *link);
+      }
+      if (gate.due(agentui::urgentHash(view), agentui::allHash(view), now)) show();
+    }
+  }
+
   if (fetch == Fetch::Waiting) {
     pollFetch();
     // The text came after the hourglass was painted: one repaint.

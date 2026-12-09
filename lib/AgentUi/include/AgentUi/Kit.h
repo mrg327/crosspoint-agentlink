@@ -97,6 +97,10 @@ void drawRefusedMark(Canvas& canvas, const Box& button, bool onInk);
 // The daemon's reason as a mark, for the reasons it is known to give (hold too short: the hold mark;
 // the request is gone: the hourglass; only the PC can: the monitor). Null: show the words.
 const agentglyph::Glyph* refusalGlyph(const char* reason);
+// The row under the answers (Focus's context or reason row, Review's page dots): a refusal, the
+// warning and the reason as a mark or in words; else a hold let go too early, the hold mark and
+// `holdText`. Centred, or from the row's left. False when neither shows (the row is the caller's).
+bool drawNoticeRow(Canvas& canvas, const Box& row, const char* refusal, const char* holdText, bool centred);
 
 // ---- Tabs: equal cells with one glyph each; the active one has a 6 px rule under it.
 constexpr int MAX_TABS = 4;

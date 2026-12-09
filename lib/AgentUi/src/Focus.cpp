@@ -44,14 +44,6 @@ uint32_t secondsLeft(const Attention& a, const uint32_t nowMs, const uint32_t no
   return 0;
 }
 
-// The countdown at the steps it repaints for, as formatTimeLeft draws it: 15 s steps in the last
-// minute, then minutes, then hours from a day.
-uint32_t countdownStep(const uint32_t leftS) {
-  if (leftS < 60) return (leftS + 14) / 15;
-  if (leftS < 86400) return 1000 + leftS / 60;
-  return 100000 + leftS / 3600;
-}
-
 size_t firstLine(const char* t) {
   size_t n = 0;
   while (t[n] && t[n] != '\n') ++n;
@@ -1096,29 +1088,11 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
   }
 }
 
-// A hold button let go too early: its mark and what to do.
-void drawHoldHint(Canvas& c, Box row, const char* text) {
-  glyphIn(c, ag::hold20, row.cutLeft(20));
-  row.cutLeft(GAP);
-  textMid(c, Font::Label, row, text);
-}
-
 void drawContext(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (l.context.empty()) return;
   Box row = l.context;
-  if (v.refused >= 0 && v.reason[0]) {
-    // The warning, and the reason as a mark when the daemon gave a known one, else in words.
-    glyphIn(c, ag::warn20, row.cutLeft(20));
-    row.cutLeft(GAP);
-    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
-      glyphIn(c, *g, row.cutLeft(20));
-    } else {
-      textMid(c, Font::Label, row, v.reason);
-    }
-    return;
-  }
-  if (v.holdHint >= 0 && v.holdText) {
-    drawHoldHint(c, row, v.holdText);
+  // A refusal (the warning, the reason as a mark or in words), else a hold let go too early.
+  if (drawNoticeRow(c, row, v.refused >= 0 ? v.reason : nullptr, v.holdHint >= 0 ? v.holdText : nullptr, false)) {
     return;
   }
   if (v.variant == FocusVariant::Question || v.variant == FocusVariant::Form) return;
@@ -1292,16 +1266,7 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
     if (v.lost) c.hatch(l.card.inset(W_HAIR + 2), 8);
   }
   if (!l.ask.empty()) drawWrapped(c, Font::Body, l.ask, v.ask, FOCUS_ASK_LINES);
-  if (!l.reason.empty() && v.refused >= 0) {
-    Box row = l.reason;
-    glyphIn(c, ag::warn20, row.cutLeft(20));
-    row.cutLeft(GAP);
-    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
-      glyphIn(c, *g, row.cutLeft(20));
-    } else {
-      textMid(c, Font::Label, row, v.reason);
-    }
-  }
+  if (v.refused >= 0) drawNoticeRow(c, l.reason, v.reason, nullptr, false);
   drawActs(c, l, v);
 }
 

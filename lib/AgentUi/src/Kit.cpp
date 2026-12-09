@@ -307,6 +307,31 @@ const agentglyph::Glyph* refusalGlyph(const char* reason) {
   return nullptr;
 }
 
+bool drawNoticeRow(Canvas& canvas, const Box& row, const char* refusal, const char* holdText, const bool centred) {
+  const bool refused = refusal && *refusal;
+  if (row.empty() || (!refused && !(holdText && *holdText))) return false;
+  const agentglyph::Glyph& mark = refused ? agentglyph::warn20 : agentglyph::hold20;
+  const agentglyph::Glyph* second = refused ? refusalGlyph(refusal) : nullptr;
+  const char* text = refused ? refusal : holdText;
+  char buf[64];
+  size_t n = 0;
+  int w = 20 + GAP;
+  if (second) {
+    w += second->size;
+  } else {
+    n = fitText(canvas, Font::Label, text, strlen(text), row.w - 2 * PAD - w, Cut::End, buf, sizeof(buf));
+    w += canvas.textWidth(Font::Label, buf, n);
+  }
+  const int x = centred ? row.x + (row.w - w) / 2 : row.x;
+  canvas.glyph(mark, x, row.y + (row.h - 20) / 2);
+  if (second) {
+    canvas.glyph(*second, x + 20 + GAP, row.y + (row.h - second->size) / 2);
+  } else if (n) {
+    canvas.text(Font::Label, x + 20 + GAP, row.y + (row.h - LINE_H[static_cast<int>(Font::Label)]) / 2, buf, n);
+  }
+  return true;
+}
+
 // ---- Tabs
 
 Box tabBox(const Box& box, const int count, const int index) {
