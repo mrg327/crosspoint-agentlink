@@ -208,6 +208,14 @@ class Link {
   // The daemon's clock (unix seconds) from the welcome's time sync, run forward on the device
   // clock; 0 before a welcome.
   uint32_t unixNow() const { return syncUnix ? syncUnix + (now - syncMs) / 1000 : 0; }
+  // The last time sync itself: the daemon's unix s and the device's ms clock when its welcome came.
+  // False before a welcome.
+  bool timeSync(uint32_t& unix, uint32_t& atMs) const {
+    if (!syncUnix) return false;
+    unix = syncUnix;
+    atMs = syncMs;
+    return true;
+  }
   // Bumped when something the screens show may have changed; not by session tool, tst, sub or ctx
   // alone, nor by a request re-sent unchanged.
   uint32_t version() const { return ver; }

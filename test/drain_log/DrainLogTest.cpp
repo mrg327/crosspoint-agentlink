@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <tuple>
 #include <vector>
 
+#include "DrainLog/Clock.h"
 #include "DrainLog/Report.h"
+#include "DrainLog/Sender.h"
 #include "DrainLog/Span.h"
 #include "DrainLog/SpanRing.h"
+#include "DrainLog/SpanStore.h"
 
 using namespace drainlog;
 
@@ -25,7 +29,7 @@ class FakeFlash final : public FlashRegion {
     return true;
   }
   bool write(uint32_t offset, const void* buf, size_t len) override {
-    if (offset + len > bytes.size()) return false;
+    if (offset + len > bytes.size() || refusing) return false;
     ++writes;
     size_t n = len;
     if (failAfter > 0 && --failAfter == 0) n = len / 2;
@@ -45,7 +49,53 @@ class FakeFlash final : public FlashRegion {
   int writes = 0;
   int erases = 0;
   int failAfter = 0;
+  bool refusing = false;  // every write fails, nothing written
 };
+
+// The link as the sender sees it. Each sendPower gets the next id; the test answers it.
+class FakeLink final : public PowerLink {
+ public:
+  bool up = true;
+  uint32_t minor = 29;
+  bool answering = true;
+  bool sendOk = true;
+  std::vector<agentlink::PowerReport> sent;
+  std::vector<uint32_t> ids;
+  uint32_t ackId = 0;
+  agentlink::PowerAck ack = agentlink::PowerAck::Waiting;
+
+  bool linked() const override { return up; }
+  uint32_t peerMinor() const override { return minor; }
+  bool answers() const override { return answering; }
+  uint32_t sendPower(const agentlink::PowerReport& r) override {
+    if (!sendOk) return 0;
+    sent.push_back(r);
+    ids.push_back(static_cast<uint32_t>(sent.size()) + 100);
+    return ids.back();
+  }
+  agentlink::PowerAck powerAck(uint32_t id) const override { return id == ackId ? ack : agentlink::PowerAck::Waiting; }
+  // The daemon's result for the last span sent.
+  void answer(agentlink::PowerAck a) {
+    ackId = ids.back();
+    ack = a;
+  }
+};
+
+// Ticks the sender until nothing more goes out, answering each span Ok; the (boot, seq, bf) sent.
+std::vector<std::tuple<uint32_t, uint32_t, bool>> drain(SpanSender& s, FakeLink& link, uint32_t& now) {
+  std::vector<std::tuple<uint32_t, uint32_t, bool>> out;
+  for (int i = 0; i < 200; ++i) {
+    const size_t before = link.sent.size();
+    s.tick(&link, false, 250, now);
+    if (link.sent.size() > before) {
+      const agentlink::PowerReport& r = link.sent.back();
+      out.emplace_back(r.boot, r.seq, r.bf);
+      link.answer(agentlink::PowerAck::Ok);
+    }
+    now += 250;
+  }
+  return out;
+}
 
 SpanRecord span(uint32_t boot, uint16_t seq) {
   SpanHead h;
@@ -380,4 +430,257 @@ TEST(DrainReport, MapsASpanOntoThePowerKeys) {
   EXPECT_EQ(q.pct, 0u);  // unknown percent: 0, with mv 0 saying there was no reading
   EXPECT_EQ(q.pct0, 0u);
   EXPECT_EQ(q.nd, 0u);
+}
+
+// ---- run A', boot 1: spans the ring refused ---------------------------------------------------------
+
+// What the device did before the store: a span whose append failed was logged and forgotten. The
+// sender reads only the ring, so seq 5-9 were never sent live and never backfilled, while seq went on;
+// the next welcome sent 10 and nothing else.
+TEST(DrainStore, ARefusedAppendLostTheSpanForGoodBeforeTheStore) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanSender sender(ring);
+  FakeLink link;
+  uint32_t now = 1000;
+  for (uint16_t seq = 0; seq <= 10; ++seq) {
+    flash.refusing = seq >= 5 && seq <= 9;
+    SpanRecord r = span(1, seq);
+    const bool stored = ring.append(r);  // the old store(): on false, a LOG_ERR and nothing more
+    EXPECT_EQ(stored, !flash.refusing);
+    if (stored) sender.stored();
+    sender.closed(1, seq, now);
+  }
+  flash.refusing = false;
+  const auto out = drain(sender, link, now);
+  std::vector<uint32_t> seqs(out.size());
+  std::transform(out.begin(), out.end(), seqs.begin(), [](const auto& t) { return std::get<1>(t); });
+  EXPECT_EQ(seqs, (std::vector<uint32_t>{0, 1, 2, 3, 4, 10}));
+  SpanRecord left;
+  uint32_t slot = 0;
+  EXPECT_FALSE(ring.oldestUnsent(left, slot));  // nothing left to backfill: 5-9 are gone
+}
+
+// The store keeps what the ring refuses and puts it in, in order, once the ring takes writes again;
+// the sender then backfills it.
+TEST(DrainStore, KeepsRefusedSpansAndStoresThemInOrder) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanStore store(ring);
+  for (uint16_t seq = 0; seq <= 9; ++seq) {
+    flash.refusing = seq >= 5;
+    EXPECT_EQ(store.put(span(1, seq)), flash.refusing ? 0 : 1);
+  }
+  EXPECT_EQ(store.waiting(), 5);
+  EXPECT_EQ(store.failures(), 5u);
+  flash.refusing = false;
+  EXPECT_EQ(store.put(span(1, 10)), 6);  // 5-9 first, then 10
+  EXPECT_EQ(store.waiting(), 0);
+  EXPECT_EQ(store.dropped(), 0u);
+  const auto got = contents(ring);
+  ASSERT_EQ(got.size(), 11u);
+  for (uint16_t seq = 0; seq <= 10; ++seq) EXPECT_EQ(got[seq], std::make_pair(1u, seq));
+
+  SpanSender sender(ring);
+  sender.closed(1, 10, 0);
+  FakeLink link;
+  uint32_t now = 0;
+  const auto out = drain(sender, link, now);
+  ASSERT_EQ(out.size(), 11u);
+  for (uint32_t seq = 0; seq <= 10; ++seq) EXPECT_EQ(std::get<1>(out[seq]), seq);
+}
+
+TEST(DrainStore, FlushRetriesAndAFullQueueDropsItsOldest) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanStore store(ring);
+  flash.refusing = true;
+  for (uint16_t seq = 0; seq < SpanStore::MAX + 2; ++seq) store.put(span(2, seq));
+  EXPECT_EQ(store.waiting(), SpanStore::MAX);
+  EXPECT_EQ(store.dropped(), 2u);
+  EXPECT_EQ(store.queue()[0].seq, 2);
+  EXPECT_EQ(store.flush(), 0);
+  flash.refusing = false;
+  EXPECT_EQ(store.flush(), SpanStore::MAX);
+  EXPECT_EQ(contents(ring).front(), std::make_pair(2u, uint16_t{2}));
+}
+
+TEST(DrainStore, RestoreKeepsOnlyValidRecords) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanStore store(ring);
+  SpanRecord recs[3] = {span(3, 0), span(3, 1), span(3, 2)};
+  recs[1].crc ^= 1;  // RTC memory went bad
+  store.restore(recs, 3);
+  EXPECT_EQ(store.waiting(), 2);
+  EXPECT_EQ(store.flush(), 2);
+  EXPECT_EQ(contents(ring), (std::vector<std::pair<uint32_t, uint16_t>>{{3, 0}, {3, 2}}));
+}
+
+// ---- the sender --------------------------------------------------------------------------------------
+
+TEST(DrainSender, BackfillsOldestFirstAndSendsTheLiveSpanLive) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  for (uint16_t seq = 0; seq < 3; ++seq) {
+    SpanRecord r = span(4, seq);
+    ASSERT_TRUE(ring.append(r));
+  }
+  SpanSender sender(ring);
+  uint32_t now = 5000;
+  sender.closed(4, 2, now);
+  FakeLink link;
+  const auto out = drain(sender, link, now);
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_EQ(out[0], std::make_tuple(4u, 0u, true));
+  EXPECT_EQ(out[1], std::make_tuple(4u, 1u, true));
+  EXPECT_EQ(out[2], std::make_tuple(4u, 2u, false));
+}
+
+TEST(DrainSender, ALateLiveSpanGoesAsBackfill) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanRecord r = span(4, 0);
+  ASSERT_TRUE(ring.append(r));
+  SpanSender sender(ring);
+  sender.closed(4, 0, 0);
+  FakeLink link;
+  uint32_t now = SpanSender::LIVE_MS;
+  const auto out = drain(sender, link, now);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_TRUE(std::get<2>(out[0]));
+}
+
+TEST(DrainSender, NoAnswerOrRefusalLeavesTheSpanUnsentAndTriesAgain) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanRecord r = span(5, 0);
+  ASSERT_TRUE(ring.append(r));
+  SpanSender sender(ring);
+  FakeLink link;
+  uint32_t now = 0;
+  sender.tick(&link, false, 250, now);
+  ASSERT_EQ(link.sent.size(), 1u);
+  sender.tick(&link, false, 250, now += SpanSender::ACK_TIMEOUT_MS);  // no answer: given up
+  EXPECT_FALSE(sender.inFlight());
+  sender.tick(&link, false, 250, now += 1000);
+  EXPECT_EQ(link.sent.size(), 1u);  // waits RETRY_MS
+  sender.tick(&link, false, 250, now += SpanSender::RETRY_MS);
+  ASSERT_EQ(link.sent.size(), 2u);
+  link.answer(agentlink::PowerAck::Refused);
+  sender.tick(&link, false, 250, now += 10);
+  SpanRecord left;
+  uint32_t slot = 0;
+  EXPECT_TRUE(ring.oldestUnsent(left, slot));
+  sender.tick(&link, false, 250, now += SpanSender::RETRY_MS);
+  ASSERT_EQ(link.sent.size(), 3u);
+  link.answer(agentlink::PowerAck::Ok);
+  sender.tick(&link, false, 250, now += 10);
+  EXPECT_FALSE(ring.oldestUnsent(left, slot));
+}
+
+TEST(DrainSender, ALinkLostMidSendBackfillsAtTheNextWelcome) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanRecord r = span(6, 0);
+  ASSERT_TRUE(ring.append(r));
+  SpanSender sender(ring);
+  sender.closed(6, 0, 0);
+  FakeLink link;
+  uint32_t now = 0;
+  sender.tick(&link, false, 250, now);
+  ASSERT_EQ(link.sent.size(), 1u);
+  link.up = false;
+  sender.tick(&link, false, 250, now += 100);
+  link.up = true;
+  now += SpanSender::LIVE_MS;
+  const auto out = drain(sender, link, now);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0], std::make_tuple(6u, 0u, true));
+}
+
+TEST(DrainSender, AnOldDaemonGetsTheLiveSpanOnceItIsStored) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanSender sender(ring);
+  FakeLink link;
+  link.minor = agentlink::POWER_MINOR;
+  link.answering = false;
+  uint32_t now = 0;
+  SpanRecord old = span(7, 0);
+  ASSERT_TRUE(ring.append(old));
+  sender.closed(7, 1, now);  // closed, but the ring refused it so far
+  sender.tick(&link, false, 250, now += 10);
+  EXPECT_TRUE(link.sent.empty());  // the newest stored span is 7.0, not the live one
+  SpanRecord live = span(7, 1);
+  ASSERT_TRUE(ring.append(live));
+  sender.stored();
+  sender.tick(&link, false, 250, now += 10);
+  ASSERT_EQ(link.sent.size(), 1u);
+  EXPECT_EQ(link.sent[0].seq, 1u);
+  EXPECT_FALSE(link.sent[0].bf);
+  sender.tick(&link, false, 250, now += 10);
+  EXPECT_EQ(link.sent.size(), 1u);
+}
+
+// ---- the span clock ----------------------------------------------------------------------------------
+
+TEST(DrainClock, RunsOnTheMsClockAndEachWelcomeSetsItAgain) {
+  SpanClock c;
+  EXPECT_FALSE(c.valid());
+  EXPECT_EQ(c.unixAt(5000), 0u);
+  c.sync(0, 5000);  // no time in the welcome
+  EXPECT_FALSE(c.valid());
+  c.sync(1796745600, 5000);
+  EXPECT_EQ(c.unixAt(5000), 1796745600u);
+  EXPECT_EQ(c.unixAt(65000), 1796745660u);
+  c.sync(1796745700, 70000);  // the next welcome: 40 s on, not 5
+  EXPECT_EQ(c.unixAt(70000), 1796745700u);
+}
+
+TEST(DrainClock, ResumesAcrossAGapFromWhereItWas) {
+  SpanClock before;
+  before.sync(1796745600, 10000);
+  const uint64_t kept = before.at(70000);  // at the sleep
+  SpanClock after;
+  after.resume(kept, 3600000, 300);  // an hour asleep by the RTC timer, 300 ms into the boot
+  EXPECT_EQ(after.unixAt(300), 1796745600u + 60 + 3600);
+  EXPECT_EQ(after.unixAt(10300), 1796745600u + 60 + 3600 + 10);
+  SpanClock none;
+  none.resume(0, 1000, 0);
+  EXPECT_FALSE(none.valid());
+}
+
+// ---- the span over a deep sleep ----------------------------------------------------------------------
+
+TEST(DrainSpan, AWakeOnExternalPowerLeavesTheEndUnknown) {
+  const SpanEnd own = wakeEnd(3900, 70, false);
+  EXPECT_EQ(own.mv, 3900);
+  EXPECT_EQ(own.pct, 70);
+  const SpanEnd ext = wakeEnd(4100, 75, true);  // the charger already lifts the reading
+  EXPECT_EQ(ext.mv, 0);
+  EXPECT_EQ(ext.pct, PCT_UNKNOWN);
+}
+
+TEST(DrainRing, NewestIsTheLastAppend) {
+  FakeFlash flash(4);
+  SpanRing ring(flash);
+  ASSERT_TRUE(ring.scan());
+  SpanRecord r;
+  uint32_t slot = 0;
+  EXPECT_FALSE(ring.newest(r, slot));
+  SpanRecord a = span(8, 0), b = span(8, 1);
+  ASSERT_TRUE(ring.append(a));
+  ASSERT_TRUE(ring.append(b));
+  ASSERT_TRUE(ring.newest(r, slot));
+  EXPECT_EQ(r.seq, 1);
 }

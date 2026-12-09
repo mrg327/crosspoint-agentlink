@@ -4,8 +4,9 @@
 #include <cstdint>
 
 // The battery drain log (docs/agentlink/MVP.md, Drain log): what the reader did while it was awake, cut
-// into spans of at most 5 minutes awake. A span is closed every 5 minutes, at deep sleep, before an
-// update's restart and when the charger comes or goes; each closed span is one SpanRecord in flash.
+// into spans of at most 5 minutes awake. A span is closed every 5 minutes, at deep sleep, at the first
+// reading after a wake (that span covers the sleep), before an update's restart and when the charger
+// comes or goes; each closed span is one SpanRecord in flash.
 namespace drainlog {
 
 // What the meter times within a span. Each runs while its state holds.
@@ -65,7 +66,7 @@ class Meter {
 enum : uint8_t {
   F_CHG = 1 << 0,        // the charger said charging at a reading in the span (power in, where it has no status)
   F_USB = 1 << 1,        // external power or a USB host at some time in the span
-  F_DEEP = 1 << 2,       // the span began with the wake from a deep sleep (nd = 1, deep set)
+  F_DEEP = 1 << 2,       // the span covers a deep sleep, to the wake's first reading (nd = 1, deep set)
   F_RECOVERED = 1 << 3,  // closed after a reset, from RTC memory: its end reading is the next boot's first
 };
 
@@ -127,6 +128,10 @@ struct SpanEnd {
 
 // A record ready for SpanRing::append (ix is set there).
 SpanRecord makeRecord(const SpanHead& head, const Counters& c, const SpanEnd& end);
+// The end of the span that covers a deep sleep: the wake's first reading. With external power there at
+// the wake (the charger woke it, or charges it) that reading is the charger's, not the sleep's: the end
+// level is unknown (mv 0), so the drain over the sleep is not counted, while its time still is.
+SpanEnd wakeEnd(uint16_t mv, uint8_t pct, bool external);
 // The magic, the version and the CRC hold.
 bool valid(const SpanRecord& r);
 

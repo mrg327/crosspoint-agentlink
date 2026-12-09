@@ -97,6 +97,12 @@ bool SpanRing::at(const uint32_t slot, const uint32_t ix, SpanRecord& out) {
   return slot < nSlots && readSlot(slot, out) && out.ix == ix;
 }
 
+bool SpanRing::newest(SpanRecord& out, uint32_t& slot) {
+  if (!hasHead || !readSlot(head, out) || out.ix != headIx) return false;
+  slot = head;
+  return true;
+}
+
 bool SpanRing::markSent(const uint32_t slot, const uint32_t ix) {
   if (slot >= nSlots) return false;
   SpanRecord r;

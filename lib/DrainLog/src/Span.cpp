@@ -91,6 +91,15 @@ SpanRecord makeRecord(const SpanHead& head, const Counters& c, const SpanEnd& en
   return r;
 }
 
+SpanEnd wakeEnd(const uint16_t mv, const uint8_t pct, const bool external) {
+  SpanEnd e;
+  if (!external) {
+    e.mv = mv;
+    e.pct = pct;
+  }
+  return e;
+}
+
 bool valid(const SpanRecord& r) { return r.magic == MAGIC && r.version == VERSION && r.crc == crc32(&r, CRC_BYTES); }
 
 }  // namespace drainlog

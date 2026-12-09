@@ -45,6 +45,8 @@ class SpanRing {
 
   // The record in `slot`, if it is still record `ix`.
   bool at(uint32_t slot, uint32_t ix, SpanRecord& out);
+  // The newest record, and its slot; false when the ring is empty.
+  bool newest(SpanRecord& out, uint32_t& slot);
 
   // Calls fn(record, ctx) for each valid record, oldest first; stops when it returns false.
   using Visit = bool (*)(const SpanRecord& r, void* ctx);
