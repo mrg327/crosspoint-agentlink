@@ -185,7 +185,8 @@ uint32_t bannerHash(const PulseView& v) {
   h.add(v.sid);
   h.add(v.finished);
   h.byte(v.ask);
-  h.byte(v.more);
+  // Not the "+n" count: another request waiting behind this one costs no page refresh (audit P1-3);
+  // the count shows with the banner's next paint.
   h.byte(v.turn.has);
   h.byte(v.turn.tp ? 1 : 0);
   h.add(v.turn.fc);

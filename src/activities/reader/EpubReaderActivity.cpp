@@ -1762,6 +1762,10 @@ void EpubReaderActivity::renderBook() {
   // The old page snapshot must not compete with chapter builds for heap.
   // An open overlay gets a fresh snapshot after the new page is rendered.
   discardOverlayPage();
+#if defined(CROSSPOINT_AGENTLINK)
+  agentStripPaint = agentStripWanted;
+  agentStripWanted = false;
+#endif
 
   const auto showPendingSyncSaveError = [this]() {
     if (!pendingSyncSaveError) return;
@@ -2287,6 +2291,27 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   const auto tBwRender = millis();
 
+#if defined(CROSSPOINT_AGENTLINK)
+  // Only the agent banner's strip changed on the page already shown: show that strip, fast, with no
+  // grey pass and no count toward the book's cadence. The text around it keeps its grey edges.
+  const bool stripOnly = agentStripPaint && section && agentStripSpine == currentSpineIndex &&
+                         agentStripPage == section->currentPage && agentShownSpine == currentSpineIndex &&
+                         agentShownPage == section->currentPage && !pageHasImages && !combinedGrayscaleBase &&
+                         !absoluteImageGrayscale && !manualRefreshPending &&
+                         millis() - renderer.lastRefreshMs() < agentlink::HELD_CLEAN_MS;
+  agentStripPaint = false;
+  if (stripOnly) {
+    const agentbanner::Strip b = agentbanner::stripBox(renderer);
+    if (!renderer.displayRetainedGrayscaleOverlay(b.x, b.y, b.w, b.h)) renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    LOG_INF("ALINK", "banner strip: %lu ms, fast, no grey pass", static_cast<unsigned long>(millis() - t0));
+    return;
+  }
+  if (section) {
+    agentShownSpine = currentSpineIndex;
+    agentShownPage = section->currentPage;
+  }
+#endif
+
   if (absoluteImageGrayscale) {
     const auto baseMode = cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
     if (!renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute, baseMode)) {
@@ -2693,14 +2718,26 @@ void EpubReaderActivity::renderStatusBar() const {
 #if defined(CROSSPOINT_AGENTLINK)
 // The agent request and done banners and the way to Agents (design canvas frames 1, 1c, 5). Returns true when
 // it took this loop pass's input.
+void EpubReaderActivity::requestBannerPaint() {
+  {
+    RenderLock lock;
+    if (section && overlay == Overlay::None && !pageBufferStale) {
+      agentStripWanted = true;
+      agentStripSpine = currentSpineIndex;
+      agentStripPage = section->currentPage;
+    }
+  }
+  requestUpdate();
+}
+
 bool EpubReaderActivity::handleAgentInput() {
-  // The banner shows or goes (fast refresh of the same page: only its pixels change).
-  if (agentbanner::poll()) requestUpdate();
+  // The banner shows, changes or goes: its strip only, at most every 3 s.
+  if (agentbanner::poll(true)) requestBannerPaint();
   uint32_t sid = 0;
   switch (agentbanner::touch(renderer, mappedInput, sid)) {
     case agentbanner::Touch::Dismissed:
       agentbanner::poll();
-      requestUpdate();
+      requestBannerPaint();
       return true;
     case agentbanner::Touch::Open: {
       // Over the book: acting on the request (or Back) returns straight to this page.

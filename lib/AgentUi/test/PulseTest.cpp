@@ -158,6 +158,26 @@ TEST(Pulse, NoPipsUnderABanner) {
   EXPECT_NE(pipsHash(v), pipsHash(after));
 }
 
+TEST(Pulse, AnotherRequestBehindTheBannerCostsNoRepaint) {
+  // Audit P1-3: the "+n" count is drawn, not hashed; the request in front is.
+  Model m;
+  PulseMemory mem;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  scenes::addSession(m, 2, "firmware", AL_SESS_STATE_INPUT, 5);
+  request(m, 101, 1, 3000);
+  const PulseView one = build(m, mem);
+  request(m, 102, 2, 3000);
+  const PulseView two = build(m, mem);
+  ASSERT_EQ(two.kind, BannerKind::Request);
+  EXPECT_EQ(two.rid, one.rid);
+  EXPECT_NE(two.more, one.more);
+  EXPECT_EQ(bannerHash(two), bannerHash(one));
+  // The strip a banner-only paint shows holds the banner and the pips' corner.
+  const Box area{0, 0, 480, 800};
+  EXPECT_LE(bannerBox(area).bottom(), BANNER_STRIP_H);
+  EXPECT_LE(pipsCorner(area, MAX_PIPS).bottom(), BANNER_STRIP_H);
+}
+
 // ---- When a request is due
 
 TEST(Pulse, RequestDueAfterTwoSeconds) {

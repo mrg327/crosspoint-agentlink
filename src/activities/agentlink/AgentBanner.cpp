@@ -2,10 +2,13 @@
 #include "AgentBanner.h"
 
 #include <AgentLink/Link.h>
+#include <AgentLink/Repaint.h>
 #include <AgentUi/Pulse.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
+
+#include <algorithm>
 
 #include "AgentCanvas.h"
 #include "AgentScreens.h"
@@ -27,6 +30,7 @@ agentui::PulseView shown;
 uint32_t shownBanner = 0;  // agentui::bannerHash(shown)
 uint32_t shownPips = 0;    // agentui::pipsHash(shown)
 bool polled = false;
+uint32_t bannerAt = 0;  // millis() when the banner last changed on the page
 // Requests swiped away and finishes hidden here (main loop only).
 agentui::PulseMemory memory;
 
@@ -36,7 +40,12 @@ Box fromUi(const agentui::Box& b) { return Box{b.x, b.y, b.w, b.h}; }
 
 }  // namespace
 
-bool poll() {
+Strip stripBox(const GfxRenderer& renderer) {
+  const Box area = agentscreens::screenArea(renderer);
+  return Strip{0, 0, renderer.getScreenWidth(), std::min(area.y + agentui::BANNER_STRIP_H, renderer.getScreenHeight())};
+}
+
+bool poll(const bool settle) {
   const agentlink::Link* link = agentlinksvc::link();
   agentui::PulseInputs in;
   in.linked = link && !agentscreens::linkLost();
@@ -51,6 +60,9 @@ bool poll() {
   const uint32_t banner = agentui::bannerHash(next);
   const uint32_t pips = agentui::pipsHash(next);
   if (polled && banner == shownBanner && pips == shownPips) return false;
+  // A banner that came or went moments ago keeps its page a little: a burst of requests, or a link
+  // that flaps, costs one refresh (the next poll takes it up).
+  if (settle && polled && banner != shownBanner && in.nowMs - bannerAt < agentlink::URGENT_REPAINT_MS) return false;
   {
     RenderLock lock;
     shown = next;
@@ -65,6 +77,7 @@ bool poll() {
             static_cast<unsigned>(next.pipRid));
   }
   if (!bannerMoved) return false;
+  bannerAt = in.nowMs;
   LOG_INF("ALINK", "banner: kind %u rid %u sid %u more %u", static_cast<unsigned>(next.kind),
           static_cast<unsigned>(next.rid), static_cast<unsigned>(next.sid), static_cast<unsigned>(next.more));
   return true;

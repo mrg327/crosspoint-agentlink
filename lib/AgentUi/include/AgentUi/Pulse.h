@@ -93,6 +93,9 @@ uint32_t pipsHash(const PulseView& v);
 // ---- Layout and drawing.
 
 // The banner's box in the screen area.
+// The band a banner or the pips can change: the full width from the top of the screen to below the
+// banner. A banner-only paint shows this band alone (audit P1-3).
+constexpr int BANNER_STRIP_H = BANNER_INSET_Y + BANNER_H + 8;
 Box bannerBox(const Box& area);
 // The pips' row (`count` marks, right-aligned) and the corner a tap on a needs-you mark takes:
 // at least TOUCH_MIN on each side, from the area's top right corner.

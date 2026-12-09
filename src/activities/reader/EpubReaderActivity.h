@@ -196,6 +196,16 @@ class EpubReaderActivity final : public ReaderActivity {
   bool usesToolbarMenu() const;
 #if defined(CROSSPOINT_AGENTLINK)
   bool handleAgentInput();
+  // A banner that came, changed or went repaints its strip only (audit P1-3): the page is drawn
+  // again in black and white and shown with one fast refresh of the strip, with no grey pass and
+  // outside the book's refresh cadence. Only for the page last shown in full, without images.
+  void requestBannerPaint();
+  bool agentStripWanted = false;  // loop task, under the render lock: the next render is the strip's
+  bool agentStripPaint = false;   // render task: this render is the strip's
+  int agentStripSpine = -1;       // the page the strip was asked for
+  int agentStripPage = -1;
+  int agentShownSpine = -1;  // the page last shown in full
+  int agentShownPage = -1;
 #endif
   void openOverlay(Overlay target);
   void closeOverlayToPage();

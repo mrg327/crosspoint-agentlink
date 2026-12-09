@@ -30,9 +30,20 @@ class MappedInputManager;
 namespace agentbanner {
 
 // Works out what the page should show; true when the banner differs from what was last drawn, so
-// the reader repaints its page (one fast refresh: only the banner's pixels change). The pips are
-// kept current without asking for a repaint.
-bool poll();
+// the reader repaints the banner's strip (stripBox(): one fast refresh of the page without its grey
+// pass, audit P1-3). The pips are kept current without asking for a repaint. `settle`: the banner
+// changes at most every URGENT_REPAINT_MS, like the agent screens' urgent content; false when the
+// reader repaints anyway (a swipe, a screen closing over the page) and wants what is current now.
+bool poll(bool settle = false);
+
+// The band the banner and the pips draw in (the full width, from the top to below the banner).
+struct Strip {
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+};
+Strip stripBox(const GfxRenderer& renderer);
 
 // Draws the banner or the pips over the page in the framebuffer.
 void draw(const GfxRenderer& renderer);
