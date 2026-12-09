@@ -647,11 +647,16 @@ tests in `test/drain_log`) and `src/agentlink/DrainLog.cpp` (the device side).
 
 **Spans.** A span closes every 5 minutes awake, at deep sleep entry, before an update's restart and
 when the charger is plugged in or pulled (not before the span is 30 s old: a flickering STAT pin
-would write a record a second). Each closed span holds:
+would write a record a second). The span a wake opens covers the sleep: it goes from the reading at
+sleep entry (`mv0`) to the wake's first reading (`mv`) and closes there (`wake`). Where external
+power came with the wake (the charger woke it, or was seen before that reading), the charger already
+lifts the reading, so the end is written unknown (`mv 0`, `pct -1`) and `agentlink power` leaves the
+span out of the drain figures. The X4 Pro has no reading of the cell from before the charger starts.
+Each closed span holds:
 
 | Field | What |
 | --- | --- |
-| `mv0` `pct0`, `mv` `pct` | battery at the start and the end (the start of a wake is the reading before the sleep) |
+| `mv0` `pct0`, `mv` `pct` | battery at the start and the end (a sleep span: the reading at sleep entry and the wake's first; `mv 0` = unknown) |
 | `on` | ms awake (the span's length) |
 | `hi` | ms with the CPU above the low-power clock (80 MHz) |
 | `pnl` `drf` | ms with the panel powered (PON to POF, including the idle POF), and the refreshes |
@@ -659,10 +664,10 @@ would write a record a second). Each closed span holds:
 | `tch` | touch presses |
 | `rd` `ag` | ms in a book, ms on the AgentLink screens |
 | `radio` `ble` `lk` | ms the BLE radio up, with a central connected, welcomed by a daemon |
-| `deep` `nd` | ms in deep sleep before this boot (from the RTC timer), on the first span of a wake |
-| `chg` `usb` | the charger said charging at a reading in the span; external power or a USB host seen |
+| `deep` `nd` | ms in deep sleep before this boot (from the RTC timer), on the span that covers it |
+| `chg` `usb` | the charger said charging at a reading in the span; external power or a USB host seen (a sleep span: it went to sleep plugged in) |
 | `boot` `rst` `seq` | a persistent boot counter (NVS), `esp_reset_reason()`, the span's number in its boot |
-| `t` | unix s at the span's end: the last welcome's `time.unix`, carried on the RTC timer; 0 before any |
+| `t` | unix s at the span's end: the last welcome's `time.unix`, carried on `millis()` while awake and on the RTC timer only across a sleep or a reset; every welcome sets it again; 0 before any |
 | `itvl` | the BLE connection interval at the end (µs; 0 off BLE) |
 | `sent` | the daemon has it |
 
@@ -671,7 +676,8 @@ switch in `HalPowerManager`, the panel's power in `HalDisplay`, which asks the d
 SDK's `panelPowered()`, patch `0003`) or from `loop()`'s pass. Nothing polls for it. The cost is
 one spinlock and a few additions per change.
 
-**Where.** The open span's counters live in RTC slow memory (112 B, `RTC_NOINIT`, with a CRC),
+**Where.** The open span's counters live in RTC slow memory (about 1.1 KB with the store's queue,
+`RTC_NOINIT`, with a CRC),
 copied every 10 s and at each close. A crash, a watchdog, a soft reset or a USB-serial reset keeps
 them, and the next boot closes that span (`rec 1`, ended at that boot's first reading). A power-on
 reset or a brownout clears RTC memory, so at most the open span is lost.
@@ -691,6 +697,13 @@ partition too small for both). Flash over SD:
   boot. Nothing depends on a card being in, on a file system, or on the card's own wear levelling.
   A FAT file torn at a power loss can lose more than the open span.
 
+**The store.** A span the ring refuses (its write or the read-back failed) is not dropped: it waits
+in a queue (`SpanStore`, 12 spans, an hour; kept in RTC memory with the open span) and is tried again
+every 5 s, at the next close and at the next boot, and the spans after it queue behind it, so the ring
+keeps them in order. Only the sender reads the ring, so before the store a refused span was never
+sent live or backfilled while `seq` went on (run A' in core, boot 1 seq 5-9). A full queue drops its
+oldest span, counted in `BATT_STORE … dropped`.
+
 **Size.** 64 × 51 = 3264 slots. Entering a sector erases it first, so at least 63 × 51 = 3213 spans
 are kept: 11 days awake around the clock (288 spans a day), and more than 7 days with a few hundred
 sleeps, wakes and charger changes a day, each of which adds a short span. The oldest spans are
@@ -703,8 +716,8 @@ and `off` are 0. A daemon of 0.29 or later also gets keys 15-29, and answers eac
 `result`. Only then is the span marked sent. On each welcome every unsent span goes, oldest first,
 one at a time, 250 ms apart on BLE (50 ms on USB), with `bf` set. A span with no answer in 10 s is
 tried again 30 s later, and nothing goes while an update runs or the keyboard is open. The daemon
-dedupes on (`boot`, `seq`). A 0.19-0.28 daemon gets only the span that just closed, without the new
-keys, marked sent when the write succeeded. A span sent every 5 minutes is one write of under
+dedupes on (`boot`, `seq`). A 0.19-0.28 daemon gets only the span that just closed, once the ring has it, without the
+new keys, marked sent when the write succeeded. A span sent every 5 minutes is one write of under
 200 B on a link that is already up. It does not start the radio, change the connection interval or
 hold the clock high: its `result` is not input and asks for no paint.
 The `power` encoder in `Link.cpp` is hand-written, as the reader's other messages are.
@@ -716,14 +729,17 @@ The `power` encoder in `Link.cpp` is hand-written, as the reader's other message
 - `CMD:BATT LOG` (test-hook builds): `BATT_LOG n`, then a line `S boot B seq N rst R t T on MS hi MS
   pnl MS lt MS ltp P drf N tch N rd MS ag MS radio MS ble MS lk MS deep MS nd D mv0 MV mv MV pct0 P
   pct P chg C usb U itvl US rec R sent S` per stored span, oldest first. Then one `BATT_OPEN …` line
-  for the open span, whose end reading is the last one taken, and `BATT_END`. `CMD:BATT CLEAR`
+  for the open span, whose end reading is the last one taken, a `W …` line (same fields) per span
+  waiting for the ring, `BATT_STORE waiting N failures F dropped D`, and `BATT_END`. `CMD:BATT CLEAR`
   erases the ring. `CMD:BATT` is still one reading now.
 - A USB-serial port opened with DTR or RTS toggled resets the ESP32-S3. The spans survive this (the
   open one is closed at the next boot, `rec 1`), but the reset starts a new boot, and the cable
   charges the cell. Read it from the PC through the daemon where you can.
 
-The log lines are `DRAIN boot B rst R: N spans in 3264 slots, deep MS ms` at boot, and `DRAIN span
-B.S (5 min|sleep|restart|charger in|charger out): …` at each close.
+The log lines are `DRAIN boot B rst R: N spans in 3264 slots, W waiting, deep MS ms` at boot, `DRAIN
+span B.S (5 min|sleep|wake|wake, power in|restart|charger in|charger out): …` at each close, `DRAIN
+span B.S not stored yet: …` (an error) when the ring refuses a span, and `DRAIN store retry: …` at
+each retry.
 
 Hardware test, on battery unless noted:
 
@@ -736,9 +752,11 @@ Hardware test, on battery unless noted:
    `mv` at or below `mv0`; the third span with `chg 1` or `usb 1`.
 3. **Light, book, touch.** Open a book, light at 50 %, turn 10 pages by touch, then wait 5 minutes:
    that span has `rd` near `on`, `lt` > 0 and `ltp 50`, `drf` 10 or more, `tch` 10 or more.
-4. **Deep sleep.** Let the reader sleep for 10 minutes, then wake it. `CMD:BATT LOG`: a `sleep`
-   span, and the wake's first span with `nd 1`, `deep` near 600000, and `mv0` equal to the sleep
-   span's `mv`.
+4. **Deep sleep.** Let the reader sleep for 10 minutes, then wake it with the power key. `CMD:BATT
+   LOG`: a `sleep` span, then a `wake` span with `nd 1`, `deep` near 600000, `on` under a few
+   seconds, `mv0` equal to the sleep span's `mv` and `mv` set. Sleep again and wake it by plugging
+   in: that `wake, power in` span has `mv 0 pct -1`. Its `t` and the next spans' are within a few
+   seconds of the PC's clock (the daemon's `rx`).
 5. **Power loss.** Let the cell run flat, or cut its power: on the next boot (`rst 1`, or 9 for a
    brownout) the stored spans are all there, at most the open span is missing, and the boot counter
    still goes up.
@@ -747,6 +765,9 @@ Hardware test, on battery unless noted:
    `sent 1` on each. Unlink, then link again: nothing is sent twice.
 7. **Update.** Send a firmware update: a `restart` span before the restart, and the new boot's
    first span starts from its `mv`.
+8. **Store.** Unplugged, linked over BLE, at the low clock, for 30 minutes (run A'). `CMD:BATT LOG`
+   ends with `BATT_STORE waiting 0 failures F dropped 0`; `F` above 0 means the ring refused writes
+   and the store saved them: `agentlink power` lists every `seq`, none missing.
 
 ## Firmware update (X4 Pro)
 

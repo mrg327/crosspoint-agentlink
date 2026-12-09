@@ -3,9 +3,12 @@
 
 #include <Arduino.h>
 #include <BatteryMonitor.h>
+#include <DrainLog/Clock.h>
 #include <DrainLog/Report.h>
+#include <DrainLog/Sender.h>
 #include <DrainLog/Span.h>
 #include <DrainLog/SpanRing.h>
+#include <DrainLog/SpanStore.h>
 #include <HalPowerHooks.h>
 #include <HalPowerManager.h>
 #include <Logging.h>
@@ -38,14 +41,13 @@ constexpr uint32_t RTC_SAVE_MS = 10000;
 // 128 KB from the partition's start; the ring is refused on a partition that could overlap them.
 constexpr uint32_t REGION_BYTES = 64 * SECTOR;
 constexpr uint32_t BLOB_CACHE_BYTES = 9 * 128 * 1024;
-// Sending: one span in flight; the next after its result, paced so a backfill leaves the link free.
-constexpr uint32_t ACK_TIMEOUT_MS = 10000;
-constexpr uint32_t RETRY_MS = 30000;
+// Sending (SpanSender): one span in flight; the next after its result, paced so a backfill leaves the
+// link free.
 constexpr uint32_t PACE_BLE_MS = 250;
 constexpr uint32_t PACE_USB_MS = 50;
-// A span sent within this long of its close goes as live (bf false).
-constexpr uint32_t LIVE_MS = 60000;
-constexpr uint32_t RTC_MAGIC = 0xD1A60001;
+// A span the ring refused is tried again this often (SpanStore).
+constexpr uint32_t STORE_RETRY_MS = 5000;
+constexpr uint32_t RTC_MAGIC = 0xD1A60002;
 constexpr const char* PREFS_NAMESPACE = "drainlog";
 constexpr const char* PREFS_BOOT = "boot";
 
@@ -80,20 +82,25 @@ struct RtcState {
   uint32_t magic;
   SpanHead head;
   Counters counters;
-  uint8_t open;        // head and counters are a span not yet written
-  uint8_t sleeping;    // went into deep sleep at sleepRtcUs
-  uint8_t clockValid;  // unixAt was the daemon's time at unixRtcUs
+  uint8_t open;          // head and counters are a span not yet written
+  uint8_t sleeping;      // went into deep sleep at sleepRtcUs
+  uint8_t sleptPlugged;  // external power was there when it went to sleep
+  uint8_t nWaiting;      // closed spans the ring has not taken yet (SpanStore)
   uint8_t lastPct;
   uint16_t lastMv;  // the last reading, carried into the next span's start
   uint64_t sleepRtcUs;
-  uint64_t unixRtcUs;
-  uint32_t unixAt;
+  uint64_t clockUnixMs;  // the span clock (unix ms) at clockRtcUs; 0 = never set
+  uint64_t clockRtcUs;
+  SpanRecord waiting[SpanStore::MAX];
   uint32_t crc;
 };
 RTC_NOINIT_ATTR alignas(8) uint8_t rtcImage[sizeof(RtcState)];
 
 PartitionRegion region;
 SpanRing ring(region);
+SpanStore store(ring);
+SpanSender sender(ring);
+SpanClock spanClock;
 bool ringOk = false;
 bool began = false;
 bool ended = false;  // closed for a sleep or a restart: nothing more is kept
@@ -110,25 +117,30 @@ const char* closeWhy = "";
 bool recoveredPending = false;  // a span RTC memory held at a reset, written at the first reading
 SpanHead recHead;
 Counters recCounters{};
+// A deep sleep's wake: the open span covers the sleep and closes at the first reading.
+bool wakePending = false;
+bool wakeExternal = false;  // external power seen since the wake, before that reading
+bool sleptPlugged = false;
 bool powerSeen = false;
 bool powered = false;
 // The charger's own status (STAT pin or gauge) has been read: chg follows it, not the power input.
 bool chargeKnown = false;
+uint32_t lastStoreTryMs = 0;
+// The span clock follows each welcome: the link it came on and how many it had seen.
+bool clockLinked = false;
+uint32_t clockWelcomes = 0;
 
-// Sending.
-bool wasLinked = false;
-bool maybeUnsent = true;
-bool liveValid = false;
-bool liveTried = false;
-uint32_t liveIx = 0;
-uint32_t liveSlot = 0;
-uint32_t liveAtMs = 0;
-bool inflight = false;
-uint32_t inflightId = 0;
-uint32_t inflightSlot = 0;
-uint32_t inflightIx = 0;
-uint32_t inflightAtMs = 0;
-uint32_t nextSendMs = 0;
+// The sender's view of the link.
+class LinkPower final : public PowerLink {
+ public:
+  agentlink::Link* l = nullptr;
+  bool linked() const override { return l && l->state() == agentlink::LinkState::Linked; }
+  uint32_t peerMinor() const override { return l->peerMinor(); }
+  bool answers() const override { return l->powerAnswered(); }
+  uint32_t sendPower(const agentlink::PowerReport& r) override { return l->sendPower(r); }
+  agentlink::PowerAck powerAck(const uint32_t id) const override { return l->powerAck(id); }
+};
+LinkPower linkPower;
 
 void onClock(const bool high) {
   const uint32_t now = millis();
@@ -151,6 +163,16 @@ void commitRtc() {
   memcpy(rtcImage, &rtc, sizeof(rtc));
 }
 
+uint32_t unixNow() { return spanClock.unixAt(millis()); }
+
+// What RTC memory keeps of the clock and the store's queue, at `now`.
+void keepClockAndQueue(const uint32_t now) {
+  rtc.clockUnixMs = spanClock.at(now);
+  rtc.clockRtcUs = esp_rtc_get_time_us();
+  rtc.nWaiting = store.waiting();
+  memcpy(rtc.waiting, store.queue(), sizeof(SpanRecord) * store.waiting());
+}
+
 // The open span's counters into RTC memory.
 void saveOpen(const uint32_t now) {
   taskENTER_CRITICAL(&mux);
@@ -159,27 +181,22 @@ void saveOpen(const uint32_t now) {
   taskEXIT_CRITICAL(&mux);
   rtc.head = head;
   rtc.open = 1;
+  keepClockAndQueue(now);
   commitRtc();
   lastSaveMs = now;
 }
 
-uint32_t unixNow() {
-  if (!rtc.clockValid) return 0;
-  return rtc.unixAt + static_cast<uint32_t>((esp_rtc_get_time_us() - rtc.unixRtcUs) / 1000000ULL);
-}
-
 // The gauge shares its bus with the themes' reads on the render task: under the render lock.
-bool readBattery(uint16_t& mv, uint8_t& pct) {
+// `charging`: the charger said so (where it can).
+bool readBattery(uint16_t& mv, uint8_t& pct, bool& charging) {
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return false;
   static const BatteryMonitor battery;
   const BatteryMonitor::Status s = battery.readStatus();
   mv = s.millivoltsKnown ? s.millivolts : 0;
   pct = s.percentageKnown ? static_cast<uint8_t>(std::min<uint16_t>(s.percentage, 100)) : PCT_UNKNOWN;
-  if (s.chargingKnown) {
-    chargeKnown = true;
-    if (s.charging) head.flags |= F_CHG;  // the open span: a reading at its close counts for it
-  }
+  charging = s.chargingKnown && s.charging;
+  if (s.chargingKnown) chargeKnown = true;
   if (mv) {
     rtc.lastMv = mv;
     rtc.lastPct = pct;
@@ -187,14 +204,15 @@ bool readBattery(uint16_t& mv, uint8_t& pct) {
   return true;
 }
 
-bool store(SpanRecord& r, uint32_t* slot) {
-  if (!ringOk) return false;
-  if (!ring.append(r, slot)) {
-    LOG_ERR("DRAIN", "span %u.%u not stored", static_cast<unsigned>(r.boot), static_cast<unsigned>(r.seq));
-    return false;
+// Into the ring, or into the store's queue when the ring refuses it: a span is never dropped there.
+void keep(const SpanRecord& r) {
+  if (!ringOk) return;
+  if (store.put(r)) sender.stored();
+  if (store.waiting()) {
+    LOG_ERR("DRAIN", "span %u.%u not stored yet: %u waiting, %u failures, %u dropped", static_cast<unsigned>(r.boot),
+            static_cast<unsigned>(r.seq), static_cast<unsigned>(store.waiting()),
+            static_cast<unsigned>(store.failures()), static_cast<unsigned>(store.dropped()));
   }
-  maybeUnsent = true;
-  return true;
 }
 
 void writeRecovered(const uint16_t mv, const uint8_t pct) {
@@ -203,32 +221,23 @@ void writeRecovered(const uint16_t mv, const uint8_t pct) {
   end.mv = mv;
   end.pct = pct;
   end.t = unixNow();
-  SpanRecord r = makeRecord(recHead, recCounters, end);
-  if (store(r, nullptr)) {
-    LOG_INF("DRAIN", "span %u.%u kept across the reset: %u ms awake", static_cast<unsigned>(r.boot),
-            static_cast<unsigned>(r.seq), static_cast<unsigned>(r.ms[T_AWAKE]));
-  }
+  const SpanRecord r = makeRecord(recHead, recCounters, end);
+  keep(r);
+  LOG_INF("DRAIN", "span %u.%u kept across the reset: %u ms awake", static_cast<unsigned>(r.boot),
+          static_cast<unsigned>(r.seq), static_cast<unsigned>(r.ms[T_AWAKE]));
 }
 
-// Writes the open span and opens the next one at `now`.
-void closeSpan(const uint16_t mv, const uint8_t pct, const uint32_t now, const char* why) {
+// Writes the open span with `end` and opens the next one at `now`, starting from `mv0`/`pct0`.
+void closeSpan(const SpanEnd& end0, const uint16_t mv0, const uint8_t pct0, const uint32_t now, const char* why) {
   taskENTER_CRITICAL(&mux);
   const Counters c = meter.take(now);
   taskEXIT_CRITICAL(&mux);
-  SpanEnd end;
-  end.mv = mv;
-  end.pct = pct;
+  SpanEnd end = end0;
   end.t = unixNow();
   end.itvl = agentlinksvc::bleInterval();
-  SpanRecord r = makeRecord(head, c, end);
-  uint32_t slot = 0;
-  if (store(r, &slot)) {
-    liveValid = true;
-    liveTried = false;
-    liveIx = r.ix;
-    liveSlot = slot;
-    liveAtMs = now;
-  }
+  const SpanRecord r = makeRecord(head, c, end);
+  keep(r);
+  sender.closed(r.boot, r.seq, now);
   LOG_INF("DRAIN", "span %u.%u (%s): %u ms awake, %u -> %u mV, hi %u pnl %u lt %u radio %u ms",
           static_cast<unsigned>(r.boot), static_cast<unsigned>(r.seq), why, static_cast<unsigned>(r.ms[T_AWAKE]),
           static_cast<unsigned>(r.mv0), static_cast<unsigned>(r.mv), static_cast<unsigned>(r.ms[T_HI]),
@@ -237,11 +246,27 @@ void closeSpan(const uint16_t mv, const uint8_t pct, const uint32_t now, const c
   ++head.seq;
   head.flags = 0;
   head.deep = 0;
-  head.mv0 = mv;
-  head.pct0 = pct;
-  mv0Pending = mv == 0;
+  head.mv0 = mv0;
+  head.pct0 = pct0;
+  mv0Pending = mv0 == 0;
   spanStartMs = now;
   closeWanted = false;
+}
+
+SpanEnd endAt(const uint16_t mv, const uint8_t pct) {
+  SpanEnd e;
+  e.mv = mv;
+  e.pct = pct;
+  return e;
+}
+
+// The first reading after a deep sleep's wake closes the span that covers the sleep: from the reading
+// before the sleep (mv0) to this one, unless external power came with the wake. It is "unplugged"
+// unless it went to sleep plugged in; the next span starts from this reading.
+void closeWake(const uint16_t mv, const uint8_t pct, const bool external, const uint32_t now) {
+  wakePending = false;
+  head.flags = static_cast<uint8_t>((head.flags & F_DEEP) | (sleptPlugged ? F_USB : 0));
+  closeSpan(wakeEnd(mv, pct, external), mv, pct, now, external ? "wake, power in" : "wake");
 }
 
 // The last close of this boot: the span is written and RTC memory keeps only the carry-over.
@@ -249,82 +274,40 @@ void finish(const bool sleeping, const char* why) {
   if (!began || ended) return;
   uint16_t mv = rtc.lastMv;
   uint8_t pct = rtc.lastPct;
-  readBattery(mv, pct);
+  bool charging = false;
+  readBattery(mv, pct, charging);
+  const uint32_t now = millis();
   if (recoveredPending) writeRecovered(mv, pct);
-  closeSpan(mv, pct, millis(), why);
+  if (wakePending) closeWake(mv, pct, wakeExternal || powered || charging, now);
+  if (charging) head.flags |= F_CHG;
+  closeSpan(endAt(mv, pct), mv, pct, now, why);
+  if (store.waiting() && store.flush()) sender.stored();
   ended = true;
   rtc.open = 0;
   rtc.sleeping = sleeping ? 1 : 0;
+  rtc.sleptPlugged = powered ? 1 : 0;
   rtc.sleepRtcUs = esp_rtc_get_time_us();
   if (mv) {
     rtc.lastMv = mv;
     rtc.lastPct = pct;
   }
+  keepClockAndQueue(now);
   commitRtc();
 }
 
-void sendTick(const uint32_t now) {
-  agentlink::Link* link = agentlinksvc::link();
-  const bool linked = link && link->state() == agentlink::LinkState::Linked;
-  if (linked && !wasLinked) {
-    // A welcome: its time sync sets the clock, and every unsent span goes, oldest first.
-    const uint32_t u = link->unixNow();
-    if (u) {
-      rtc.unixAt = u;
-      rtc.unixRtcUs = esp_rtc_get_time_us();
-      rtc.clockValid = 1;
-    }
-    maybeUnsent = true;
-    inflight = false;
-    nextSendMs = now;
-  }
-  wasLinked = linked;
-  if (!linked || !ringOk) {
-    inflight = false;
+// Each welcome sets the span clock: a new link, or a re-handshake on this one.
+void syncClock(const agentlink::Link* link, const bool linked) {
+  if (!linked) {
+    clockLinked = false;
     return;
   }
-  if (link->peerMinor() < agentlink::POWER_MINOR) return;
-  if (!link->powerAnswered()) {
-    // A daemon of 0.19-0.28 answers nothing and keeps no (boot, seq): the live span only, marked sent
-    // once it went out.
-    if (!liveValid || liveTried) return;
-    liveTried = true;
-    SpanRecord r;
-    if (ring.at(liveSlot, liveIx, r) && r.sent == UNSENT && link->sendPower(toReport(r, false))) {
-      ring.markSent(liveSlot, liveIx);
-    }
-    return;
-  }
-  if (inflight) {
-    const agentlink::PowerAck a = link->powerAck(inflightId);
-    if (a == agentlink::PowerAck::Ok) {
-      ring.markSent(inflightSlot, inflightIx);
-      inflight = false;
-      nextSendMs = now + (agentlinksvc::transport() == agentlink::Transport::Ble ? PACE_BLE_MS : PACE_USB_MS);
-    } else if (a == agentlink::PowerAck::Refused || now - inflightAtMs >= ACK_TIMEOUT_MS) {
-      inflight = false;
-      nextSendMs = now + RETRY_MS;
-    }
-    return;
-  }
-  if (!maybeUnsent || static_cast<int32_t>(now - nextSendMs) < 0 || agentlinksvc::busy()) return;
-  SpanRecord r;
-  uint32_t slot = 0;
-  if (!ring.oldestUnsent(r, slot)) {
-    maybeUnsent = false;
-    return;
-  }
-  const bool live = liveValid && r.ix == liveIx && now - liveAtMs < LIVE_MS;
-  const uint32_t id = link->sendPower(toReport(r, !live));
-  if (!id) {
-    nextSendMs = now + RETRY_MS;
-    return;
-  }
-  inflight = true;
-  inflightId = id;
-  inflightSlot = slot;
-  inflightIx = r.ix;
-  inflightAtMs = now;
+  const uint32_t w = link->welcomeCount();
+  if (clockLinked && w == clockWelcomes) return;
+  clockLinked = true;
+  clockWelcomes = w;
+  uint32_t unix = 0;
+  uint32_t atMs = 0;
+  if (link->timeSync(unix, atMs)) spanClock.sync(unix, atMs);
 }
 
 void printRecord(const char* tag, const SpanRecord& r) {
@@ -354,10 +337,12 @@ void begin() {
 
   ringOk = region.open() && ring.scan();
   if (!ringOk) LOG_ERR("DRAIN", "no flash region for the drain log");
+  if (kept) store.restore(rtc.waiting, std::min<uint8_t>(rtc.nWaiting, SpanStore::MAX));
 
-  // The boot counter: NVS, and never behind what the ring or RTC memory saw.
+  // The boot counter: NVS, and never behind what the ring, the store's queue or RTC memory saw.
   uint32_t boot = ring.maxBoot();
   if (kept && rtc.open) boot = std::max(boot, rtc.head.boot);
+  for (uint8_t i = 0; i < store.waiting(); ++i) boot = std::max(boot, store.queue()[i].boot);
   Preferences prefs;
   const bool prefsOk = prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false);
   if (prefsOk) boot = std::max(boot, static_cast<uint32_t>(prefs.getULong(PREFS_BOOT, 0)));
@@ -365,6 +350,13 @@ void begin() {
   if (prefsOk) {
     prefs.putULong(PREFS_BOOT, boot);
     prefs.end();
+  }
+
+  const uint32_t now = millis();
+  const uint64_t rtcNow = esp_rtc_get_time_us();
+  if (kept && rtc.clockUnixMs && rtcNow >= rtc.clockRtcUs) {
+    // The span clock goes on across the gap by the RTC timer's measure; the next welcome sets it again.
+    spanClock.resume(rtc.clockUnixMs, (rtcNow - rtc.clockRtcUs) / 1000ULL, now);
   }
 
   if (kept && rtc.open) {
@@ -384,30 +376,36 @@ void begin() {
     mv0Pending = false;
   }
   if (kept && rtc.sleeping && rst == ESP_RST_DEEPSLEEP) {
-    const uint64_t slept = (esp_rtc_get_time_us() - rtc.sleepRtcUs) / 1000ULL;
+    // This span covers the sleep: it closes at the first reading (closeWake).
+    const uint64_t slept = rtcNow >= rtc.sleepRtcUs ? (rtcNow - rtc.sleepRtcUs) / 1000ULL : 0;
     head.deep = slept > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(slept);
     head.flags |= F_DEEP;
+    sleptPlugged = rtc.sleptPlugged != 0;
+    wakePending = true;
   }
   rtc.sleeping = 0;
 
-  const uint32_t now = millis();
   meter.start(now);
   meter.set(T_HI, getCpuFrequencyMhz() > static_cast<uint32_t>(HalPowerManager::LOW_POWER_FREQ), now);
   spanStartMs = now;
   halPowerHooks.cpuClock = &onClock;
   halPowerHooks.panel = &onPanel;
   began = true;
+  if (store.waiting() && store.flush()) sender.stored();
+  lastStoreTryMs = now;
   saveOpen(now);
-  LOG_INF("DRAIN", "boot %u rst %d: %u spans in %u slots%s, deep %u ms", static_cast<unsigned>(boot),
+  LOG_INF("DRAIN", "boot %u rst %d: %u spans in %u slots%s, %u waiting, deep %u ms", static_cast<unsigned>(boot),
           static_cast<int>(rst), static_cast<unsigned>(ring.count()), static_cast<unsigned>(ring.slots()),
-          recoveredPending ? ", one kept across the reset" : "", static_cast<unsigned>(head.deep));
+          recoveredPending ? ", one kept across the reset" : "", static_cast<unsigned>(store.waiting()),
+          static_cast<unsigned>(head.deep));
 }
 
 void tick(const Inputs& in) {
   if (!began || ended) return;
   const uint32_t now = millis();
-  const agentlink::Link* link = agentlinksvc::link();
+  agentlink::Link* link = agentlinksvc::link();
   const bool linked = link && link->state() == agentlink::LinkState::Linked;
+  syncClock(link, linked);
   taskENTER_CRITICAL(&mux);
   meter.setLight(in.lightOn, in.lightPct, now);
   meter.set(T_READER, in.reader && !in.agent, now);
@@ -420,6 +418,7 @@ void tick(const Inputs& in) {
 
   const bool usbHost = agentlinksvc::usbHostPresent();
   const bool ext = in.usbPower || usbHost;
+  if (wakePending && ext) wakeExternal = true;
   if (powerSeen && ext != powered) {
     closeWanted = true;
     closeWhy = ext ? "charger in" : "charger out";
@@ -432,25 +431,41 @@ void tick(const Inputs& in) {
     closeWhy = "5 min";
   }
   const bool closeDue = closeWanted && age >= CHARGER_MIN_MS;
-  if (recoveredPending || mv0Pending || closeDue) {
+  if (recoveredPending || mv0Pending || wakePending || closeDue) {
     uint16_t mv = 0;
     uint8_t pct = PCT_UNKNOWN;
-    if (readBattery(mv, pct)) {
+    bool charging = false;
+    if (readBattery(mv, pct, charging)) {
       if (recoveredPending) writeRecovered(mv, pct);
-      if (mv0Pending) {
+      bool woke = false;
+      if (wakePending) {
+        closeWake(mv, pct, ext || charging || wakeExternal, now);
+        woke = true;
+      } else if (mv0Pending) {
         head.mv0 = mv;
         head.pct0 = pct;
         mv0Pending = false;
       }
-      if (closeDue) closeSpan(mv, pct, now, closeWhy);
+      if (charging) head.flags |= F_CHG;
+      if (closeDue && !woke) closeSpan(endAt(mv, pct), mv, pct, now, closeWhy);
       saveOpen(now);
     }
   }
   if (in.usbPower && !chargeKnown) head.flags |= F_CHG;  // no charger status: power in counts as charging
   if (ext) head.flags |= F_USB;
+  if (store.waiting() && now - lastStoreTryMs >= STORE_RETRY_MS) {
+    lastStoreTryMs = now;
+    const uint8_t n = store.flush();
+    if (n) sender.stored();
+    LOG_INF("DRAIN", "store retry: %u stored, %u waiting, %u failures", static_cast<unsigned>(n),
+            static_cast<unsigned>(store.waiting()), static_cast<unsigned>(store.failures()));
+    saveOpen(now);
+  }
   if (now - lastSaveMs >= RTC_SAVE_MS) saveOpen(now);
 
-  sendTick(now);
+  linkPower.l = link;
+  sender.tick(ringOk && link ? &linkPower : nullptr, agentlinksvc::busy(),
+              agentlinksvc::transport() == agentlink::Transport::Ble ? PACE_BLE_MS : PACE_USB_MS, now);
 }
 
 void beforeSleep() { finish(true, "sleep"); }
@@ -479,14 +494,16 @@ void printLog() {
     end.itvl = agentlinksvc::bleInterval();
     printRecord("BATT_OPEN", makeRecord(head, c, end));
   }
+  for (uint8_t i = 0; i < store.waiting(); ++i) printRecord("W", store.queue()[i]);
+  logSerial.printf("BATT_STORE waiting %u failures %u dropped %u\n", static_cast<unsigned>(store.waiting()),
+                   static_cast<unsigned>(store.failures()), static_cast<unsigned>(store.dropped()));
   logSerial.print("BATT_END\n");
 }
 
 bool clear() {
   if (!ringOk || !ring.clear()) return false;
-  liveValid = false;
-  maybeUnsent = false;
-  inflight = false;
+  store.clear();
+  sender.cleared();
   return true;
 }
 

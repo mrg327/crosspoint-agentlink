@@ -29,14 +29,15 @@ struct Inputs {
 // Once per main loop pass: the states, the 5-minute and charger closes, and the sends.
 void tick(const Inputs& in);
 
-// On the way into deep sleep, last thing before it: closes the span, then keeps the time and the
-// battery reading in RTC memory for the wake.
+// On the way into deep sleep, last thing before it: closes the span, then keeps the span clock, the
+// battery reading and any span the ring refused in RTC memory. The next span covers the sleep and
+// closes at the wake's first reading.
 void beforeSleep();
 // Right before a restart into an update: closes the span.
 void beforeRestart();
 
-// CMD:BATT LOG: every stored span, oldest first, then the open one. CMD:BATT CLEAR: erase the ring
-// (the boot counter stays).
+// CMD:BATT LOG: every stored span, oldest first, the open one, the spans waiting for the ring (W) and
+// the store's counts (BATT_STORE). CMD:BATT CLEAR: erase the ring (the boot counter stays).
 void printLog();
 bool clear();
 
