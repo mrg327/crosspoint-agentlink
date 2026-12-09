@@ -18,6 +18,10 @@
 #include "SdCardFontSystem.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentHomeActivity.h"
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UiAppHelpers.h"
@@ -401,6 +405,14 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+#if defined(CROSSPOINT_AGENTLINK)
+  // Folio's Home, shared by the agents and the book (docs/agentlink/overhaul/HOME.md), unless the
+  // setting asks for the classic one.
+  if (agentlinksvc::homeOn()) {
+    replaceActivity(std::make_unique<AgentHomeActivity>(renderer, mappedInput, cleanInitialRefresh));
+    return;
+  }
+#endif
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }

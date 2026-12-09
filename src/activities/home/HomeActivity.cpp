@@ -336,6 +336,11 @@ void HomeActivity::freeCoverBuffer() {
 
 void HomeActivity::loop() {
 #if defined(CROSSPOINT_AGENTLINK)
+  // The setting moved to Folio's Home (the Legend's row, CMD:ALINK HOME 1).
+  if (agentlinksvc::homeOn()) {
+    activityManager.goHome();
+    return;
+  }
   if (agentlinksvc::waitingCount() != shownAgentWaiting) requestUpdate();
   // A swipe up from the bottom edge opens Agents, as in the reader.
   if (mappedInput.hasTouch() && mappedInput.wasReaderMenuSwipeUp()) {
