@@ -1,0 +1,121 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "Box.h"
+#include "Canvas.h"
+#include "Glyphs.h"
+#include "Kit.h"
+
+// The Legend (PLAN 7.4): every glyph Folio uses, three across, each at 36 px over one word, in
+// groups (states, calls, actions, marks). The side keys page it. Its words come from the activity
+// (tr()), in the order of LegendWord.
+namespace agentui {
+
+enum class LegendWord : uint8_t {
+  // States.
+  NeedsYou,
+  Asks,
+  Working,
+  Done,
+  Failed,
+  Idle,
+  // Calls.
+  Run,
+  Edit,
+  Read,
+  Search,
+  Web,
+  SubAgent,
+  Plan,
+  Git,
+  Tests,
+  Mcp,
+  Other,
+  // Actions.
+  Allow,
+  Deny,
+  Always,
+  OnPc,
+  Review,
+  Type,
+  Send,
+  Stop,
+  Notify,
+  NotifyOn,
+  Snooze,
+  RunAgain,
+  Queued,
+  // Marks.
+  Back,
+  Usb,
+  Bluetooth,
+  PcLost,
+  Desk,
+  Legend,
+  Claude,
+  OtherAgent,
+  PullRequest,
+  Files,
+  Clock,
+  TimeLeft,
+  Warning,
+  Project,
+  Message,
+  Diff,
+  AcceptEdits,
+  Auto,
+  Trail,
+  Count,
+};
+constexpr size_t LEGEND_WORDS = static_cast<size_t>(LegendWord::Count);
+
+enum class LegendGroup : uint8_t { States, Calls, Actions, Marks };
+
+struct LegendItem {
+  const agentglyph::Glyph* glyph;
+  LegendWord word;
+  LegendGroup group;
+};
+
+// Every item, in order.
+const LegendItem* legendItems(size_t& count);
+
+constexpr int LEGEND_COLS = 3;
+constexpr int LEGEND_MAX_ROWS = 8;
+constexpr int LEGEND_ROW_H = 96;   // 12 + glyph 36 + 6 + a Label line 30 + 12
+constexpr int LEGEND_DOTS_H = 40;  // the page dots under the grid
+
+struct LegendView {
+  uint8_t page = 0;
+  int8_t battery = -1;  // quarters, -1: not shown
+  const char* words[LEGEND_WORDS] = {};
+};
+
+struct LegendCell {
+  Box box;
+  uint8_t item;  // index into legendItems()
+};
+
+struct LegendLayout {
+  RailLayout rail;
+  Box grid;
+  Box dots;
+  uint8_t page = 0;
+  uint8_t pages = 1;
+  LegendCell cells[LEGEND_COLS * LEGEND_MAX_ROWS] = {};
+  uint8_t cellCount = 0;
+  int16_t rules[LEGEND_MAX_ROWS] = {};  // y of a hairline above a row that starts a group
+  uint8_t ruleCount = 0;
+};
+
+// Rows that fit in `area` under the rail and above the dots.
+int legendRows(const Box& area);
+// Pages the Legend takes in `area`.
+int legendPages(const Box& area);
+// The cells of `page` (clamped to the pages there are).
+void layoutLegend(const Box& area, int page, LegendLayout& out);
+void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& view);
+
+}  // namespace agentui
