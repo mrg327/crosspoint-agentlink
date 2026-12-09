@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Draws the Agents screens' glyphs as 1 bpp masks (bit 0 = ink, MSB first, rows padded to bytes).
 
-    python3 scripts/gen_agent_glyphs.py > src/activities/agentlink/AgentGlyphs.h
+    python3 scripts/gen_agent_glyphs.py            # writes lib/AgentUi/include/AgentUi/Glyphs.h
+    python3 scripts/gen_agent_glyphs.py -          # the same to stdout
 
 Plain geometry on a 24-unit grid, rasterised at each size a screen uses. A mask has one colour:
 the screen picks black or white when it draws it (agentscreens::drawGlyph), so the same "needs
@@ -9,6 +10,8 @@ you" disc is white on the black banner and black elsewhere. The shapes match the
 """
 
 import math
+import os
+import sys
 
 SS = 4  # supersampling per axis
 
@@ -77,6 +80,16 @@ def fill_poly(points):
         return inside
 
     return f
+
+
+def rotate(fn, deg, cx=12, cy=12):
+    # The shape turned by `deg` degrees clockwise about (cx, cy).
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return lambda x, y: fn(cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c)
+
+
+def box_fill(x0, y0, x1, y1):
+    return lambda x, y: x0 <= x <= x1 and y0 <= y <= y1
 
 
 def union(*fs):
@@ -223,6 +236,128 @@ SHAPES = {
     ),
     "bolt": fill_poly([(14, 2), (5, 13.5), (11, 13.5), (9, 22), (19, 9.5), (13, 9.5)]),
     **{f"digit{d}_": shape for d, shape in enumerate(DIGITS)},
+    # Folio (docs/agentlink/overhaul/PLAN.md, 6.4): call kinds, actions and marks.
+    "agent": union(
+        disc(5, 12, 3),
+        disc(19, 5.5, 3),
+        disc(19, 18.5, 3),
+        poly([(19, 5.5), (12, 5.5), (5, 12), (12, 18.5), (19, 18.5)], 2.2),
+    ),
+    "plan": union(
+        box_fill(2, 2.5, 8.5, 9),
+        rect_stroke(2.8, 10, 5, 5, 1.8),
+        rect_stroke(2.8, 17.5, 5, 5, 1.8),
+        seg(11.5, 5.8, 22, 5.8, 2.4),
+        seg(11.5, 12.5, 22, 12.5, 2.4),
+        seg(11.5, 20, 22, 20, 2.4),
+    ),
+    "git": union(
+        seg(7, 5, 7, 19, 2.4),
+        disc(7, 4.5, 3),
+        disc(7, 19.5, 3),
+        poly([(7, 16), (11, 14.5), (15.5, 12), (17.5, 8.5)], 2.4),
+        disc(17.5, 6, 3),
+    ),
+    "mcp": union(
+        round_rect_stroke(5.5, 8, 13, 9, 2.5, 2.2),
+        seg(9.5, 2, 9.5, 8, 2.4),
+        seg(14.5, 2, 14.5, 8, 2.4),
+        seg(12, 17, 12, 22.5, 2.4),
+    ),
+    "trail": union(
+        poly([(3.5, 20), (11, 20), (20, 5)], 2),
+        disc(3.5, 20, 2.7),
+        disc(11, 20, 2.7),
+        disc(15.5, 12.5, 2.7),
+        minus(disc(20, 5, 3.4), disc(20, 5, 1.6)),
+    ),
+    "eye": union(
+        lambda x, y: y <= 12 and abs(math.hypot(x - 12, y - 20.5) - 12.5) <= 1.4,
+        lambda x, y: y >= 12 and abs(math.hypot(x - 12, y - 3.5) - 12.5) <= 1.4,
+        disc(12, 12, 4),
+    ),
+    "bell": union(
+        poly([(6, 17), (6, 11), (7.2, 7), (9.6, 4.8), (12, 4.2), (14.4, 4.8), (16.8, 7), (18, 11), (18, 17)], 2.2),
+        seg(3.5, 17.5, 20.5, 17.5, 2.2),
+        disc(12, 20.8, 2),
+        seg(12, 1.5, 12, 4.2, 2),
+    ),
+    "bell_on": union(
+        fill_poly([(6, 17.5), (6, 11), (7.2, 7), (9.6, 4.8), (12, 4.2), (14.4, 4.8), (16.8, 7), (18, 11), (18, 17.5)]),
+        seg(3.5, 17.5, 20.5, 17.5, 2.2),
+        disc(12, 20.8, 2),
+        seg(12, 1.5, 12, 4.2, 2),
+    ),
+    "snooze": minus(disc(11, 12.5, 9.5), disc(16.5, 8, 8)),
+    "pin": rotate(
+        union(
+            seg(8, 2.5, 16, 2.5, 2.2),
+            poly([(9.5, 2.5), (9.5, 9), (7, 13), (17, 13), (14.5, 9), (14.5, 2.5)], 2.2),
+            seg(12, 13, 12, 22.5, 2.2),
+        ),
+        35,
+    ),
+    "pin_on": rotate(
+        union(
+            seg(8, 2.5, 16, 2.5, 2.2),
+            fill_poly([(8.4, 1.5), (8.4, 9), (5.8, 14), (18.2, 14), (15.6, 9), (15.6, 1.5)]),
+            seg(12, 13, 12, 22.5, 2.2),
+        ),
+        35,
+    ),
+    "rerun": union(
+        minus(ring(12, 13, 8.5, 2.6), lambda x, y: x > 12 and y < 13),
+        fill_poly([(10.5, 0.5), (17.5, 4.5), (10.5, 8.5)]),
+    ),
+    "queue": union(
+        seg(10, 5, 22, 5, 2.4),
+        seg(4, 12, 22, 12, 2.4),
+        seg(4, 19, 22, 19, 2.4),
+        seg(1.5, 5, 5, 5, 2.4),
+        fill_poly([(4.5, 1.2), (8.5, 5), (4.5, 8.8)]),
+    ),
+    "legend": union(
+        box_fill(3, 3, 10.5, 10.5),
+        box_fill(13.5, 3, 21, 10.5),
+        box_fill(3, 13.5, 10.5, 21),
+        rect_stroke(14.5, 14.5, 5.5, 5.5, 2),
+    ),
+    "pr": union(
+        seg(6, 5, 6, 19, 2.4),
+        disc(6, 4.5, 3),
+        disc(6, 19.5, 3),
+        minus(disc(18, 19.5, 3.2), disc(18, 19.5, 1.4)),
+        poly([(18, 16.3), (18, 7.5), (12.5, 7.5)], 2.4),
+        fill_poly([(13.5, 3), (9, 7.5), (13.5, 12)]),
+    ),
+    "files": union(
+        minus(rect_stroke(9, 2, 12, 15, 2.2), box_fill(2, 5, 16, 23)),
+        rect_stroke(3.5, 7, 12, 15, 2.2),
+        seg(6.5, 12, 12.5, 12, 1.8),
+        seg(6.5, 16.5, 12.5, 16.5, 1.8),
+    ),
+    "clock": union(ring(12, 12, 9.8, 2.2), seg(12, 12, 12, 5.5, 2.4), seg(12, 12, 16.5, 14.5, 2.4)),
+    "warn": union(
+        poly([(12, 2.5), (22, 20.5), (2, 20.5), (12, 2.5)], 2.2),
+        seg(12, 9, 12, 14, 2.6),
+        disc(12, 17.3, 1.6),
+    ),
+    "plug": union(
+        seg(1.5, 12, 7, 12, 2.6),
+        lambda x, y: 7 <= x <= 15.5 and 6.5 <= y <= 17.5,
+        seg(15.5, 9, 22, 9, 2.4),
+        seg(15.5, 15, 22, 15, 2.4),
+    ),
+    "folder": poly([(2, 5), (9, 5), (11, 8), (22, 8), (22, 20), (2, 20), (2, 5)], 2.2),
+    "bot": union(
+        round_rect_stroke(3.5, 8, 17, 13, 3, 2.2),
+        disc(9, 14.5, 2),
+        disc(15, 14.5, 2),
+        seg(12, 4, 12, 8, 2),
+        disc(12, 3, 1.8),
+    ),
+    "diff": union(seg(12, 2.5, 12, 12.5, 2.8), seg(7, 7.5, 17, 7.5, 2.8), seg(7, 18.5, 17, 18.5, 2.8)),
+    "accept": union(poly([(4, 5.5), (10.5, 12), (4, 18.5)], 2.6), poly([(12.5, 5.5), (19, 12), (12.5, 18.5)], 2.6)),
 }
 
 # (shape, size in px): only the sizes the screens draw.
@@ -288,6 +423,25 @@ GLYPHS = [
     ("keyboard", 30),  # and the one that shows the keys again
 ] + [(f"digit{d}_", 80) for d in range(10)]
 
+# Folio's sizes (PLAN.md 6.4). The Legend shows every glyph at 36 px.
+STATES = ["wait", "question", "work", "done", "error", "idle"]
+KINDS = ["other", "read", "edit", "run", "search", "web", "agent", "question", "plan", "git", "tests", "mcp"]
+QUIET = ["monitor", "eye", "keyboard", "stop", "bell", "bell_on", "snooze", "rerun", "queue", "send"]
+RAIL = ["back", "plug", "bt", "monitor_off", "pin", "pin_on", "legend", "spark", "bot", "run", "trail"]
+SMALL = ["git", "pr", "files", "clock", "hourglass", "rerun", "warn", "folder", "spark", "bot", "bubble", "diff"]
+SMALL += ["eye", "tests", "plan", "accept", "bolt"]
+FOLIO = (
+    [(n, px) for n in STATES for px in (52, 44, 36, 28)]
+    + [(n, px) for n in KINDS for px in (36, 28, 20)]
+    + [("check", 44), ("check", 20), ("cross", 44), ("cross", 20), ("always", 36)]
+    + [(n, 36) for n in QUIET]
+    + [(n, 28) for n in RAIL]
+    + [(n, 20) for n in SMALL]
+    + [("next", 28)]
+    + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
+)
+GLYPHS += [g for i, g in enumerate(FOLIO) if g not in GLYPHS and g not in FOLIO[:i]]
+
 
 def raster(fn, px):
     k = 24.0 / px
@@ -313,29 +467,46 @@ def pack(rows, px):
     return data
 
 
-def main():
-    print("#pragma once")
-    print()
-    print("#include <cstdint>")
-    print()
-    print("// Generated by scripts/gen_agent_glyphs.py. Do not edit.")
-    print("namespace agentglyph {")
-    print()
-    print("struct Glyph {")
-    print("  uint8_t size;         // square, px")
-    print("  const uint8_t* bits;  // bit 0 = ink, MSB first, rows padded to bytes")
-    print("};")
-    print()
+HEADER = "lib/AgentUi/include/AgentUi/Glyphs.h"
+
+
+def render():
+    out = [
+        "#pragma once",
+        "",
+        "#include <cstdint>",
+        "",
+        "// Generated by scripts/gen_agent_glyphs.py. Do not edit.",
+        "// Masks are inline, so a glyph nobody draws costs no flash and one drawn in many files is kept once.",
+        "namespace agentglyph {",
+        "",
+        "struct Glyph {",
+        "  uint8_t size;         // square, px",
+        "  const uint8_t* bits;  // bit 0 = ink, MSB first, rows padded to bytes",
+        "};",
+        "",
+        "// clang-format off",
+    ]
     for name, px in GLYPHS:
         data = pack(raster(SHAPES[name], px), px)
         ident = f"{name}{px}"
-        print(f"static const uint8_t {ident}_bits[] = {{")
+        out.append(f"inline constexpr uint8_t {ident}_bits[] = {{")
         for i in range(0, len(data), 18):
-            print("    " + ", ".join(f"0x{b:02X}" for b in data[i : i + 18]) + ",")
-        print("};")
-        print(f"static constexpr Glyph {ident} = {{{px}, {ident}_bits}};")
-    print()
-    print("}  // namespace agentglyph")
+            out.append("    " + ", ".join(f"0x{b:02X}" for b in data[i : i + 18]) + ",")
+        out.append("};")
+        out.append(f"inline constexpr Glyph {ident} = {{{px}, {ident}_bits}};")
+    out += ["// clang-format on", "", "}  // namespace agentglyph", ""]
+    return "\n".join(out)
+
+
+def main():
+    text = render()
+    if len(sys.argv) > 1 and sys.argv[1] == "-":
+        sys.stdout.write(text)
+        return
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    with open(os.path.join(root, HEADER), "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+{
+  "name": "AgentUi",
+  "version": "0.1.0",
+  "description": "Folio's look: the glyph set, a small canvas interface, text fitting, formats and the drawing kit. Pure C++, no heap.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include"
+  },
+  "frameworks": "*",
+  "platforms": "*"
+}
