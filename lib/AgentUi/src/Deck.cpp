@@ -27,40 +27,7 @@ void copy(char* dst, const size_t cap, const char* src) {
   agentlink::copyText(dst, cap, src, strlen(src));
 }
 
-uint8_t stepKind(const agentlink::Step step) {
-  switch (step) {
-    case agentlink::Step::Edit:
-      return KIND_EDIT;
-    case agentlink::Step::Run:
-      return KIND_SHELL;
-    case agentlink::Step::Read:
-      return KIND_READ;
-    case agentlink::Step::Search:
-      return KIND_SEARCH;
-    case agentlink::Step::Web:
-      return KIND_WEB;
-    default:
-      return KIND_OTHER;
-  }
-}
-
 bool isJob(const Session& s) { return s.agent == AL_AGENT_SHELL; }
-
-TurnChips chipsOf(const agentlink::TurnFigures& t) {
-  TurnChips c;
-  c.has = t.has;
-  c.tp = t.tp;
-  c.fc = t.fc;
-  c.la = t.la;
-  c.lr = t.lr;
-  c.dur = t.dur;
-  return c;
-}
-
-uint8_t exitOf(const Session& s) {
-  if (s.exit == agentlink::EXIT_NONE || s.exit < 0) return NO_EXIT;
-  return static_cast<uint8_t>(s.exit > 254 ? 254 : s.exit);
-}
 
 // Seconds left in a request's answer window, 0 for none (or none left).
 uint32_t secondsLeft(const Attention& a, const uint32_t nowMs, const uint32_t nowUnix) {
@@ -86,8 +53,8 @@ void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInp
   h.pr = s.pr;
   h.prs = s.prs;
   h.ctx = s.ctx == agentlink::CTX_UNKNOWN ? CTX_NONE : (s.ctx > 100 ? 100 : s.ctx);
-  h.exitCode = exitOf(s);
-  h.turn = chipsOf(s.turn);
+  h.exitCode = exitCodeOf(s);
+  h.turn = turnChipsOf(s.turn);
 
   if (att) {
     h.leftS = secondsLeft(*att, in.nowMs, in.nowUnix);
@@ -152,31 +119,7 @@ void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInp
         copy(h.text, sizeof(h.text), s.sum);
         copy(h.head, sizeof(h.head), s.tool);
       }
-      const agentlink::Graph* g = in.graph;
-      if (g && g->sid == s.sid && g->count > 0) {
-        const int n = g->count < DECK_RIBBON ? g->count : DECK_RIBBON;
-        for (int i = 0; i < n; ++i) {
-          const uint16_t node = g->nodes[g->count - n + i];
-          RibbonCall& c = h.ribbon[i];
-          const uint8_t k = agentlink::graphKind(node);
-          c.kind = k < KIND_COUNT ? k : static_cast<uint8_t>(KIND_OTHER);
-          c.sub = agentlink::graphLane(node) != 0;
-          c.failed = agentlink::graphState(node) == 2;
-          c.running = agentlink::graphState(node) == 0;
-        }
-        h.ribbonCount = static_cast<uint8_t>(n);
-      } else {
-        // The device's own last steps, oldest first.
-        int n = 0;
-        for (int i = static_cast<int>(agentlink::MAX_STEPS) - 1; i >= 0; --i) {
-          if (s.steps[i] == agentlink::Step::None) continue;
-          RibbonCall& c = h.ribbon[n++];
-          c.kind = stepKind(s.steps[i]);
-          c.running = i == 0 && s.ok == agentlink::StepOk::Running;
-          c.failed = i == 0 && s.ok == agentlink::StepOk::Failed;
-        }
-        h.ribbonCount = static_cast<uint8_t>(n);
-      }
+      h.ribbonCount = static_cast<uint8_t>(ribbonFrom(s, in.graph, h.ribbon, DECK_RIBBON));
       break;
     }
     case AL_SESS_STATE_DONE:
@@ -208,8 +151,8 @@ void fillSpine(SpineView& v, const Session& s, const Attention* att, const DeckI
   copy(v.name, sizeof(v.name), s.repo[0] ? s.repo : "?");
   formatAge(v.age, sizeof(v.age), in.nowUnix, s.tst);
   v.ctx = s.ctx == agentlink::CTX_UNKNOWN ? CTX_NONE : (s.ctx > 100 ? 100 : s.ctx);
-  v.exitCode = exitOf(s);
-  v.turn = chipsOf(s.turn);
+  v.exitCode = exitCodeOf(s);
+  v.turn = turnChipsOf(s.turn);
   if (att) {
     v.line = SpineLine::Request;
     if (asks) {
@@ -229,7 +172,7 @@ void fillSpine(SpineView& v, const Session& s, const Attention* att, const DeckI
     case AL_SESS_STATE_WORK:
     case AL_SESS_STATE_START:
       for (size_t i = 0; i < agentlink::MAX_STEPS && v.stepCount < DECK_STEPS; ++i) {
-        if (s.steps[i] != agentlink::Step::None) v.steps[v.stepCount++] = stepKind(s.steps[i]);
+        if (s.steps[i] != agentlink::Step::None) v.steps[v.stepCount++] = stepCallKind(s.steps[i]);
       }
       if (v.stepCount > 0) {
         v.line = SpineLine::Calls;
@@ -525,64 +468,6 @@ void glyphMid(Canvas& c, const ag::Glyph& g, const int x, const Box& row, const 
   c.glyph(g, x, row.y + (row.h - g.size) / 2, ink);
 }
 
-// A small bar: a 2 px track `w` x `h`, filled to `pct`.
-void miniBar(Canvas& c, const Box& box, const int pct) {
-  c.frame(box, W_HAIR);
-  const Box inner = box.inset(W_HAIR);
-  const int fw = inner.w * clampInt(pct, 0, 100) / 100;
-  if (fw > 0) c.fill(Box{inner.x, inner.y, fw, inner.h});
-}
-
-// The context bar and its figure at the right of `row`; returns the width taken.
-int ctxBar(Canvas& c, const Box& row, const uint8_t ctx, const int barW) {
-  if (ctx == CTX_NONE) return 0;
-  char fig[6];
-  snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(ctx));
-  const int fw = c.textWidth(Font::Tiny, fig, strlen(fig));
-  const int x = row.right() - fw;
-  c.text(Font::Tiny, x, row.y + (row.h - lineH(Font::Tiny)) / 2, fig, strlen(fig));
-  const Box bar{x - 6 - barW, row.y + (row.h - 8) / 2, barW, 8};
-  miniBar(c, bar, ctx);
-  return fw + 6 + barW;
-}
-
-// The turn's figures as chips from the left of `row`; returns the x after the last.
-int turnChips(Canvas& c, const Box& row, const TurnChips& t, const Font f) {
-  int x = row.x;
-  char fig[24];
-  const auto chip = [&](const ag::Glyph* g, const char* text) {
-    if (x >= row.right()) return;
-    const int w = chipWidth(c, g, text, f);
-    if (x + w > row.right()) return;
-    drawChip(c, Box{x, row.y, w, row.h}, g, text, f);
-    x += w + 16;
-  };
-  if (t.has & agentlink::TURN_FC) {
-    formatCount(fig, sizeof(fig), t.fc);
-    chip(&ag::files20, fig);
-  }
-  if (t.has & (agentlink::TURN_LA | agentlink::TURN_LR)) {
-    char a[10], r[10];
-    formatCount(a, sizeof(a), t.la);
-    formatCount(r, sizeof(r), t.lr);
-    snprintf(fig, sizeof(fig), "+%s -%s", a, r);
-    chip(nullptr, fig);
-  }
-  if (t.has & agentlink::TURN_TP) {
-    // The tests' mark and the outcome's.
-    if (x + 44 <= row.right()) {
-      glyphMid(c, ag::tests20, x, row);
-      glyphMid(c, t.tp ? ag::check20 : ag::cross20, x + 24, row);
-      x += 44 + 16;
-    }
-  }
-  if (t.has & agentlink::TURN_DUR) {
-    formatDuration(fig, sizeof(fig), t.dur);
-    chip(&ag::hourglass20, fig);
-  }
-  return x;
-}
-
 // Options or replies as pills on one row; "+N" when not all fit.
 void pills(Canvas& c, const Box& row, const char (*texts)[25], const int count, const int more) {
   int x = row.x;
@@ -641,36 +526,15 @@ void drawHeroMeta(Canvas& c, const Box& meta, const HeroView& h) {
   Box row = meta.inset(PAD, 0);
   c.fill(Box{row.x, row.y, row.w, W_HAIR});
   row.cutTop(W_HAIR);
-  const int cw = ctxBar(c, row, h.ctx, 64);
+  const int cw = drawCtxBar(c, row, h.ctx, 64);
   if (cw) row.cutRight(cw + PAD);
-  if (h.model[0]) {
-    const int w = textMid(c, Font::Tiny, row, h.model);
-    row.cutLeft(w + PAD);
-  }
-  if (const ag::Glyph* g = modeGlyph(h.pm)) {
-    glyphMid(c, *g, row.x, row);
-    row.cutLeft(g->size + PAD);
-  }
-  // The pull request first at the right of what is left, so a long branch is what gets cut.
-  if (h.pr > 0) {
-    char fig[12];
-    snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(h.pr));
-    const ag::Glyph* state = h.prs == AL_PR_STATE_APPROVED  ? &ag::check20
-                             : h.prs == AL_PR_STATE_CHANGES ? &ag::cross20
-                                                            : nullptr;
-    const int w = chipWidth(c, &ag::pr20, fig, Font::Label) + (state ? 24 : 0);
-    if (w <= row.w) {
-      const Box b = row.cutRight(w);
-      const int drawn = drawChip(c, Box{b.x, b.y, w, b.h}, &ag::pr20, fig, Font::Label);
-      if (state) glyphMid(c, *state, b.x + drawn + 4, b);
-      row.cutRight(PAD);
-    }
-  }
-  if (h.branch[0] && row.w > 20 + 4 + 24) {
-    glyphMid(c, ag::git20, row.x, row);
-    row.cutLeft(24);
-    textMid(c, Font::Label, row, h.branch, Cut::Middle);
-  }
+  MetaLine m;
+  m.model = h.model;
+  m.pm = h.pm;
+  m.branch = h.branch;
+  m.pr = h.pr;
+  m.prs = h.prs;
+  drawMetaLine(c, row, m);
 }
 
 void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall) {
@@ -729,7 +593,7 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
     }
     case HeroBody::Done: {
       const Box chips = b.cutTop(32);
-      turnChips(c, chips, h.turn, Font::Label);
+      drawTurnChips(c, chips, h.turn, Font::Label);
       b.cutTop(GAP);
       if (!tall) {
         wrapped(c, Font::Body, b, h.text, 3, Wrap::Prose);
@@ -756,7 +620,7 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
         snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(h.exitCode));
         drawChip(c, chips, &ag::cross20, fig, Font::LabelBold);
       } else {
-        turnChips(c, chips, h.turn, Font::Label);
+        drawTurnChips(c, chips, h.turn, Font::Label);
       }
       b.cutTop(GAP);
       wrapped(c, Font::Body, b, h.text, tall ? 6 : 3, Wrap::Prose);
@@ -822,7 +686,7 @@ void drawSpine(Canvas& c, const Box& box, const SpineView& s, const bool live) {
     top.cutRight(PAD);
   }
   textMid(c, Font::LabelBold, top, s.name, Cut::Middle);
-  const int cw = ctxBar(c, line, s.ctx, 48);
+  const int cw = drawCtxBar(c, line, s.ctx, 48);
   if (cw) line.cutRight(cw + PAD);
   switch (s.line) {
     case SpineLine::Request:
@@ -834,7 +698,7 @@ void drawSpine(Canvas& c, const Box& box, const SpineView& s, const bool live) {
       for (int i = 0; i < s.stepCount; ++i) glyphMid(c, kindGlyph<20>(s.steps[i]), line.x + i * 28, line);
       break;
     case SpineLine::Turn:
-      turnChips(c, line, s.turn, Font::Label);
+      drawTurnChips(c, line, s.turn, Font::Label);
       break;
     case SpineLine::Exit: {
       char fig[6];

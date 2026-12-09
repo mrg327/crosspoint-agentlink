@@ -73,19 +73,8 @@ constexpr int DECK_STEPS = 3;        // a spine's last calls
 constexpr int DECK_RAIL_MARKS = 2;   // the desk pin (S8) and the legend mark
 constexpr int DECK_RAIL_PIN = 0;     // marks[] index of the pin's slot
 constexpr int DECK_RAIL_LEGEND = 1;  // marks[] index of the legend mark
-constexpr uint8_t NO_EXIT = 0xFF;    // exitCode: none
-constexpr uint8_t CTX_NONE = 0xFF;   // ctx: unknown
 
 // The turn's figures, as chips.
-struct TurnChips {
-  uint8_t has = 0;  // agentlink::TURN_* bits
-  bool tp = false;
-  uint16_t fc = 0;
-  uint32_t la = 0;
-  uint32_t lr = 0;
-  uint32_t dur = 0;
-};
-
 struct HeroView {
   uint32_t sid = 0;
   Look look = Look::Idle;

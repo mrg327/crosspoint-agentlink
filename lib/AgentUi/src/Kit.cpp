@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AgentUi/Format.h"
 #include "AgentUi/Kinds.h"
 #include "AgentUi/Text.h"
 
@@ -14,6 +15,20 @@ int clampInt(const int v, const int lo, const int hi) { return v < lo ? lo : (v 
 
 void glyphCentred(Canvas& canvas, const agentglyph::Glyph& g, const Box& box, const bool ink = true) {
   canvas.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2, ink);
+}
+
+void glyphMid(Canvas& canvas, const agentglyph::Glyph& g, const int x, const Box& row) {
+  canvas.glyph(g, x, row.y + (row.h - g.size) / 2);
+}
+
+// One line of text at the left of `box`, vertically centred, cut to its width; returns the width.
+int textLeft(Canvas& canvas, const Font font, const Box& box, const char* text, const Cut cut) {
+  if (!text || !*text || box.w <= 0) return 0;
+  char buf[64];
+  const size_t n = fitText(canvas, font, text, strlen(text), box.w, cut, buf, sizeof(buf));
+  if (n == 0) return 0;
+  canvas.text(font, box.x, box.y + (box.h - canvas.lineHeight(font)) / 2, buf, n);
+  return canvas.textWidth(font, buf, n);
 }
 
 // One line of text centred in `box` (cut at the end to its width).
@@ -291,6 +306,51 @@ void drawPips(Canvas& canvas, const Box& box, const Pip* pips, const int count) 
 
 // ---- Ribbon
 
+RibbonCall ribbonCall(const uint16_t node) {
+  RibbonCall c;
+  const uint8_t k = agentlink::graphKind(node);
+  c.kind = k < KIND_COUNT ? k : static_cast<uint8_t>(KIND_OTHER);
+  c.sub = agentlink::graphLane(node) != 0;
+  c.failed = agentlink::graphState(node) == 2;
+  c.running = agentlink::graphState(node) == 0;
+  return c;
+}
+
+uint8_t stepCallKind(const agentlink::Step step) {
+  switch (step) {
+    case agentlink::Step::Edit:
+      return KIND_EDIT;
+    case agentlink::Step::Run:
+      return KIND_SHELL;
+    case agentlink::Step::Read:
+      return KIND_READ;
+    case agentlink::Step::Search:
+      return KIND_SEARCH;
+    case agentlink::Step::Web:
+      return KIND_WEB;
+    default:
+      return KIND_OTHER;
+  }
+}
+
+int ribbonFrom(const agentlink::Session& s, const agentlink::Graph* g, RibbonCall* out, const int cap) {
+  if (g && g->sid == s.sid && g->count > 0) {
+    const int n = g->count < cap ? g->count : cap;
+    for (int i = 0; i < n; ++i) out[i] = ribbonCall(g->nodes[g->count - n + i]);
+    return n;
+  }
+  int n = 0;
+  for (int i = static_cast<int>(agentlink::MAX_STEPS) - 1; i >= 0 && n < cap; --i) {
+    if (s.steps[i] == agentlink::Step::None) continue;
+    RibbonCall& c = out[n++];
+    c = RibbonCall{};
+    c.kind = stepCallKind(s.steps[i]);
+    c.running = i == 0 && s.ok == agentlink::StepOk::Running;
+    c.failed = i == 0 && s.ok == agentlink::StepOk::Failed;
+  }
+  return n;
+}
+
 void drawRibbon(Canvas& canvas, const Box& box, const RibbonCall* calls, const int count) {
   const int ruleY = box.y + 30;
   canvas.fill(Box{box.x, ruleY, box.w, W_HAIR});
@@ -301,18 +361,136 @@ void drawRibbon(Canvas& canvas, const Box& box, const RibbonCall* calls, const i
     const RibbonCall& c = calls[count - 1 - i];
     const agentglyph::Glyph& g = c.sub ? kindGlyph<20>(c.kind) : kindGlyph<28>(c.kind);
     const int gx = x + (RIBBON_STEP - g.size) / 2;
-    // A main call sits on the rule; a sub-agent's is raised above it.
-    const int gy = c.sub ? box.y + 2 : ruleY - g.size / 2;
-    const Box patch{gx - 2, gy - 2, g.size + 4, g.size + 4};
-    if (c.failed) {
-      canvas.roundFill(patch, 4);
-      canvas.glyph(g, gx, gy, false);
-    } else {
-      clearPatch(canvas, patch);
-      canvas.glyph(g, gx, gy);
+    // A main call sits on the rule; a sub-agent's is smaller and its centre 8 px higher.
+    const int cy = c.sub ? ruleY - 8 : ruleY;
+    const int gy = cy - g.size / 2;
+    clearPatch(canvas, Box{gx - 2, gy - 2, g.size + 4, g.size + 4});
+    canvas.glyph(g, gx, gy);
+    // The call still running: a ring around it.
+    if (c.running) {
+      const int r = g.size / 2 + 3;
+      canvas.roundFrame(Box{gx + g.size / 2 - r, cy - r, 2 * r, 2 * r}, r, W_HAIR);
     }
-    // A call still running: a short bar under it.
-    if (c.running) canvas.fill(Box{gx, box.bottom() - W_RULE, g.size, W_RULE});
+    if (c.failed) drawSmallCross(canvas, gx + g.size - SMALL_CROSS / 2, gy - SMALL_CROSS / 2);
+  }
+}
+
+// ---- Marks on a call
+
+void drawSmallCross(Canvas& canvas, const int x, const int y) {
+  canvas.fill(Box{x, y, SMALL_CROSS, SMALL_CROSS}, false);
+  canvas.line(x + 2, y + 2, x + SMALL_CROSS - 3, y + SMALL_CROSS - 3, W_HAIR);
+  canvas.line(x + SMALL_CROSS - 3, y + 2, x + 2, y + SMALL_CROSS - 3, W_HAIR);
+}
+
+void drawDottedRing(Canvas& canvas, const int cx, const int cy, const int r) {
+  // Twelve dots, every 30 degrees (cosines in thousandths).
+  static constexpr int16_t COS[12] = {1000, 866, 500, 0, -500, -866, -1000, -866, -500, 0, 500, 866};
+  for (int i = 0; i < 12; ++i) {
+    const int dx = r * COS[i] / 1000;
+    const int dy = r * COS[(i + 9) % 12] / 1000;
+    canvas.fill(Box{cx + dx - 2, cy + dy - 2, 4, 4});
+  }
+}
+
+// ---- Figures
+
+TurnChips turnChipsOf(const agentlink::TurnFigures& t) {
+  TurnChips c;
+  c.has = t.has;
+  c.tp = t.tp;
+  c.fc = t.fc;
+  c.la = t.la;
+  c.lr = t.lr;
+  c.dur = t.dur;
+  return c;
+}
+
+uint8_t exitCodeOf(const agentlink::Session& s) {
+  if (s.exit == agentlink::EXIT_NONE || s.exit < 0) return NO_EXIT;
+  return static_cast<uint8_t>(s.exit > 254 ? 254 : s.exit);
+}
+
+int drawTurnChips(Canvas& c, const Box& row, const TurnChips& t, const Font f) {
+  int x = row.x;
+  char fig[24];
+  const auto chip = [&](const agentglyph::Glyph* g, const char* text) {
+    if (x >= row.right()) return;
+    const int w = chipWidth(c, g, text, f);
+    if (x + w > row.right()) return;
+    drawChip(c, Box{x, row.y, w, row.h}, g, text, f);
+    x += w + 16;
+  };
+  if (t.has & agentlink::TURN_FC) {
+    formatCount(fig, sizeof(fig), t.fc);
+    chip(&agentglyph::files20, fig);
+  }
+  if (t.has & (agentlink::TURN_LA | agentlink::TURN_LR)) {
+    char a[10], r[10];
+    formatCount(a, sizeof(a), t.la);
+    formatCount(r, sizeof(r), t.lr);
+    snprintf(fig, sizeof(fig), "+%s -%s", a, r);
+    chip(nullptr, fig);
+  }
+  if (t.has & agentlink::TURN_TP) {
+    // The tests' mark and the outcome's.
+    if (x + 44 <= row.right()) {
+      glyphMid(c, agentglyph::tests20, x, row);
+      glyphMid(c, t.tp ? agentglyph::check20 : agentglyph::cross20, x + 24, row);
+      x += 44 + 16;
+    }
+  }
+  if (t.has & agentlink::TURN_DUR) {
+    formatDuration(fig, sizeof(fig), t.dur);
+    chip(&agentglyph::hourglass20, fig);
+  }
+  return x;
+}
+
+int drawCtxBar(Canvas& c, const Box& row, const uint8_t ctx, const int barW) {
+  if (ctx == CTX_NONE) return 0;
+  char fig[6];
+  snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(ctx));
+  const int fw = c.textWidth(Font::Tiny, fig, strlen(fig));
+  const int x = row.right() - fw;
+  c.text(Font::Tiny, x, row.y + (row.h - c.lineHeight(Font::Tiny)) / 2, fig, strlen(fig));
+  const Box bar{x - 6 - barW, row.y + (row.h - 8) / 2, barW, 8};
+  c.frame(bar, W_HAIR);
+  const Box inner = bar.inset(W_HAIR);
+  const int fw2 = inner.w * clampInt(ctx, 0, 100) / 100;
+  if (fw2 > 0) c.fill(Box{inner.x, inner.y, fw2, inner.h});
+  return fw + 6 + barW;
+}
+
+void drawMetaLine(Canvas& c, const Box& meta, const MetaLine& m) {
+  Box row = meta;
+  if (m.model && m.model[0]) {
+    const int w = textLeft(c, Font::Tiny, row, m.model, Cut::End);
+    row.cutLeft(w + PAD);
+  }
+  if (const agentglyph::Glyph* g = modeGlyph(m.pm)) {
+    glyphMid(c, *g, row.x, row);
+    row.cutLeft(g->size + PAD);
+  }
+  // The pull request first at the right of what is left, so a long branch is what gets cut.
+  if (m.pr > 0) {
+    char fig[12];
+    snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(m.pr));
+    const agentglyph::Glyph* state = m.prs == AL_PR_STATE_APPROVED  ? &agentglyph::check20
+                                     : m.prs == AL_PR_STATE_CHANGES ? &agentglyph::cross20
+                                                                    : nullptr;
+    const int w = chipWidth(c, &agentglyph::pr20, fig, Font::Label) + (state ? 24 : 0);
+    if (w <= row.w) {
+      const Box b = row.cutRight(w);
+      const int drawn = drawChip(c, Box{b.x, b.y, w, b.h}, &agentglyph::pr20, fig, Font::Label);
+      if (state) glyphMid(c, *state, b.x + drawn + 4, b);
+      row.cutRight(PAD);
+    }
+  }
+  if (m.branch && m.branch[0] && row.w > 20 + 4 + 24) {
+    glyphMid(c, agentglyph::git20, row.x, row);
+    row.cutLeft(24);
+    textLeft(c, Font::Label, row, m.branch, Cut::Middle);
   }
 }
 
