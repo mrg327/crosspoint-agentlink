@@ -35,8 +35,9 @@ void drawLegendPage(RecordCanvas& canvas, const agentui::Box& area, int page);
 
 struct Scene {
   std::string name;
-  int legendPage;     // -1 for the kit or a Deck / Gauges scene
-  bool deck = false;  // a scene of DeckScenes.h
+  int legendPage;       // -1 for the kit or a Deck / Gauges scene
+  bool deck = false;    // a scene of DeckScenes.h
+  bool review = false;  // a scene of ReviewScenes.h
 };
 std::vector<Scene> all();
 void draw(const Scene& scene, RecordCanvas& canvas);

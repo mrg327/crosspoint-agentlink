@@ -437,7 +437,7 @@ FOLIO = (
     + [(n, 36) for n in QUIET]
     + [(n, 28) for n in RAIL]
     + [(n, 20) for n in SMALL]
-    + [("next", 28)]
+    + [("next", 28), ("diff", 28)]  # next: the banner; diff: Review's rail
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
 )
 GLYPHS += [g for i, g in enumerate(FOLIO) if g not in GLYPHS and g not in FOLIO[:i]]

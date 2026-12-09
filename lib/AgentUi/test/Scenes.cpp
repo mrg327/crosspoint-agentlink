@@ -6,6 +6,7 @@
 #include <AgentUi/Tokens.h>
 
 #include "DeckScenes.h"
+#include "ReviewScenes.h"
 
 using agentui::Box;
 using agentui::ButtonStyle;
@@ -228,11 +229,14 @@ std::vector<Scene> all() {
   const int pages = agentui::legendPages(X4PRO_AREA);
   for (int i = 0; i < pages; ++i) out.push_back({"legend-" + std::to_string(i + 1), i});
   for (const std::string& name : deckSceneNames()) out.push_back({name, -1, true});
+  for (const std::string& name : reviewSceneNames()) out.push_back({name, -1, false, true});
   return out;
 }
 
 void draw(const Scene& scene, RecordCanvas& canvas) {
-  if (scene.deck) {
+  if (scene.review) {
+    if (const auto sc = makeReviewScene(scene.name)) drawReviewScene(*sc, canvas);
+  } else if (scene.deck) {
     const auto sc = makeDeckScene(scene.name);
     if (!sc) return;
     if (scene.name.rfind("gauges", 0) == 0) {
