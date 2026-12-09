@@ -433,6 +433,16 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
                n);
       }
     }
+  } else if (v.holdHint && v.holdText) {
+    // Allow let go too early: its mark and what to do, in place of the page dots.
+    char buf[64];
+    const size_t n = fitText(c, Font::Label, v.holdText, strlen(v.holdText), l.dots.w - 2 * PAD - 20 - GAP, Cut::End,
+                             buf, sizeof(buf));
+    const int w = 20 + GAP + c.textWidth(Font::Label, buf, n);
+    Box row{l.dots.x + (l.dots.w - w) / 2, l.dots.y, w, l.dots.h};
+    glyphIn(c, ag::hold20, row.cutLeft(20));
+    row.cutLeft(GAP);
+    c.text(Font::Label, row.x, row.y + (row.h - lineHeightOf(Font::Label)) / 2, buf, n);
   } else {
     drawPageDots(c, l.dots, v.page, v.pages);
   }

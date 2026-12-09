@@ -44,6 +44,14 @@ uint32_t secondsLeft(const Attention& a, const uint32_t nowMs, const uint32_t no
   return 0;
 }
 
+// The countdown at the steps it repaints for, as formatTimeLeft draws it: 15 s steps in the last
+// minute, then minutes, then hours from a day.
+uint32_t countdownStep(const uint32_t leftS) {
+  if (leftS < 60) return (leftS + 14) / 15;
+  if (leftS < 86400) return 1000 + leftS / 60;
+  return 100000 + leftS / 3600;
+}
+
 size_t firstLine(const char* t) {
   size_t n = 0;
   while (t[n] && t[n] != '\n') ++n;
@@ -1088,6 +1096,13 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
   }
 }
 
+// A hold button let go too early: its mark and what to do.
+void drawHoldHint(Canvas& c, Box row, const char* text) {
+  glyphIn(c, ag::hold20, row.cutLeft(20));
+  row.cutLeft(GAP);
+  textMid(c, Font::Label, row, text);
+}
+
 void drawContext(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (l.context.empty()) return;
   Box row = l.context;
@@ -1100,6 +1115,10 @@ void drawContext(Canvas& c, const FocusLayout& l, const FocusView& v) {
     } else {
       textMid(c, Font::Label, row, v.reason);
     }
+    return;
+  }
+  if (v.holdHint >= 0 && v.holdText) {
+    drawHoldHint(c, row, v.holdText);
     return;
   }
   if (v.variant == FocusVariant::Question || v.variant == FocusVariant::Form) return;
@@ -1494,6 +1513,8 @@ uint32_t urgentHash(const FocusView& v) {
     h.add(v.title);
     h.add(v.question);
     h.add(v.excerpt.textHash);
+    // The time left steps down on its own while the request is open.
+    h.add(countdownStep(v.leftS));
     // The answers and their picks (the Now leaf's buttons follow its state, which is hashed above).
     for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
       const FocusActView& a = v.acts[i];
@@ -1526,7 +1547,7 @@ uint32_t allHash(const FocusView& v) {
   h.byte(static_cast<uint8_t>(v.holdHint));
   h.byte(static_cast<uint8_t>(v.ruleScope | (v.ruleWide ? 0x80 : 0)));
   h.byte(v.waitIndex);
-  h.add(v.leftS);
+  h.add(countdownStep(v.leftS));
   h.add(v.name);
   h.add(v.age);
   h.add(v.summary);

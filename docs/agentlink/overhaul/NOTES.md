@@ -210,6 +210,8 @@ and the Colophon, the default): `CMD:ALINK FUN 0|1|2`, a third row on the Legend
   press, as in Review (PLAN 5 says 1.5 s; clearing it would cost a second repaint).
 - S6: the words "Sent", "Done" and "Hold" are no longer painted: an accepted answer paints nothing,
   a hold let go early paints nothing (no refresh), a refusal is a cross on its button.
+- Since then: the first early release inverts the hold mark and, on a request, says "Hold to
+  confirm" (one repaint). A tap that does nothing read as broken in a user test.
 - S6: on the Now leaf, a request answered on the PC takes the Request tab away and the screen
   stays; on the Request leaf the next waiting request opens, or the screen closes (as before).
 - S6: a review body and a request's full text share the link's one detail buffer: Focus fetches
@@ -533,8 +535,8 @@ content box `CMD:TAP 0.5 0.44`. With a rule: Deny `CMD:TAP 0.734 0.746`, on PC `
    button turns white with a heavy frame (**one refresh**; the X4 Pro has no motor, so this is the
    cue). Lift: `ALINK cmd <id> sent: kind 0`, `ALINK cmd <id> ok`, Focus closes with no paint of its
    own and the page comes back (the book's refresh). Count: banner, leaf, armed, page.
-2. **Let go early.** The same, lift before 1 s (or slide off): no `cmd` line, **no refresh**, the
-   terminal still asks. Hold again to answer.
+2. **Let go early.** The same, lift before 1 s (or slide off): no `cmd` line; the ring inverts and
+   "Hold to confirm" shows under the answers (**one refresh**); the terminal still asks. Hold again to answer.
 3. **Deny and on PC.** Tap Deny: `kind 2`, the request clears and Focus closes (or opens the next
    request) with no repaint of its own. On another request tap on PC: `kind 7`, the terminal shows
    the prompt and comes to the front; Focus stays (the request still waits).
@@ -588,8 +590,8 @@ Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --bu
 ctest --test-dir build/aui` (81 tests, 14 of them S6's: every scene and every approval, options,
 question and form board laid out inside the area with buttons of at least 56 px that do not overlap
 and a content box of at least 6 lines; 10 lines with a note and a rule, 15 without; the view from
-the model; the review's fallback; hits; the urgent hash moving for what is urgent and not for the
-countdown or the age).
+the model; the review's fallback; hits; the urgent hash moving for what is urgent and for each
+countdown step, not for the age).
 
 ### H7. Focus: the Now and Trail leaves (S7)
 
@@ -836,7 +838,9 @@ commit. Watch `ALINK ui <screen> draw=<ms> mode=fast|half` throughout and count 
     a tap opens Gauges. Picture: `deck-nousage`.
 11. **Hold marks and refusals (P1-8, P1-9).** Allow, Send, Stop, Always and grant options carry a
     ring in their corner (one arc: 1 s, two: 1.5 s); Deny, On PC and the eye none. Tap Allow
-    twice: the second time the ring shows inverted (one paint). Force a refusal (hold Allow while
+    once: its ring shows inverted and "Hold to confirm" shows under the answers (in Review, in
+    place of the page dots); one paint. On the Now leaf only the ring inverts. With a request
+    open, the hourglass steps down by itself: each minute, then every 15 s in the last one. Force a refusal (hold Allow while
     the request clears on the PC): the button keeps its check, with a dashed frame and a warning;
     the reason shows as a mark (hourglass: the request is gone) or in readable type.
 12. **Smaller ones.** Review: removed lines are no longer struck (P1-17). Focus: the Now tab keeps
