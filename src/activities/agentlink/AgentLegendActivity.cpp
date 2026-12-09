@@ -72,9 +72,14 @@ constexpr StrId WORDS[] = {
     StrId::STR_AGENTS_TRAIL,
     StrId::STR_SETTINGS_TITLE,
     StrId::STR_PLUGINS,
+    StrId::STR_AGENTS_EXPIRED,
+    StrId::STR_AGENTS_HOLD_HINT,
+    StrId::STR_AGENTS_USAGE_5H,
+    StrId::STR_AGENTS_USAGE_WEEK,
+    StrId::STR_AGENTS_PACE,
 };
 static_assert(sizeof(WORDS) / sizeof(WORDS[0]) == agentui::LEGEND_WORDS, "one word per Legend item");
-static_assert(static_cast<size_t>(W::Plugins) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Plugins");
+static_assert(static_cast<size_t>(W::Pace) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Pace");
 
 agentui::Box toUi(const agentscreens::Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
 agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
@@ -87,6 +92,8 @@ AgentLegendActivity::AgentLegendActivity(GfxRenderer& renderer, MappedInputManag
 void AgentLegendActivity::onEnter() {
   Activity::onEnter();
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = I18n::getInstance().get(WORDS[i]);
+  view.windowLabel[0] = tr(STR_AGENTS_WINDOW_5H);
+  view.windowLabel[1] = tr(STR_AGENTS_WINDOW_WEEK);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Pips)] = tr(STR_AGENTS_PIPS);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Glow)] = tr(STR_AGENTS_GLOW);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Fun)] = tr(STR_AGENTS_BLOT);

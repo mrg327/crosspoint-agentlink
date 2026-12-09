@@ -100,7 +100,8 @@ void buildHomeView(const agentlink::Model* model, const HomeInputs& in, HomeView
     if (s.state == AL_SESS_STATE_ENDED) continue;
     if (!first) first = &s;
     const Attention* att = model->attentionForSession(s.sid);
-    const int t = tallyOf(sessionLook(s.state, att != nullptr, att && att->kind == AL_ATT_KIND_QUESTION));
+    const int t =
+        tallyOf(sessionLook(agentlink::shownState(s), att != nullptr, att && att->kind == AL_ATT_KIND_QUESTION));
     if (t >= 0 && out.tallies[t] < 99) ++out.tallies[t];
   }
   for (size_t i = 0; i < model->attentionCount() && out.ridCount < agentlink::MAX_ATTENTIONS; ++i) {
@@ -152,7 +153,8 @@ uint32_t allHash(const HomeView& v) {
 
 void layoutHome(const Box& area, const HomeView& view, HomeLayout& out) {
   out = HomeLayout{};
-  layoutRail(area, 0, out.rail);
+  // One mark: the Legend, so what each mark means is a tap away from Home (the user test).
+  layoutRail(area, 1, out.rail);
   // Home is where back ends: no back mark, the title starts at the edge.
   out.rail.title = Box{out.rail.rail.x + PAD, out.rail.rail.y, out.rail.title.right() - out.rail.rail.x - PAD, RAIL_H};
   out.rail.back = Box{};
@@ -219,6 +221,7 @@ void layoutHome(const Box& area, const HomeView& view, HomeLayout& out) {
 }
 
 HomeHit hitHome(const HomeLayout& l, const int x, const int y, int* index) {
+  if (l.rail.marks[0].contains(x, y)) return HomeHit::Legend;
   if (l.heroOpens && l.hero.contains(x, y)) return HomeHit::Hero;
   if (l.agents.contains(x, y)) return HomeHit::Deck;
   if (l.current.contains(x, y)) return HomeHit::Book;
@@ -463,6 +466,8 @@ void drawHome(Canvas& c, const HomeLayout& l, const HomeView& v) {
   rail.title = v.host[0] ? v.host : nullptr;
   rail.titleFont = Font::Label;
   rail.battery = v.battery;
+  rail.marks[0] = &ag::legend28;
+  rail.markCount = 1;
   drawRail(c, l.rail, rail);
   if (v.link == HomeLink::Lost) {
     const Box& r = l.rail.rail;

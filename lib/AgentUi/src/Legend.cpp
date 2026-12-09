@@ -70,6 +70,11 @@ constexpr LegendItem ITEMS[] = {
     {&ag::trail36, W::Trail, G::Marks},
     {&ag::gear36, W::Settings, G::Marks},
     {&ag::puzzle36, W::Plugins, G::Marks},
+    {&ag::hourglass36, W::Expired, G::Marks},
+    {&ag::hold36, W::HoldHint, G::Marks},
+    {nullptr, W::Usage5h, G::Marks},
+    {nullptr, W::UsageWeek, G::Marks},
+    {nullptr, W::Pace, G::Marks},
 };
 constexpr size_t ITEM_COUNT = sizeof(ITEMS) / sizeof(ITEMS[0]);
 static_assert(ITEM_COUNT == LEGEND_WORDS, "one Legend item per word");
@@ -236,7 +241,26 @@ void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& vi
     const LegendCell& cell = layout.cells[i];
     const LegendItem& item = ITEMS[cell.item];
     const Box& b = cell.box;
-    canvas.glyph(*item.glyph, b.x + (b.w - item.glyph->size) / 2, b.y + 12);
+    if (item.glyph) {
+      canvas.glyph(*item.glyph, b.x + (b.w - item.glyph->size) / 2, b.y + 12);
+      if (item.word == W::Expired) drawSmallCross(canvas, b.x + b.w / 2 + 10, b.y + 10);
+    } else {
+      // As the dock draws them: the window's label beside a short bar; the pace tick on a bar alone.
+      const Box mark{b.x + PAD, b.y + 12, b.w - 2 * PAD, 36};
+      Box bar = mark;
+      if (item.word != W::Pace) {
+        const char* label = view.windowLabel[item.word == W::Usage5h ? 0 : 1];
+        if (label && *label) {
+          const int lw = canvas.textWidth(Font::LabelBold, label, strlen(label));
+          canvas.text(Font::LabelBold, bar.x, bar.y + (bar.h - LINE_H[static_cast<int>(Font::LabelBold)]) / 2, label,
+                      strlen(label));
+          bar.cutLeft(lw + GAP);
+        }
+      }
+      const BarSpec spec{static_cast<int16_t>(item.word == W::Pace ? 400 : 600),
+                         static_cast<int16_t>(item.word == W::Pace ? 700 : -1), -1};
+      drawBar(canvas, Box{bar.x, bar.y + (bar.h - BAR_BOX_H) / 2, bar.w, BAR_BOX_H}, spec);
+    }
     const char* word = view.words[static_cast<size_t>(item.word)];
     if (!word || !*word) continue;
     char buf[48];

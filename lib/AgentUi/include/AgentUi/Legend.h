@@ -71,6 +71,12 @@ enum class LegendWord : uint8_t {
   Trail,
   Settings,  // Home's dock
   Plugins,   // Home's dock
+  // Drawn, not glyphs (user test: "5h", "wk" and the dock's ticks were unexplained).
+  Expired,    // the struck hourglass: a request ran out of time, the PC asks now
+  HoldHint,   // the hold mark: hold to confirm
+  Usage5h,    // the dock's "5h" and its bar
+  UsageWeek,  // "wk"
+  Pace,       // the bar's tick: where an even pace would be now
   Count,
 };
 constexpr size_t LEGEND_WORDS = static_cast<size_t>(LegendWord::Count);
@@ -78,7 +84,7 @@ constexpr size_t LEGEND_WORDS = static_cast<size_t>(LegendWord::Count);
 enum class LegendGroup : uint8_t { States, Calls, Actions, Marks };
 
 struct LegendItem {
-  const agentglyph::Glyph* glyph;
+  const agentglyph::Glyph* glyph;  // null: drawn (the usage rows' label and bar, the pace tick)
   LegendWord word;
   LegendGroup group;
 };
@@ -107,6 +113,7 @@ struct LegendView {
   const char* words[LEGEND_WORDS] = {};
   uint8_t settings[LEGEND_SETTINGS] = {};          // the current values
   const char* settingWords[LEGEND_SETTINGS] = {};  // "Marks", "Glow", "Blot", "Home"
+  const char* windowLabel[2] = {};                 // "5h", "wk": drawn as the dock draws them
 };
 
 struct LegendCell {

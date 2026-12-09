@@ -573,6 +573,7 @@ FOLIO = (
     + [("monitor", 20), ("plug", 20)]  # a refusal "on the PC", a locked rule; the dock without usage
     + [(n, 36) for n in ("library", "gear", "transfer", "puzzle")]  # Home's dock (HOME.md)
     + [("bt_off", 28), ("home", 28), ("read", 96)]  # Bluetooth off; the Legend's Home row; no book yet
+    + [("spark", 32)]  # the classic Home's Agents line, at its menu's icon size
 )
 # Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
 DROPPED = [("bubble", 20), ("pin_on", 36)]

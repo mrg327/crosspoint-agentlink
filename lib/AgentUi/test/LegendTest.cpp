@@ -57,15 +57,16 @@ TEST(Legend, DrawsInsideTheAreaWithEveryWord) {
     words += c.texts().size();
     LegendLayout l;
     layoutLegend(area, p, l);
-    // Each word sits in its own cell and fits it.
-    size_t t = 0;
+    // A word in a cell fits it (the settings rows sit below the cells).
     for (const auto& op : c.ops()) {
-      if (op.kind != RecordCanvas::Kind::Text || t >= l.cellCount) continue;
-      EXPECT_TRUE(l.cells[t].box.encloses(op.box)) << op.text;
-      ++t;
+      if (op.kind != RecordCanvas::Kind::Text) continue;
+      for (int i = 0; i < l.cellCount; ++i) {
+        if (l.cells[i].box.overlaps(op.box)) EXPECT_TRUE(l.cells[i].box.encloses(op.box)) << op.text;
+      }
     }
   }
-  EXPECT_EQ(words, LEGEND_WORDS + LEGEND_SETTINGS);
+  // Every word, the settings, and the dock's two window labels ("5h", "wk") beside their bars.
+  EXPECT_EQ(words, LEGEND_WORDS + LEGEND_SETTINGS + 2);
 }
 
 // PLAN 7.4: the last page holds the settings (Pulse's two and FUN.md's one), rows a tap changes.

@@ -131,7 +131,7 @@ void drawHome(Canvas& canvas, const HomeLayout& layout, const HomeView& view);
 void drawHomeCoverBlank(Canvas& canvas, const Box& cover);
 
 // What a tap at (x, y) opens. `index`: the recent book or the dock mark.
-enum class HomeHit : uint8_t { None, Deck, Hero, Book, Recent, Dock };
+enum class HomeHit : uint8_t { None, Deck, Hero, Book, Recent, Dock, Legend };
 HomeHit hitHome(const HomeLayout& layout, int x, int y, int* index = nullptr);
 
 // What the repaint gate compares. Urgent, stricter than the Deck's: which requests wait, the hero

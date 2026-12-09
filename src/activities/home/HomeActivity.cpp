@@ -613,7 +613,7 @@ void HomeActivity::render(RenderLock&&) {
     snprintf(agentsLabel, sizeof(agentsLabel), "%s", tr(STR_AGENTS));
   }
   menuItems.push_back(agentsLabel);
-  menuIcons.push_back(Usb);
+  menuIcons.push_back(Agents);
 #endif
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {

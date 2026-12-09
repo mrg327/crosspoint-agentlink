@@ -18,6 +18,7 @@
 
 #include "AgentCanvas.h"
 #include "AgentDetailActivity.h"
+#include "AgentLegendActivity.h"
 #include "AgentsActivity.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -212,6 +213,15 @@ void AgentHomeActivity::loop() {
     case agentui::HomeHit::Dock:
       openDock(index);
       return;
+    case agentui::HomeHit::Legend: {
+      auto legend = makeUniqueNoThrow<AgentLegendActivity>(renderer, mappedInput);
+      if (!legend) {
+        LOG_ERR("ALINK", "OOM: legend screen (%u bytes)", static_cast<unsigned>(sizeof(AgentLegendActivity)));
+        return;
+      }
+      startActivityForResult(std::move(legend), [this](const ActivityResult&) { returned(); });
+      return;
+    }
     case agentui::HomeHit::None:
       // A touch elsewhere brings the agents up to date, when something moved.
       build();

@@ -20,13 +20,18 @@ namespace ag = agentglyph;
 namespace scenes {
 
 const char* const LEGEND_EN[agentui::LEGEND_WORDS] = {
-    "Needs you",    "Asks",   "Working",   "Done",      "Failed",     "Idle",    "Run",         "Edit",
-    "Read",         "Search", "Web",       "Sub-agent", "Plan",       "Git",     "Tests",       "MCP",
-    "Other",        "Allow",  "Deny",      "Always",    "Open on PC", "Review",  "Type",        "Send",
-    "Stop",         "Notify", "Notify on", "Snooze",    "Run again",  "Queued",  "Library",     "File Transfer",
-    "Back",         "USB",    "Bluetooth", "PC lost",   "Desk",       "Legend",  "Claude Code", "Other agent",
-    "Pull request", "Files",  "Clock",     "Time left", "Warning",    "Project", "Message",     "Diff",
-    "Accept edits", "Auto",   "Trail",     "Settings",  "Plugins",
+    "Needs you",    "Asks",          "Working", "Done",         "Failed",
+    "Idle",         "Run",           "Edit",    "Read",         "Search",
+    "Web",          "Sub-agent",     "Plan",    "Git",          "Tests",
+    "MCP",          "Other",         "Allow",   "Deny",         "Always",
+    "Open on PC",   "Review",        "Type",    "Send",         "Stop",
+    "Notify",       "Notify on",     "Snooze",  "Run again",    "Queued",
+    "Library",      "File Transfer", "Back",    "USB",          "Bluetooth",
+    "PC lost",      "Desk",          "Legend",  "Claude Code",  "Other agent",
+    "Pull request", "Files",         "Clock",   "Time left",    "Warning",
+    "Project",      "Message",       "Diff",    "Accept edits", "Auto",
+    "Trail",        "Settings",      "Plugins", "Expired",      "Hold to confirm",
+    "5-hour use",   "Week's use",    "Pace",
 };
 
 namespace {
@@ -226,6 +231,8 @@ void drawLegendPage(RecordCanvas& canvas, const Box& area, const int page) {
   view.page = layout.page;
   view.battery = 3;
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = LEGEND_EN[i];
+  view.windowLabel[0] = "5h";
+  view.windowLabel[1] = "wk";
   // The settings as they come: marks on, the glow for requests.
   view.settings[0] = 1;
   view.settings[1] = 1;

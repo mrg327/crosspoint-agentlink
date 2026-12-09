@@ -147,7 +147,8 @@ enum UIIcon {
   Hotspot,
   Bookmark,
   Usb,
-  Blocks
+  Blocks,
+  Agents  // the agents' spark (AgentLink builds)
 };
 
 // Default theme implementation (Classic Theme)
