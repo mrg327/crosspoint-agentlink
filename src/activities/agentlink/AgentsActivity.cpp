@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "AgentDetailActivity.h"
+#include "AgentLegendActivity.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "fontIds.h"
@@ -150,6 +151,11 @@ void AgentsActivity::loop() {
   }
 
   int x = 0, y = 0;
+  // The PC glyph at the header's right opens the Legend (until the Deck's rail has its own mark).
+  if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(x, y) && legendBox.contains(x, y)) {
+    openLegend();
+    return;
+  }
   if (live && mappedInput.hasTouch() && mappedInput.wasScreenTapped(x, y)) {
     for (int slot = 0; slot < PER_PAGE; ++slot) {
       const int i = page * PER_PAGE + slot;
@@ -178,11 +184,28 @@ void AgentsActivity::open(const int index) {
   });
 }
 
+void AgentsActivity::openLegend() {
+  auto legend = makeUniqueNoThrow<AgentLegendActivity>(renderer, mappedInput);
+  if (!legend) {
+    LOG_ERR("ALINK", "OOM: legend screen (%u bytes)", static_cast<unsigned>(sizeof(AgentLegendActivity)));
+    return;
+  }
+  startActivityForResult(std::move(legend), [this](const ActivityResult&) {
+    {
+      RenderLock lock(*this);
+      scan(true);
+    }
+    gate.show(wantUrgent, wantAll, millis());
+  });
+}
+
 void AgentsActivity::render(RenderLock&&) {
   renderer.clearScreen();
   backBox =
       agentscreens::drawHeader(renderer, tr(STR_AGENTS), live ? &agentglyph::monitor28 : &agentglyph::monitor_off28);
   const Box area = agentscreens::screenArea(renderer);
+  // The PC glyph's touch box (drawHeader puts the 28 px glyph 16 px from the right edge).
+  legendBox = Box{area.x + area.w - 16 - 28 - 14, area.y, 56, agentscreens::HEADER_H};
 
   if (tileCount == 0) {
     // No sessions: a PC with a check. No link yet: the PC crossed out, and one line.

@@ -1,0 +1,130 @@
+#if defined(CROSSPOINT_AGENTLINK)
+#include "AgentLegendActivity.h"
+
+#include <Arduino.h>
+#include <GfxRenderer.h>
+#include <HalPowerManager.h>
+#include <I18n.h>
+
+#include <algorithm>
+
+#include "AgentCanvas.h"
+#include "AgentScreens.h"
+#include "MappedInputManager.h"
+
+namespace {
+
+using W = agentui::LegendWord;
+
+// The Legend's words, in the order of agentui::LegendWord.
+constexpr StrId WORDS[] = {
+    StrId::STR_AGENTS_NEEDS_YOU,
+    StrId::STR_AGENTS_ASKS,
+    StrId::STR_AGENTS_WORKING,
+    StrId::STR_AGENTS_DONE,
+    StrId::STR_AGENTS_FAILED,
+    StrId::STR_AGENTS_IDLE,
+    StrId::STR_AGENTS_RUN,
+    StrId::STR_AGENTS_EDIT,
+    StrId::STR_AGENTS_READ,
+    StrId::STR_SEARCH,
+    StrId::STR_AGENTS_WEB,
+    StrId::STR_AGENTS_SUB_AGENT,
+    StrId::STR_AGENTS_PLAN,
+    StrId::STR_AGENTS_GIT,
+    StrId::STR_AGENTS_TESTS,
+    StrId::STR_AGENTS_MCP,
+    StrId::STR_AGENTS_OTHER,
+    StrId::STR_AGENTS_APPROVE,
+    StrId::STR_AGENTS_DENY,
+    StrId::STR_AGENTS_ALWAYS,
+    StrId::STR_AGENTS_OPEN_ON_PC,
+    StrId::STR_AGENTS_REVIEW,
+    StrId::STR_AGENTS_TYPE,
+    StrId::STR_AGENTS_SEND_SHORT,
+    StrId::STR_AGENTS_STOP,
+    StrId::STR_AGENTS_NOTIFY,
+    StrId::STR_AGENTS_NOTIFY_ON,
+    StrId::STR_AGENTS_SNOOZE,
+    StrId::STR_AGENTS_RUN_AGAIN,
+    StrId::STR_AGENTS_QUEUED,
+    StrId::STR_AGENTS_BACK,
+    StrId::STR_AGENTS_USB,
+    StrId::STR_BLUETOOTH,
+    StrId::STR_AGENTS_PC_LOST,
+    StrId::STR_AGENTS_DESK,
+    StrId::STR_AGENTS_LEGEND,
+    StrId::STR_AGENTS_CLAUDE,
+    StrId::STR_AGENTS_OTHER_AGENT,
+    StrId::STR_AGENTS_PULL_REQUEST,
+    StrId::STR_AGENTS_FILES,
+    StrId::STR_CLOCK,
+    StrId::STR_AGENTS_TIME_LEFT,
+    StrId::STR_AGENTS_WARNING,
+    StrId::STR_AGENTS_PROJECT,
+    StrId::STR_AGENTS_MESSAGE,
+    StrId::STR_AGENTS_DIFF,
+    StrId::STR_AGENTS_ACCEPT_EDITS,
+    StrId::STR_AGENTS_AUTO,
+    StrId::STR_AGENTS_TRAIL,
+};
+static_assert(sizeof(WORDS) / sizeof(WORDS[0]) == agentui::LEGEND_WORDS, "one word per Legend item");
+static_assert(static_cast<size_t>(W::Trail) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Trail");
+
+agentui::Box toUi(const agentscreens::Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
+agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
+
+}  // namespace
+
+AgentLegendActivity::AgentLegendActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+    : Activity("AgentLegend", renderer, mappedInput) {}
+
+void AgentLegendActivity::onEnter() {
+  Activity::onEnter();
+  for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = I18n::getInstance().get(WORDS[i]);
+  show(0);
+}
+
+void AgentLegendActivity::show(const int page) {
+  {
+    RenderLock lock(*this);
+    agentui::layoutLegend(toUi(agentscreens::screenArea(renderer)), page, layout);
+    view.page = layout.page;
+  }
+  requestUpdate();
+}
+
+void AgentLegendActivity::loop() {
+  if (agentscreens::wentBack(mappedInput, fromUi(layout.rail.back))) {
+    finish();
+    return;
+  }
+  int step = 0;
+  if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+      mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+    step = 1;
+  } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+             mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+    step = -1;
+  } else if (mappedInput.hasTouch()) {
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Left) step = 1;
+    if (swipe == MappedInputManager::SwipeDir::Down || swipe == MappedInputManager::SwipeDir::Right) step = -1;
+  }
+  if (step != 0) {
+    const int next = std::clamp(static_cast<int>(layout.page) + step, 0, static_cast<int>(layout.pages) - 1);
+    if (next != layout.page) show(next);
+  }
+}
+
+void AgentLegendActivity::render(RenderLock&&) {
+  const uint32_t started = millis();
+  renderer.clearScreen();
+  // Quarters, as the old header draws them.
+  view.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  GfxCanvas canvas(renderer);
+  agentui::drawLegend(canvas, layout, view);
+  agentscreens::present(renderer, "legend", started, !opened);
+  opened = true;
+}
+#endif

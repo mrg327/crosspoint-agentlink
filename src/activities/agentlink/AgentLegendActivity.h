@@ -1,0 +1,28 @@
+#pragma once
+
+#if defined(CROSSPOINT_AGENTLINK)
+#include <AgentUi/Legend.h>
+
+#include "activities/Activity.h"
+
+// The Legend (docs/agentlink/overhaul/PLAN.md 7.4): every glyph the agent screens use, three
+// across, each over its one word, drawn by lib/AgentUi. The side keys (and a swipe) page it; Back,
+// the back mark or the left-edge swipe leave. It never repaints by itself: one paint on open and
+// one per page turn, through the agent screens' shared refresh cadence.
+class AgentLegendActivity final : public Activity {
+ public:
+  AgentLegendActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+
+  void onEnter() override;
+  void loop() override;
+  void render(RenderLock&&) override;
+
+ private:
+  // Lays out `page` and asks for a repaint; call outside the render lock.
+  void show(int page);
+
+  agentui::LegendLayout layout;
+  agentui::LegendView view;
+  bool opened = false;  // the first paint is drawn
+};
+#endif

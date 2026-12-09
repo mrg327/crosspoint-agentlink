@@ -51,6 +51,7 @@ class AgentsActivity final : public Activity {
   // Stores the current content and asks for a repaint; call outside the render lock.
   void show();
   void open(int index);
+  void openLegend();
   agentscreens::Box tileBox(int slot) const;
   int pages() const { return tileCount > 0 ? (tileCount + PER_PAGE - 1) / PER_PAGE : 1; }
 
@@ -66,5 +67,6 @@ class AgentsActivity final : public Activity {
   bool live = false;
   int page = 0;
   agentscreens::Box backBox;
+  agentscreens::Box legendBox;
 };
 #endif
