@@ -437,16 +437,19 @@ void describe(char* out, const size_t cap) {
 }
 
 namespace {
-// One line per session for CMD:ALINK DUMP; texts as the model keeps them (cut, never quoted).
+// One line per session for CMD:ALINK DUMP; names as the model keeps them (cut, never quoted). The
+// user's and the agent's own words (qd, note) show as their length only, as core's trace shows them
+// <private>: a serial log is easy to paste somewhere.
 void dumpSession(const agentlink::Session& s) {
   const auto& t = s.turn;
   logSerial.printf(
       "ALINK dump s sid=%u st=%u ag=%u repo=%s br=%s mdl=%s pm=%u ctx=%u pr=%u prs=%u snz=%u ntf=%d n=%u ok=%u "
-      "rp=%u eta=%u exit=%d qd=%s turn=%02x fc=%u la=%u lr=%u tp=%d dur=%u lm=%u\n",
+      "rp=%u eta=%u exit=%d qd=%u turn=%02x fc=%u la=%u lr=%u tp=%d dur=%u lm=%u\n",
       static_cast<unsigned>(s.sid), s.state, s.agent, s.repo, s.br, s.mdl, s.pm, s.ctx, static_cast<unsigned>(s.pr),
       s.prs, static_cast<unsigned>(s.snz), s.ntf ? 1 : 0, s.n, static_cast<unsigned>(s.ok), s.rpCount,
-      static_cast<unsigned>(s.eta), s.exit, s.qd, t.has, t.fc, static_cast<unsigned>(t.la), static_cast<unsigned>(t.lr),
-      t.tp ? 1 : 0, static_cast<unsigned>(t.dur), static_cast<unsigned>(s.lm));
+      static_cast<unsigned>(s.eta), s.exit, static_cast<unsigned>(strlen(s.qd)), t.has, t.fc,
+      static_cast<unsigned>(t.la), static_cast<unsigned>(t.lr), t.tp ? 1 : 0, static_cast<unsigned>(t.dur),
+      static_cast<unsigned>(s.lm));
 }
 
 void dump(const agentlink::Link& l) {
@@ -462,10 +465,10 @@ void dump(const agentlink::Link& l) {
   for (size_t i = 0; i < m.sessionCount(); ++i) dumpSession(m.session(i));
   for (size_t i = 0; i < m.attentionCount(); ++i) {
     const agentlink::Attention& a = m.attention(i);
-    logSerial.printf("ALINK dump r rid=%u sid=%u kind=%u rv=%u rl=%u la=%u lr=%u len=%u note=%s\n",
+    logSerial.printf("ALINK dump r rid=%u sid=%u kind=%u rv=%u rl=%u la=%u lr=%u len=%u note=%u\n",
                      static_cast<unsigned>(a.rid), static_cast<unsigned>(a.sid), a.kind, a.rv,
                      static_cast<unsigned>(a.rl), static_cast<unsigned>(a.addN), static_cast<unsigned>(a.delN),
-                     static_cast<unsigned>(a.textLen), a.note);
+                     static_cast<unsigned>(a.textLen), static_cast<unsigned>(strlen(a.note)));
   }
   const agentlink::Usage& u = l.usage();
   logSerial.printf("ALINK dump usage at=%u age=%us has=%02x h5=%u h5r=%u h5o=%u wk=%u wkr=%u wko=%u\n",

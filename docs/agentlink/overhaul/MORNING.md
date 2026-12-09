@@ -190,7 +190,8 @@ with an open pull request is ideal), and the reader on the USB cable with a seri
    - one `ALINK dump s sid=… st=… ag=… repo=… br=<branch> mdl=<model> pm=<0-5> ctx=<0-100, 255
      unknown> pr=<number> prs=<0-4> …` line per session: check `br`, `mdl`, `pm` (1 for plan mode)
      and `ctx` against the agent's own status line;
-   - one `ALINK dump r rid=… rv=… rl=… la=… lr=… note=…` line per waiting request;
+   - one `ALINK dump r rid=… rv=… rl=… la=… lr=… note=<bytes>` line per waiting request
+     (`qd` and `note` are lengths only: they are the user's and the agent's own words);
    - `ALINK dump usage at=<unix> age=<s> has=<bits> h5=… h5r=… h5o=… wk=… wkr=… wko=…`: `h5` and
      `wk` are the 5-hour and weekly percentages the PC's status line shows (`has=00` and zeros
      until the daemon has read them once, after a Claude Code status line ran);
@@ -199,7 +200,7 @@ with an open pull request is ideal), and the reader on the USB cable with a seri
 4. Nothing on the reader asks for a graph yet (S7's Trail leaf will). Until then the graph line
    stays at `sid=0`; the end-to-end run and the host tests cover the fetch.
 5. Ask an agent for an edit: `CMD:ALINK DUMP` shows the request with `rv=1`, `rl=<bytes>`, `la` and
-   `lr` its line counts and `note=` empty or the call's description. The request card is the old
+   `lr` its line counts and `note=` 0 or the length of the call's description. The request card is the old
    one and acts as before; approve or deny it as usual.
 6. The old screens: Home > Agents shows the tiles as before (now up to 12 sessions over pages),
    a request opens the old request screen, the banner over a book comes and goes as before,
