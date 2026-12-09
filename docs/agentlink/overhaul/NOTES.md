@@ -20,6 +20,7 @@ The install, flash and rollback steps are in [MORNING.md](MORNING.md) §5 and §
 | S6 Focus: Request | done (builds and passes its host tests) | `1a19ef19`, `b63ddad9`, `96ac688a`, `3532c09a`, `d7d2b641` |
 | S7 Focus: Now, Trail | done (builds and passes its host tests) | `2523b59f`, `fd7d9b02`, `d6642a9c`, `8f08d35d`, `5d05d1c5`, `eabc16c6` |
 | S8 Pulse, Desk, wrap-up | done (builds and passes its host tests) | `48009aa3`, `4cb94d04`, `970c344b`, `7c4f07e3`, `38db5e95` and the docs commit |
+| The fun: Blot, the Colophon | done (builds and passes its host tests) | `7838f515`, `d6f37fcb` and the docs commit; design [FUN.md](FUN.md) |
 
 **S1.** `lib/AgentUi`: `Box`, `Canvas`, `Tokens`, `Text` (`fitText`, `wrapText`), `Format`,
 `Kinds`, `Kit` (rail, battery, card, four buttons with their armed state, bar, chip, pill, page
@@ -154,6 +155,18 @@ asked for again when its call count moved, at most every 30 s. Wrap-up: 17 glyph
 left the generator's list (no flash change: unused inline masks were never linked); `glow28` is new.
 MVP.md points at Folio and its done-banner test is in the new look.
 
+**The fun** ([FUN.md](FUN.md)). Two features outside the plan, neither of which paints by itself.
+Blot, a drop of ink with five faces (`agentui::Mood`, `moodOf`), sleeps on the quiet Deck where the
+PC's mark was. The Colophon is the sleep screen when the reader is put down outside a book: a
+24-hour dial with a spoke for each hour a turn finished in, the day's counts and figures, the last
+seven days and the run, with Blot in the hub in the mood of that moment. `lib/AgentUi` gained
+`Colophon.h` (Blot, the day's ledger as pure functions, the page's view, layout and draw); the
+reader `src/agentlink/AgentDay.*` (the ledger counted in `agentlinksvc::tick()` at most every 2 s,
+stored in NVS `alink` / `day` on the way to sleep when it changed, drawn by `SleepActivity` in
+place of the sleep screen with the same two refreshes). One setting, `fun` (0 off, 1 Blot, 2 Blot
+and the Colophon, the default): `CMD:ALINK FUN 0|1|2`, a third row on the Legend's last page;
+`CMD:ALINK DAY` prints the ledger. No protocol change.
+
 ## 3. Not built, and known gaps
 
 - S1 (done in S8): the Legend's last page holds the two Pulse settings rows.
@@ -252,8 +265,10 @@ MVP.md points at Folio and its done-banner test is in the new look.
 | after S8 (`38db5e95`) | 117 796 (+80) | 5 556 226 (+7 076) |
 | final, clean build (`d5386aee`) | 117 796 (+0) | 5 556 234 (+8) |
 
-Folio as a whole: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
-slot), under the plan's limit of 5 636 534 B.
+| the fun (FUN.md) | 117 940 (+144) | 5 567 738 (+11 504) |
+
+Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
+slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
@@ -716,7 +731,71 @@ cancelled; silent under alert 2, in quiet hours and with glow 0. `DeckTest`: the
 only. `LegendTest`: the settings rows on the last page.) `ctest --test-dir build/al` (144 tests;
 S8's: a request's `hush`, the cosmetic floor of `RepaintGate`).
 
+### H9. Blot and the Colophon (the fun)
+
+Design and refresh budgets: [FUN.md](FUN.md). Pictures: `preview/colophon-*.png`,
+`preview/deck-blot.png`, `preview/legend-3.png`. Watch the serial log throughout: **no step here
+may add a refresh**; count the `ALINK ui` lines and the sleep path's paints.
+
+1. **The switch.** `CMD:ALINK STATUS` ends `fun 2`. Legend, last page: a third row, Blot's mark and
+   "Blot", three values (cross, Blot, Blot with the dial), the third inverted. Tap the row
+   (`CMD:TAP 0.5 0.796`): `ALINK fun 0`, the cross inverted, **one fast refresh**; twice more:
+   `fun 1`, `fun 2`. The rows above still work (`0.5 0.616`, `0.5 0.706`). `CMD:ALINK FUN 3`
+   answers `ALINK_ERR`.
+2. **Blot on the quiet Deck.** Linked, no agent sessions (close them, or link to a PC with none):
+   Home > Agents shows Blot asleep in the middle, the rail and the dock as before, **one fast
+   refresh**. Leave it five minutes: no `deck repaint`. `CMD:ALINK FUN 0`, leave and open the Deck
+   again: the PC-with-a-check mark is back.
+3. **The ledger.** `CMD:ALINK FUN 2`. With the reader linked, let an agent finish two turns in one
+   hour, and in the next hour one more and one that fails. Within 2 s of each:
+   `ALINK day <n>: done <d> failed <f> run <r>`. `CMD:ALINK DAY` prints `done=3 failed=1`, in
+   `hours=` (24 bytes from midnight, local; low nibble finished, high nibble failed) `02` for the
+   first hour and `11` for the second, and `files=`, `added=`, `removed=`, `secs=` that are the
+   Deck's chips for those turns added up. Leave it
+   linked ten minutes with the finished sessions sitting there: no further `ALINK day` line (a
+   finish counts once).
+4. **The Colophon.** From Home or the Deck (not a book), press the power button to sleep. The log:
+   the sleep popup, then `ALINK ui colophon draw=<ms> done 3 failed 1 run 1 mood <m>`. The panel:
+   one pass to white, then the page, **no more flashes than the default sleep screen makes** (compare
+   with `FUN 0`). Check against [colophon-day](preview/colophon-day.png): spokes at the right hours
+   (noon at the top, midnight at the bottom, morning on the left), the two-turn hour longer, the
+   failed hour's spoke ending in a ring, a bead at the current time, Blot in the hub, the counts
+   and chips under the dial, the last day of the week row filled over its rule. No large black
+   area, no ghost of the screen before.
+5. **Blot's mood.** Sleep with a request waiting: Blot is wide-eyed with a "!". With an agent at
+   work: thinking dots. With only finished agents: smiling. With one failed and nothing waiting:
+   the frown. With no PC in reach (walk away, wake, sleep again): asleep, and the page still shows
+   the day.
+6. **Waking.** Wake the reader: Home paints with a half refresh and no trace of the dial stays (if
+   one does, that is `needsWakeRefresh` in `main.cpp`, which the fun does not touch). The link
+   comes back; `CMD:ALINK DAY` still shows the day (it was stored: one NVS write per sleep, and only
+   when the ledger changed).
+7. **When it must not show.** Sleep from inside a book: the book's usual sleep screen (cover or
+   your setting), not the Colophon. Set the sleep screen to Blank, then to Quick Resume, then to a
+   transparent mode, and sleep from Home each time: each keeps its own screen. `CMD:ALINK FUN 1`
+   and sleep from Home: the usual sleep screen. On a morning before any turn finished and with no
+   agents running: the usual sleep screen.
+8. **A new day and the run.** The next day, after one finished turn, sleep from Home: yesterday's
+   spokes are gone, the week row has two filled days at the right and "2" beside them.
+   `CMD:ALINK DAY` shows `days=00000003 run=2`.
+9. **Power.** `CMD:BATT CLEAR`, an hour linked on the cell with agents working, then
+   `CMD:BATT LOG`: no more `hi` or `on` time per hour than the same hour with `FUN 0` (the ledger
+   scan runs on passes the loop makes anyway; nothing here holds the CPU or the panel).
+10. **Everything else.** A book opens, turns pages, sleeps to its cover and wakes; the banner, the
+    pips, the keyboard, `agentlink ota` and `agentlink power` behave as in H1 to H8.
+
+Without a device: `ctest --test-dir build/aui` (127 tests; the fun's 18 in `ColophonTest.cpp`:
+Blot's mood for every mix of states; a finish counted once, in its local hour, across midnight
+and time zones; figures that arrive late; a session that sits finished through forty other
+finishes; the day rolling over; the run through a day off, a late-seen finish and more than 32
+days; a clock that goes back; when the page is due; every scene inside its zones with nothing
+filled larger than a spoke's cap; Blot on the quiet Deck only with the fun on. `LegendTest`: three
+settings rows.)
+
 ## 7. If something looks wrong
+
+- `CMD:ALINK FUN 0`: no Blot and no Colophon; the sleep screen and the quiet Deck are as before
+  (`FUN 1` keeps Blot only). Kept in NVS (`fun`); the day's ledger (`day`) stays and is ignored.
 
 - `agentscreens::OPEN_CLEAN` (above): a half refresh on every Folio screen's first paint.
 - `CMD:ALINK GLOW 0`: no frontlight pulses (kept in NVS; `GLOW 1` requests, `GLOW 2` requests and
@@ -725,4 +804,4 @@ S8's: a request's `hush`, the cosmetic floor of `RepaintGate`).
 - `CMD:ALINK DESK 0`: Desk mode off; the Deck sleeps and repaints as on the cell.
 - Back to the build before Folio: `git checkout 4fa968bc && pio run -e agentlink-x4pro -t upload`
   (and core's `main` for the daemon; a 0.29 reader works against the 0.30 daemon too). The NVS keys
-  `pips`, `glow` and `desk` stay behind in namespace `alink`; the old build ignores them.
+  `pips`, `glow`, `desk`, `fun` and `day` stay behind in namespace `alink`; the old build ignores them.

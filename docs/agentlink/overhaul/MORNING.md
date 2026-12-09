@@ -15,6 +15,7 @@ The overnight overhaul of the AgentLink screens ([PLAN.md](PLAN.md)). Built and 
 | **Pulse** (over a book) | New banner looks, pips in the page corner (tap: open that request), frontlight glow on a request (and on a finish with the bell or glow 2). [pulse-pips](preview/pulse-pips.png), [pulse-request](preview/pulse-request.png) |
 | **Desk mode** (pin on the Deck rail, USB host only) | Stays awake on the cable, rebuilds every 30 s, cosmetic repaints at most once a minute. [deck-desk](preview/deck-desk.png) |
 | **Legend** (mark on the Deck rail) | Every glyph on 3 pages; the last holds the pips and glow switches. [legend-1](preview/legend-1.png) |
+| **The fun** ([FUN.md](FUN.md)) | **Blot**, a drop of ink with five faces, sleeps on the quiet Deck. **The Colophon**: sleep the reader outside a book and the sleep screen is the day in agents (a 24-hour dial of finished turns, the day's figures, the week and the run). No refresh of their own, no protocol change. [colophon-day](preview/colophon-day.png), [deck-blot](preview/deck-blot.png) |
 | **Daemon, proto 0.30** | Review bodies for Edit / MultiEdit / Write (line diff) and plans, with the agent's note; `cmd review`. Older readers and the watch get exactly what they got before. Core `docs/design/REVIEW.md`. |
 | Untouched | Books, BLE and USB link code, OTA, drain log, pairing, keyboard. |
 
@@ -24,7 +25,7 @@ Serial console: `CMD:TAP fx fy`, `CMD:SWIPE ms x1 y1 x2 y2`, `CMD:SCREENSHOT`, `
 Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 
 - [ ] Book still opens, turns pages, sleeps and wakes as before.
-- [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0`. `agentlink trace` shows `proto [0,30]`.
+- [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0 fun 2`. `agentlink trace` shows `proto [0,30]`.
 - [ ] Deck: Home > Agents, **one fast refresh**. 5 min of agent work, nothing urgent: no repaint. (H4)
 - [ ] A request: hero frames it within 3 s, one paint. Answer on PC: one more paint. (H4)
 - [ ] Hero tap opens Focus on Request: diff lines and note show; Deny `0.734 0.746` works; Allow hold. (H6)
@@ -37,6 +38,7 @@ Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 - [ ] In a book: request banner after 2 s, light pulses and goes back to your brightness; swipe it away, pip stays; corner `0.92 0.05` opens it. (H8)
 - [ ] Light off mid-pulse, then sleep: light comes back at your level, not the pulse's. (H8 step 4)
 - [ ] Desk pin `0.72 0.046` on USB: fills, stays awake; off the cable it sleeps as before. (H8)
+- [ ] After a few finished turns, sleep from Home or the Deck: the Colophon, with no more flashes than the usual sleep screen; wake: no ghost. From a book: the book's own sleep screen. Legend row `0.5 0.796` or `CMD:ALINK FUN 0|1|2` switches it. (H9)
 - [ ] Unplug USB with BLE paired: link moves to BLE. `agentlink power` still lists spans.
 - [ ] No ghosting after an hour of use; count full refreshes in the log.
 
@@ -50,8 +52,9 @@ Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 - The long press on the pips' corner (open Deck) was not built: it would fight the page's word lookup.
 - The pips' white patch can cover a few pixels of text on a page that starts very high.
 - Core `scripts/check commits` fails on one old commit from main (`12f4a36`), not from tonight.
+- The Colophon counts what the reader saw finish, not the daemon's books: a turn that came and went while it slept can be missing (FUN.md 3).
 - Static RAM +104 B; the link is one 30 KB allocation (was 21 KB); Review takes 8.3 KB while open.
-- If a screen flashes too much: `agentscreens::OPEN_CLEAN`; `CMD:ALINK GLOW 0`, `PIPS 0`, `DESK 0` turn the new extras off.
+- If a screen flashes too much: `agentscreens::OPEN_CLEAN`; `CMD:ALINK GLOW 0`, `PIPS 0`, `DESK 0`, `FUN 0` turn the new extras off.
 
 ## 4. Checks and size
 
@@ -66,6 +69,7 @@ Final, clean build of `exp/overhaul`:
 | Firmware host suite `test/` (books, drain log, NimBLE bond store …) | 1460 / 1460 |
 | clang-format 21 on every changed C++ file | clean (one test file reformatted) |
 | `usb_e2e.py`: reader link on a pty against the 0.30 daemon | 19 / 19 PASS (approve, deny, detail, review, pings) |
+| With the fun (FUN.md), on top of the rows above | `pio run`: RAM 117 940 B (+144), flash 5 567 738 B (85.0%, +11 504); `firmware.bin` 5 573 120 B, 980 480 B free. `pio check`: no defects. `build/aui` 127 / 127, `build/al` 144 / 144, `test/` 1478 / 1478. clang-format 21 clean |
 | Core `scripts/check --changed` | every area passes but `commits` (old `12f4a36`) |
 | Core `scripts/check daemon protocol` | PASS (cargo tests, device / USB / OTA e2e) |
 | Core `lint_rust.py` | 574 findings, baseline 574 |
@@ -118,7 +122,7 @@ git -C <core checkout> switch --detach e3eb39e && cd <core checkout>/daemon && c
 ```
 
 A 0.29 reader works with the 0.30 daemon, and a 0.30 reader with the 0.29 daemon (no review
-bodies). The NVS keys `pips`, `glow`, `desk` stay in namespace `alink`; the old build ignores them.
+bodies). The NVS keys `pips`, `glow`, `desk`, `fun`, `day` stay in namespace `alink`; the old build ignores them.
 
 ## 8. Commits
 
@@ -132,7 +136,8 @@ S5 Review `5820041a` `f0bb7d61` `c8a0e898` `e8ee32df` `bbb224ab` `a4614763`;
 S6 Focus Request `1a19ef19` `b63ddad9` `96ac688a` `3532c09a` `d7d2b641`;
 S7 Focus Now, Trail `2523b59f` `fd7d9b02` `d6642a9c` `8f08d35d` `5d05d1c5` `eabc16c6`;
 S8 Pulse, Desk `48009aa3` `4cb94d04` `970c344b` `7c4f07e3` `38db5e95` `436ed6d9` `d5386aee`;
-wrap-up: the commit that adds this sheet (`git log -1 origin/exp/overhaul`).
+wrap-up: the commit that adds this sheet;
+the fun `7838f515` `d6f37fcb` and its docs commit (`git log -1 origin/exp/overhaul`).
 
 Core `claude/exp-overhaul`, on `e3eb39e`: `3cd221e` `1fecc09` `8bfc4c7` `252f7a2` (protocol 0.30,
 issue 20261209-d672), `6940b44` `20243d9` (drawable review text, issue 20261209-bac0).
