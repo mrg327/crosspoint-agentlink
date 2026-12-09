@@ -103,13 +103,13 @@ class Device:
 
 
 def parse(lines: list[str]) -> dict[str, list[dict[str, str]]]:
-    """`KIND k=v k=v ... text=rest` lines into {KIND: [fields]}; `text=` and `title=` keep spaces."""
+    """`KIND k=v k=v ... text=rest` lines into {KIND: [fields]}; `text=`, `title=`, `msg=` and `body=` keep spaces."""
     out: dict[str, list[dict[str, str]]] = {}
     for line in lines:
         kind, _, rest = line.partition(" ")
         fields: dict[str, str] = {}
         tail = None
-        for key in ("title=", "msg="):
+        for key in ("title=", "msg=", "body="):
             at = rest.find(key)
             if at >= 0:
                 tail = rest[at:]
@@ -224,6 +224,40 @@ def main() -> int:
         sent = dev.command(f"deny {att2['rid']}") if att2 else 0
         check("deny is sent", sent != 0)
         check("the hook receives deny", decision(asked) == "deny")
+
+        # A review body (proto 0.30): an edit's diff, fetched with cmd review and compared with what the
+        # hook sent.
+        rep = dev.wait(lambda r: "linked" in r["STATE"][0], 2)
+        minor = int(rep["STATE"][0].get("minor", "0")) if rep else 0
+        asked = hook(
+            "PermissionRequest",
+            {
+                "tool_name": "Edit",
+                "tool_input": {"file_path": "src/a.rs", "old_string": "let a = 1;", "new_string": "let a = 2;\nlet b = 3;"},
+                "permission_mode": "default",
+            },
+        )
+        rep = dev.wait(lambda r: attention(r) is not None and attention(r).get("rv", "0") != "0", 10)
+        att3 = attention(rep) if rep else None
+        if minor >= 30:
+            check("an edit request carries rv 1 with its counts", att3 is not None and att3["rv"] == "1"
+                  and att3["la"] == "2" and att3["lr"] == "1")
+            rid3 = att3["rid"] if att3 else "0"
+            dev.command(f"review {rid3}")
+            rep = dev.wait(lambda r: "REVIEW" in r, 10)
+            body = rep["REVIEW"][0].get("body", "").replace("\\n", "\n") if rep else ""
+            want = "src/a.rs\n@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n"
+            check("cmd review fetches the diff the hook sent", body == want)
+            if body != want:
+                print("     got", repr(body))
+            check("its length is rl", att3 is not None and len(body.encode()) == int(att3["rl"]))
+            dev.command(f"deny {rid3}")
+        else:
+            print(f"SKIP review body: the daemon speaks 0.{minor}")
+            atts = rep.get("ATTENTION") if rep else None
+            if atts:
+                dev.command(f"deny {atts[0]['rid']}")
+        decision(asked)
 
         # Liveness: the daemon pings every 5 s and the device answers; it stays linked past 12 s.
         time.sleep(13)

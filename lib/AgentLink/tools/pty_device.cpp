@@ -63,11 +63,25 @@ void report(const Link& link) {
   }
   for (size_t i = 0; i < m.attentionCount(); ++i) {
     const Attention& a = m.attention(i);
-    printf("ATTENTION rid=%u sid=%u kind=%u acts=%u len=%u title=%s text=%s\n", a.rid, a.sid, a.kind, a.acts, a.textLen,
-           a.title, a.text);
+    printf("ATTENTION rid=%u sid=%u kind=%u acts=%u len=%u rv=%u rl=%u la=%u lr=%u title=%s text=%s\n", a.rid, a.sid,
+           a.kind, a.acts, a.textLen, a.rv, a.rl, a.addN, a.delN, a.title, a.text);
   }
   const Detail& d = link.detail();
-  if (d.rid) printf("DETAIL rid=%u len=%u total=%u done=%d failed=%d\n", d.rid, d.len, d.total, d.done, d.failed);
+  if (d.rid) {
+    printf("DETAIL rid=%u rv=%u len=%u total=%u done=%d failed=%d\n", d.rid, d.rv, d.len, d.total, d.done, d.failed);
+    // A finished review body, its line breaks as \n, for the end-to-end run to compare.
+    if (d.rv && d.done) {
+      printf("REVIEW body=");
+      for (uint32_t i = 0; i < d.len; ++i) {
+        if (d.text[i] == '\n') {
+          printf("\\n");
+        } else {
+          putchar(d.text[i]);
+        }
+      }
+      printf("\n");
+    }
+  }
   const CmdOutcome& o = link.lastOutcome();
   if (o.id) printf("RESULT re=%u ok=%d err=%u msg=%s\n", o.id, o.ok, o.err, o.msg);
   printf("END\n");
@@ -147,6 +161,8 @@ int main() {
         id = link.reply(a, static_cast<uint8_t>(b), h);
       } else if (sscanf(cmd, "detail %u", &a) == 1) {
         id = link.fetchDetail(a);
+      } else if (sscanf(cmd, "review %u", &a) == 1) {
+        id = link.fetchReview(a);
       } else if (sscanf(cmd, "focus %u %u", &a, &b) == 2) {
         id = link.focus(a, b);
       } else if (strcmp(cmd, "quit") == 0) {
