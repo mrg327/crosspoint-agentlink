@@ -71,6 +71,7 @@ Final, clean build of `exp/overhaul`:
 | clang-format 21 on every changed C++ file | clean (one test file reformatted) |
 | `usb_e2e.py`: reader link on a pty against the 0.30 daemon | 19 / 19 PASS (approve, deny, detail, review, pings) |
 | With the fun (FUN.md), on top of the rows above | `pio run`: RAM 117 940 B (+144), flash 5 567 738 B (85.0%, +11 504); `firmware.bin` 5 573 120 B, 980 480 B free. `pio check`: no defects. `build/aui` 127 / 127, `build/al` 144 / 144, `test/` 1478 / 1478. clang-format 21 clean |
+| With the audit fixes (AUDIT.md, NOTES H10) | `pio run`: RAM 117 964 B (36.0%), flash 5 573 094 B (85.0%); `firmware.bin` 5 578 464 B, 975 136 B free. `pio check`: no defects. `build/aui` 135 / 135, `build/al` 148 / 148, `test/` 1490 / 1490. clang-format 21 clean |
 | Core `scripts/check --changed` | every area passes but `commits` (old `12f4a36`) |
 | Core `scripts/check daemon protocol` | PASS (cargo tests, device / USB / OTA e2e) |
 | Core `lint_rust.py` | 574 findings, baseline 574 |
