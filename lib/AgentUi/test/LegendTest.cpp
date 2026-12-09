@@ -65,7 +65,43 @@ TEST(Legend, DrawsInsideTheAreaWithEveryWord) {
       ++t;
     }
   }
-  EXPECT_EQ(words, LEGEND_WORDS);
+  EXPECT_EQ(words, LEGEND_WORDS + LEGEND_SETTINGS);
+}
+
+// PLAN 7.4: the last page holds the two Pulse settings, rows a tap changes.
+TEST(Legend, SettingsOnTheLastPage) {
+  const Box area = scenes::X4PRO_AREA;
+  const int pages = legendPages(area);
+  for (int p = 0; p < pages; ++p) {
+    LegendLayout l;
+    layoutLegend(area, p, l);
+    EXPECT_EQ(l.hasSettings, p == pages - 1);
+    if (!l.hasSettings) {
+      EXPECT_EQ(hitLegendSetting(l, l.grid.x + 50, l.grid.bottom() - 10), -1);
+      continue;
+    }
+    for (int i = 0; i < LEGEND_SETTINGS; ++i) {
+      const Box& row = l.settings[i];
+      EXPECT_TRUE(area.encloses(row));
+      EXPECT_GE(row.h, TOUCH_MIN);
+      EXPECT_FALSE(row.overlaps(l.dots));
+      for (int c = 0; c < l.cellCount; ++c) EXPECT_FALSE(row.overlaps(l.cells[c].box));
+      EXPECT_EQ(hitLegendSetting(l, row.x + 10, row.y + row.h / 2), i);
+    }
+    EXPECT_FALSE(l.settings[0].overlaps(l.settings[1]));
+    // The current value is drawn inverted, once per row.
+    RecordCanvas c;
+    scenes::drawLegendPage(c, area, p);
+    EXPECT_TRUE(c.inside(area));
+    int filled = 0;
+    for (const auto& op : c.ops()) {
+      if (op.kind == RecordCanvas::Kind::RoundFill &&
+          (l.settings[0].encloses(op.box) || l.settings[1].encloses(op.box))) {
+        ++filled;
+      }
+    }
+    EXPECT_GE(filled, 2);  // the two current values (the sample needs-you pip is one more)
+  }
 }
 
 TEST(Legend, GroupsStartNewRows) {

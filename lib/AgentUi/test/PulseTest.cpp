@@ -1,0 +1,472 @@
+#include <AgentUi/Kinds.h>
+#include <AgentUi/Pulse.h>
+#include <gtest/gtest.h>
+
+#include "DeckScenes.h"
+#include "PulseScenes.h"
+#include "RecordCanvas.h"
+#include "Scenes.h"
+
+using agentlink::Attention;
+using agentlink::Model;
+using agentlink::Session;
+using namespace agentui;
+
+namespace {
+
+PulseInputs live() {
+  PulseInputs in;
+  in.linked = true;
+  in.nowMs = scenes::NOW_MS;
+  in.nowUnix = scenes::NOW;
+  return in;
+}
+
+PulseView build(const Model& m, PulseMemory& mem, const PulseInputs& in = live()) {
+  PulseView v;
+  buildPulseView(&m, in, mem, v);
+  return v;
+}
+
+Attention& request(Model& m, const uint32_t rid, const uint32_t sid, const uint32_t ageMs) {
+  Attention& a = scenes::addRequest(m, rid, sid, AL_ATT_KIND_APPROVAL);
+  a.arrivedMs = scenes::NOW_MS - ageMs;
+  return a;
+}
+
+// A light as lib/hal's HalFrontlight behaves: brightness stored, applied only while lit.
+class FakeLight final : public GlowLight {
+ public:
+  bool present() const override { return here; }
+  bool isOn() const override { return lit; }
+  uint8_t brightness() const override { return stored; }
+  void setBrightness(const uint8_t p) override {
+    stored = p;
+    if (lit) shown = p;
+  }
+  void setOn(const bool on) override {
+    lit = on;
+    shown = on ? stored : 0;
+  }
+  bool here = true;
+  bool lit = false;
+  uint8_t stored = 40;
+  uint8_t shown = 0;  // what the LEDs show
+};
+
+}  // namespace
+
+// ---- The marks
+
+TEST(Pulse, MarkForEveryState) {
+  Session s;
+  Pip p;
+  s.state = AL_SESS_STATE_START;
+  ASSERT_TRUE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::Working);
+  s.state = AL_SESS_STATE_WORK;
+  ASSERT_TRUE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::Working);
+  s.state = AL_SESS_STATE_INPUT;
+  ASSERT_TRUE(pipOf(s, true, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::NeedsYou);
+  s.state = AL_SESS_STATE_IDLE;
+  EXPECT_FALSE(pipOf(s, false, scenes::NOW, p));
+  s.state = AL_SESS_STATE_ENDED;
+  EXPECT_FALSE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_FALSE(pipOf(s, true, scenes::NOW, p));
+
+  // Done and failed: a mark until seen.
+  s.state = AL_SESS_STATE_DONE;
+  s.seen = false;
+  ASSERT_TRUE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::Finished);
+  s.seen = true;
+  EXPECT_FALSE(pipOf(s, false, scenes::NOW, p));
+  s.state = AL_SESS_STATE_ERROR;
+  s.seen = false;
+  ASSERT_TRUE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::Failed);
+  s.seen = true;
+  EXPECT_FALSE(pipOf(s, false, scenes::NOW, p));
+
+  // Snoozed: nothing until the snooze ends, a request included.
+  s.state = AL_SESS_STATE_WORK;
+  s.snz = scenes::NOW + 60;
+  EXPECT_FALSE(pipOf(s, false, scenes::NOW, p));
+  EXPECT_FALSE(pipOf(s, true, scenes::NOW, p));
+  s.snz = scenes::NOW - 1;
+  EXPECT_TRUE(pipOf(s, true, scenes::NOW, p));
+  EXPECT_EQ(p, Pip::NeedsYou);
+}
+
+TEST(Pulse, PipsInDeckOrderWithAPlus) {
+  Model m;
+  PulseMemory mem;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_WORK, 30);
+  scenes::addSession(m, 2, "firmware", AL_SESS_STATE_IDLE, 30);
+  Session& f = scenes::addSession(m, 3, "infra", AL_SESS_STATE_ERROR, 60);
+  f.seen = false;
+  scenes::addSession(m, 4, "notes", AL_SESS_STATE_INPUT, 10);
+  request(m, 104, 4, 500).hush = true;  // not due yet, hushed: still a mark
+  PulseView v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::None);
+  ASSERT_EQ(v.pipCount, 3);
+  EXPECT_EQ(v.pips[0], Pip::NeedsYou);  // the rightmost: Deck order puts a request first
+  EXPECT_EQ(v.pips[1], Pip::Failed);
+  EXPECT_EQ(v.pips[2], Pip::Working);
+  EXPECT_EQ(v.pipRid, 104u);
+  EXPECT_EQ(v.pipSid, 4u);
+
+  // Seven agents with marks: the sixth turns into a plus.
+  for (uint32_t sid = 10; sid < 14; ++sid) scenes::addSession(m, sid, "api", AL_SESS_STATE_WORK, sid);
+  v = build(m, mem);
+  ASSERT_EQ(v.pipCount, MAX_PIPS);
+  EXPECT_EQ(v.pips[MAX_PIPS - 1], Pip::More);
+  // Exactly six: no plus.
+  m.removeSession(13);
+  v = build(m, mem);
+  ASSERT_EQ(v.pipCount, MAX_PIPS);
+  EXPECT_EQ(v.pips[MAX_PIPS - 1], Pip::Working);
+
+  // The setting off, or no link: none.
+  PulseInputs off = live();
+  off.pips = false;
+  EXPECT_EQ(build(m, mem, off).pipCount, 0);
+  PulseInputs lost = live();
+  lost.linked = false;
+  EXPECT_EQ(build(m, mem, lost).pipCount, 0);
+}
+
+TEST(Pulse, NoPipsUnderABanner) {
+  Model m;
+  PulseMemory mem;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  scenes::addSession(m, 2, "firmware", AL_SESS_STATE_WORK, 5);
+  request(m, 101, 1, 3000);
+  const PulseView v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::Request);
+  EXPECT_EQ(v.pipCount, 0);
+  // Swiped away: the filled mark stays and a tap on it opens the request.
+  mem.dismiss(101);
+  const PulseView after = build(m, mem);
+  EXPECT_EQ(after.kind, BannerKind::None);
+  ASSERT_EQ(after.pipCount, 2);
+  EXPECT_EQ(after.pips[0], Pip::NeedsYou);
+  EXPECT_EQ(after.pipRid, 101u);
+  EXPECT_NE(bannerHash(v), bannerHash(after));
+  EXPECT_NE(pipsHash(v), pipsHash(after));
+}
+
+// ---- When a request is due
+
+TEST(Pulse, RequestDueAfterTwoSeconds) {
+  Model m;
+  PulseMemory mem;
+  Session& s = scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  Attention& a = request(m, 101, 1, 1999);
+  EXPECT_FALSE(requestDue(a, &s, scenes::NOW_MS, scenes::NOW));
+  EXPECT_EQ(build(m, mem).kind, BannerKind::None);
+  a.arrivedMs = scenes::NOW_MS - PULSE_DELAY_MS;
+  EXPECT_TRUE(requestDue(a, &s, scenes::NOW_MS, scenes::NOW));
+  PulseView v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::Request);
+  EXPECT_EQ(v.rid, 101u);
+  EXPECT_EQ(v.sid, 1u);
+  EXPECT_STREQ(v.name, "webapp");
+  EXPECT_EQ(v.more, 0);
+
+  // Hushed: the user is at its terminal.
+  a.hush = true;
+  EXPECT_FALSE(requestDue(a, &s, scenes::NOW_MS, scenes::NOW));
+  EXPECT_EQ(build(m, mem).kind, BannerKind::None);
+  a.hush = false;
+  // Snoozed.
+  s.snz = scenes::NOW + 1800;
+  EXPECT_FALSE(requestDue(a, &s, scenes::NOW_MS, scenes::NOW));
+  EXPECT_EQ(build(m, mem).kind, BannerKind::None);
+  s.snz = 0;
+  // Dismissed: no banner, the mark only.
+  mem.dismiss(101);
+  v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::None);
+  EXPECT_EQ(v.pipRid, 101u);
+  // Gone: the dismissal is forgotten.
+  m.clearAttention(101);
+  build(m, mem);
+  EXPECT_FALSE(mem.isDismissed(101));
+}
+
+TEST(Pulse, RequestBeforeFinishAndTheCount) {
+  Model m;
+  PulseMemory mem;
+  Session& d = scenes::addSession(m, 3, "infra", AL_SESS_STATE_DONE, 5);
+  d.finished = 1;
+  d.seen = false;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  scenes::addSession(m, 2, "notes", AL_SESS_STATE_INPUT, 5);
+  request(m, 101, 1, 3000);
+  scenes::addRequest(m, 102, 2, AL_ATT_KIND_QUESTION).arrivedMs = scenes::NOW_MS - 2500;
+  PulseView v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::Request);
+  EXPECT_EQ(v.rid, 101u);
+  EXPECT_EQ(v.more, 1);
+  mem.dismiss(101);
+  v = build(m, mem);
+  EXPECT_EQ(v.rid, 102u);
+  EXPECT_EQ(v.ask, KIND_ASK);
+  mem.dismiss(102);
+  v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::Done);
+  EXPECT_EQ(v.sid, 3u);
+}
+
+TEST(Pulse, FinishWantedRules) {
+  Model m;
+  PulseMemory mem;
+  Session& s = scenes::addSession(m, 3, "infra", AL_SESS_STATE_DONE, 5);
+  EXPECT_FALSE(finishWanted(s, mem, scenes::NOW));  // first seen finished: no finish watched
+  s.finished = 2;
+  s.seen = false;
+  EXPECT_TRUE(finishWanted(s, mem, scenes::NOW));
+  s.hush = true;
+  EXPECT_FALSE(finishWanted(s, mem, scenes::NOW));
+  s.hush = false;
+  s.seen = true;
+  EXPECT_FALSE(finishWanted(s, mem, scenes::NOW));
+  s.seen = false;
+  s.snz = scenes::NOW + 10;
+  EXPECT_FALSE(finishWanted(s, mem, scenes::NOW));
+  s.snz = 0;
+  mem.hideDone(2);
+  EXPECT_FALSE(finishWanted(s, mem, scenes::NOW));
+  EXPECT_EQ(build(m, mem).kind, BannerKind::None);
+  // The most recent finish takes the banner; an error has its own look.
+  mem = PulseMemory{};
+  Session& e = scenes::addSession(m, 4, "notes", AL_SESS_STATE_ERROR, 5);
+  e.finished = 3;
+  e.seen = false;
+  const PulseView v = build(m, mem);
+  EXPECT_EQ(v.kind, BannerKind::Error);
+  EXPECT_EQ(v.sid, 4u);
+}
+
+// ---- Drawing
+
+TEST(Pulse, ScenesDrawInsideTheirBoxes) {
+  for (const std::string& name : scenes::pulseSceneNames()) {
+    SCOPED_TRACE(name);
+    auto sc = scenes::makePulseScene(name);
+    ASSERT_NE(sc, nullptr);
+    RecordCanvas page;
+    PulseView v;
+    scenes::drawPulseScene(*sc, page, &v);
+    RecordCanvas c;
+    drawPulse(c, scenes::X4PRO_AREA, v);
+    ASSERT_FALSE(c.ops().empty());
+    if (v.kind != BannerKind::None) {
+      EXPECT_TRUE(c.inside(bannerBox(scenes::X4PRO_AREA)));
+      // No title text: the name only, and the count.
+      for (const std::string& t : c.texts()) EXPECT_TRUE(t == v.name || t[0] == '+' || t[0] == '-' || isdigit(t[0]));
+    } else {
+      EXPECT_TRUE(c.inside(pipsBox(scenes::X4PRO_AREA, v.pipCount).inset(-PIPS_PATCH)));
+      EXPECT_TRUE(c.texts().empty());
+      const Box corner = pipsCorner(scenes::X4PRO_AREA, v.pipCount);
+      EXPECT_GE(corner.w, TOUCH_MIN);
+      EXPECT_GE(corner.h, TOUCH_MIN);
+      EXPECT_TRUE(corner.encloses(pipsBox(scenes::X4PRO_AREA, v.pipCount)));
+    }
+  }
+  EXPECT_EQ(bannerBox(scenes::X4PRO_AREA).h, BANNER_H);
+}
+
+TEST(Pulse, RequestLooks) {
+  auto one = scenes::makePulseScene("pulse-request");
+  auto more = scenes::makePulseScene("pulse-request-more");
+  RecordCanvas c1, c2;
+  PulseView v1, v2;
+  scenes::drawPulseScene(*one, c1, &v1);
+  scenes::drawPulseScene(*more, c2, &v2);
+  EXPECT_EQ(v1.more, 0);
+  EXPECT_EQ(v2.more, 2);
+  EXPECT_EQ(v1.ask, KIND_SHELL);
+  bool pill = false;
+  for (const std::string& t : c2.texts()) pill = pill || t == "+2";
+  EXPECT_TRUE(pill);
+}
+
+// ---- Glow
+
+TEST(Glow, RequestPulsesTwiceWithTheLightOn) {
+  FakeLight light;
+  light.lit = true;
+  light.stored = 40;
+  light.shown = 40;
+  GlowPulse g;
+  g.start(GlowPattern::Request, light, 0);
+  EXPECT_EQ(light.shown, 75);
+  g.tick(light, 100);
+  EXPECT_EQ(light.shown, 75);
+  g.tick(light, 150);
+  EXPECT_EQ(light.shown, 40);
+  g.tick(light, 300);
+  EXPECT_EQ(light.shown, 75);
+  g.tick(light, 450);
+  EXPECT_EQ(light.shown, 40);
+  EXPECT_FALSE(g.active());
+  EXPECT_TRUE(light.lit);
+  EXPECT_EQ(light.stored, 40);
+
+  // Above 60 a pulse lowers it.
+  light.setBrightness(80);
+  g.start(GlowPattern::Finish, light, 1000);
+  EXPECT_EQ(light.shown, 45);
+  g.tick(light, 1299);
+  EXPECT_EQ(light.shown, 45);
+  g.tick(light, 1300);
+  EXPECT_EQ(light.shown, 80);
+  EXPECT_FALSE(g.active());
+}
+
+TEST(Glow, DarkLightLitAndPutOut) {
+  FakeLight light;
+  light.stored = 70;
+  GlowPulse g;
+  g.start(GlowPattern::Tick, light, 0);
+  EXPECT_TRUE(light.lit);
+  EXPECT_EQ(light.shown, GLOW_DARK);
+  g.tick(light, 79);
+  EXPECT_TRUE(light.lit);
+  g.tick(light, 80);
+  EXPECT_FALSE(light.lit);
+  EXPECT_EQ(light.shown, 0);
+  EXPECT_EQ(light.stored, 70);  // the stored brightness is back
+  EXPECT_FALSE(g.active());
+}
+
+TEST(Glow, UserChangeStopsAndRestoresNothing) {
+  FakeLight light;
+  light.lit = true;
+  light.stored = 30;
+  light.shown = 30;
+  GlowPulse g;
+  g.start(GlowPattern::Request, light, 0);
+  light.setBrightness(90);  // the user moves the slider mid-pulse
+  g.tick(light, 150);
+  EXPECT_FALSE(g.active());
+  EXPECT_EQ(light.shown, 90);
+  EXPECT_EQ(g.interrupted(), 1u);
+  // A dark light lit by a pulse, then switched on by the user at its own brightness: stays.
+  FakeLight dark;
+  dark.stored = 50;
+  g.start(GlowPattern::Request, dark, 1000);
+  dark.setBrightness(50);
+  g.tick(dark, 1150);
+  EXPECT_FALSE(g.active());
+  EXPECT_TRUE(dark.lit);
+  EXPECT_EQ(dark.shown, 50);
+  // Switched off by the user mid-pulse: off, and the stored brightness is not the pulse's.
+  FakeLight off;
+  off.stored = 50;
+  g.start(GlowPattern::Finish, off, 2000);
+  off.setOn(false);
+  g.tick(off, 2010);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(off.lit);
+  EXPECT_EQ(off.stored, 50);
+}
+
+TEST(Glow, NoLightNoPulseAndOneAtATime) {
+  FakeLight none;
+  none.here = false;
+  GlowPulse g;
+  g.start(GlowPattern::Request, none, 0);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(none.lit);
+  // A tick asked for during a pulse runs after it.
+  FakeLight light;
+  g.start(GlowPattern::Finish, light, 0);
+  g.start(GlowPattern::Tick, light, 10);
+  g.tick(light, 300);
+  EXPECT_TRUE(g.active());
+  EXPECT_TRUE(light.lit);
+  g.tick(light, 380);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(light.lit);
+  // Cancelled on the way to sleep: put back.
+  g.start(GlowPattern::Request, light, 1000);
+  g.cancel(light);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(light.lit);
+  EXPECT_EQ(light.stored, 40);
+}
+
+TEST(Glow, WatchAsksOncePerRequestAndFinish) {
+  Model m;
+  GlowWatch w;
+  GlowInputs in;
+  in.linked = true;
+  in.nowMs = scenes::NOW_MS;
+  in.nowUnix = scenes::NOW;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  Attention& a = request(m, 101, 1, 1000);
+  EXPECT_EQ(w.update(&m, in), GlowPattern::None);  // not due yet
+  a.arrivedMs = scenes::NOW_MS - 2000;
+  EXPECT_EQ(w.update(&m, in), GlowPattern::Request);
+  EXPECT_EQ(w.update(&m, in), GlowPattern::None);  // once
+  // Hushed or snoozed: never.
+  request(m, 102, 1, 5000).hush = true;
+  EXPECT_EQ(w.update(&m, in), GlowPattern::None);
+
+  // A finish: only with glow 2, or when it was armed to notify.
+  Session& d = scenes::addSession(m, 3, "infra", AL_SESS_STATE_DONE, 5);
+  d.finished = 1;
+  d.seen = false;
+  EXPECT_EQ(w.update(&m, in), GlowPattern::None);
+  d.finished = 2;
+  d.ntf = true;
+  EXPECT_EQ(w.update(&m, in), GlowPattern::Finish);
+  d.ntf = false;
+  d.finished = 3;
+  in.mode = GLOW_ALL;
+  EXPECT_EQ(w.update(&m, in), GlowPattern::Finish);
+  EXPECT_EQ(w.update(&m, in), GlowPattern::None);
+}
+
+TEST(Glow, SilentUnderAlertSilentQuietHoursAndOff) {
+  for (int k = 0; k < 3; ++k) {
+    SCOPED_TRACE(k);
+    Model m;
+    GlowWatch w;
+    GlowInputs in;
+    in.linked = true;
+    in.mode = GLOW_ALL;
+    in.nowMs = scenes::NOW_MS;
+    in.nowUnix = scenes::NOW;
+    if (k == 0) in.alert = AL_ALERT_MODE_SILENT;
+    if (k == 1) in.quietUntil = scenes::NOW + 600;
+    if (k == 2) in.mode = GLOW_OFF;
+    scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+    request(m, 101, 1, 3000);
+    Session& d = scenes::addSession(m, 3, "infra", AL_SESS_STATE_DONE, 5);
+    d.finished = 1;
+    d.seen = false;
+    EXPECT_EQ(w.update(&m, in), GlowPattern::None);
+    // Taken while silent: no pulse later either.
+    in.alert = AL_ALERT_MODE_FULL;
+    in.quietUntil = 0;
+    in.mode = GLOW_ALL;
+    EXPECT_EQ(w.update(&m, in), GlowPattern::None);
+  }
+  // Quiet hours that ended: pulses again.
+  Model m;
+  GlowWatch w;
+  GlowInputs in;
+  in.linked = true;
+  in.nowMs = scenes::NOW_MS;
+  in.nowUnix = scenes::NOW;
+  in.quietUntil = scenes::NOW - 1;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  request(m, 101, 1, 3000);
+  EXPECT_EQ(w.update(&m, in), GlowPattern::Request);
+}

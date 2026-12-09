@@ -388,3 +388,34 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
   drawDeck(c, l, v);
   for (const auto& op : c.ops()) EXPECT_FALSE(op.box.overlaps(l.dock)) << op.text;
 }
+
+// Desk mode (PLAN 7.11): the pin shows only while a USB host is there; a tap on it is its own hit.
+TEST(Deck, DeskPinOnlyOnAUsbHost) {
+  auto sc = scenes::makeDeckScene("deck-desk");
+  DeckView v;
+  buildDeckView(&sc->model, sc->in, v);
+  DeckLayout l;
+  layoutDeck(scenes::X4PRO_AREA, v, l);
+  ASSERT_TRUE(l.pin);
+  const Box& pin = l.rail.marks[DECK_RAIL_PIN];
+  EXPECT_GE(pin.w, TOUCH_MIN);
+  EXPECT_EQ(hitDeck(l, pin.x + pin.w / 2, pin.y + pin.h / 2), DeckHit::Pin);
+  RecordCanvas c;
+  drawDeck(c, l, v);
+  bool on = false;
+  for (const auto& op : c.ops()) on = on || op.glyph == &agentglyph::pin_on28;
+  EXPECT_TRUE(on);
+  // The pin's state is cosmetic, not urgent: the activity repaints it on the tap itself.
+  DeckView off;
+  sc->in.desk = DeskPin::Off;
+  buildDeckView(&sc->model, sc->in, off);
+  EXPECT_EQ(urgentHash(v), urgentHash(off));
+  EXPECT_NE(allHash(v), allHash(off));
+  // Off the cable: no pin, and its slot takes no tap.
+  DeckView none;
+  sc->in.desk = DeskPin::None;
+  buildDeckView(&sc->model, sc->in, none);
+  layoutDeck(scenes::X4PRO_AREA, none, l);
+  EXPECT_FALSE(l.pin);
+  EXPECT_EQ(hitDeck(l, pin.x + pin.w / 2, pin.y + pin.h / 2), DeckHit::None);
+}

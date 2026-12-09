@@ -7,6 +7,7 @@
 
 #include "DeckScenes.h"
 #include "FocusScenes.h"
+#include "PulseScenes.h"
 #include "ReviewScenes.h"
 
 using agentui::Box;
@@ -222,11 +223,17 @@ void drawLegendPage(RecordCanvas& canvas, const Box& area, const int page) {
   view.page = layout.page;
   view.battery = 3;
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = LEGEND_EN[i];
+  // The settings as they come: marks on, the glow for requests.
+  view.settings[0] = 1;
+  view.settings[1] = 1;
+  view.settingWords[0] = "Marks";
+  view.settingWords[1] = "Glow";
   agentui::drawLegend(canvas, layout, view);
 }
 
 std::vector<Scene> all() {
   std::vector<Scene> out{{"kit", -1}};
+  for (const std::string& name : pulseSceneNames()) out.push_back({name, -1, false, false, false, true});
   const int pages = agentui::legendPages(X4PRO_AREA);
   for (int i = 0; i < pages; ++i) out.push_back({"legend-" + std::to_string(i + 1), i});
   for (const std::string& name : deckSceneNames()) out.push_back({name, -1, true});
@@ -236,7 +243,9 @@ std::vector<Scene> all() {
 }
 
 void draw(const Scene& scene, RecordCanvas& canvas) {
-  if (scene.focus) {
+  if (scene.pulse) {
+    if (const auto sc = makePulseScene(scene.name)) drawPulseScene(*sc, canvas);
+  } else if (scene.focus) {
     if (const auto sc = makeFocusScene(scene.name)) drawFocusScene(*sc, canvas);
   } else if (scene.review) {
     if (const auto sc = makeReviewScene(scene.name)) drawReviewScene(*sc, canvas);

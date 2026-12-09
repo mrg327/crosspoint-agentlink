@@ -88,8 +88,10 @@ constexpr int MAX_TABS = 4;
 Box tabBox(const Box& box, int count, int index);
 void drawTabs(Canvas& canvas, const Box& box, const agentglyph::Glyph* const* glyphs, int count, int active);
 
-// ---- Pips: 12 px marks for the agents, as a book page shows them.
-enum class Pip : uint8_t { NeedsYou, Working, Finished, Failed };
+// ---- Pips: 12 px marks for the agents, as a book page shows them: a filled disc (needs you), a ring
+// with its right half filled (working), a ring with a dot (finished), a cross (failed), a plus (more
+// agents than marks).
+enum class Pip : uint8_t { NeedsYou, Working, Finished, Failed, More };
 constexpr int MAX_PIPS = 6;
 // The width `count` pips take.
 constexpr int pipsWidth(const int count) { return count <= 0 ? 0 : count * PIP + (count - 1) * PIP_GAP; }

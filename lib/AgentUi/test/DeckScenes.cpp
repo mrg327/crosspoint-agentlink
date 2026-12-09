@@ -143,9 +143,9 @@ agentlink::Usage freshUsage() {
 }
 
 std::vector<std::string> deckSceneNames() {
-  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",
-          "deck-job",     "deck-12",       "deck-12-p2",   "deck-12-p3",     "deck-lost",
-          "deck-empty",   "deck-never",    "deck-meta",    "gauges",         "gauges-unknown"};
+  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error", "deck-job",
+          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty", "deck-never",
+          "deck-meta",    "deck-desk",     "gauges",       "gauges-unknown"};
 }
 
 std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
@@ -169,7 +169,12 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
     steps(fw, Step::Edit, Step::Run, Step::Read);
     fw.ctx = 48;
     addSession(m, 6, "docs", AL_SESS_STATE_IDLE, 2 * 86400);
-  } else if (name == "deck-working") {
+  } else if (name == "deck-working" || name == "deck-desk") {
+    if (name == "deck-desk") {
+      // Desk mode on a USB host: the pin filled on the rail.
+      sc->in.linkMark = agentui::LinkMark::Usb;
+      sc->in.desk = agentui::DeskPin::On;
+    }
     Session& web = addSession(m, 1, "webapp", AL_SESS_STATE_WORK, 3 * 60);
     meta(web, "feat/login", 62);
     put(web.sum, "Wiring the login form to the session API and adding its tests");

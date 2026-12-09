@@ -358,6 +358,14 @@ SHAPES = {
     ),
     "diff": union(seg(12, 2.5, 12, 12.5, 2.8), seg(7, 7.5, 17, 7.5, 2.8), seg(7, 18.5, 17, 18.5, 2.8)),
     "accept": union(poly([(4, 5.5), (10.5, 12), (4, 18.5)], 2.6), poly([(12.5, 5.5), (19, 12), (12.5, 18.5)], 2.6)),
+    # The frontlight's glow: a disc with eight rays (the Legend's settings row).
+    "glow": union(
+        disc(12, 12, 4.6),
+        *[
+            seg(12 + 7.5 * math.cos(a), 12 + 7.5 * math.sin(a), 12 + 10.5 * math.cos(a), 12 + 10.5 * math.sin(a), 2.4)
+            for a in [i * math.pi / 4 for i in range(8)]
+        ],
+    ),
 }
 
 # (shape, size in px): only the sizes the screens draw.
@@ -438,6 +446,7 @@ FOLIO = (
     + [(n, 28) for n in RAIL]
     + [(n, 20) for n in SMALL]
     + [("next", 28), ("diff", 28)]  # next: the banner; diff: Review's rail
+    + [("glow", 28)]  # the Legend's settings row
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
 )
 GLYPHS += [g for i, g in enumerate(FOLIO) if g not in GLYPHS and g not in FOLIO[:i]]

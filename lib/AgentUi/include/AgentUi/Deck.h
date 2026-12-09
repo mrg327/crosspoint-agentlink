@@ -60,6 +60,8 @@ enum class LinkMark : uint8_t { None, Usb, Ble };
 enum class HeroBody : uint8_t { Approval, Question, Working, Done, Failed, Idle, Job };
 // The agent's mark in the hero's head.
 enum class AgentMark : uint8_t { Spark, Bot, Job };
+// The desk pin on the rail (PLAN 7.11): shown only while a USB host is on the cable.
+enum class DeskPin : uint8_t { None, Off, On };
 // The spine's second line.
 enum class SpineLine : uint8_t { None, Request, Calls, Turn, Exit, Text };
 
@@ -126,6 +128,7 @@ struct SpineView {
 
 struct DeckView {
   DeckLink link = DeckLink::Never;
+  DeskPin desk = DeskPin::None;
   LinkMark linkMark = LinkMark::None;
   int8_t battery = -1;
   uint8_t page = 0;
@@ -159,6 +162,7 @@ struct DeckInputs {
   uint32_t nowMs = 0;       // the device clock, for a request's answer window
   int16_t tzOffsetMin = 0;  // Link::tzOffsetMin(), for clock times (Gauges)
   int page = 0;             // the spines' page, clamped
+  DeskPin desk = DeskPin::None;
   int8_t battery = -1;
   const agentlink::Usage* usage = nullptr;
   const agentlink::Graph* graph = nullptr;  // used when it is the hero's
@@ -190,13 +194,14 @@ struct DeckLayout {
   Box dockRows[2];
   Box empty;              // the body between the rail and the dock, for the empty and never-linked glyph
   bool tappable = false;  // hero, spines and dock open something (Live only)
+  bool pin = false;       // the desk pin shows in rail.marks[DECK_RAIL_PIN]
 };
 
 void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out);
 void drawDeck(Canvas& canvas, const DeckLayout& layout, const DeckView& view);
 
 // What a tap at (x, y) opens.
-enum class DeckHit : uint8_t { None, Back, Legend, Hero, Spine, Dock };
+enum class DeckHit : uint8_t { None, Back, Legend, Hero, Spine, Dock, Pin };
 DeckHit hitDeck(const DeckLayout& layout, int x, int y, int* spine = nullptr);
 
 // What the repaint gate compares: urgent is the link state, the set of sessions, which requests

@@ -265,6 +265,7 @@ int deckPages(const int sessions) {
 
 void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView& out) {
   out.battery = in.battery;
+  out.desk = in.desk;
   out.searching = in.searching;
   out.windowLabel[0] = in.windowLabel[0];
   out.windowLabel[1] = in.windowLabel[1];
@@ -288,6 +289,7 @@ void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView
   out.windowLabel[1] = in.windowLabel[1];
   out.link = DeckLink::Live;
   out.linkMark = in.linkMark;
+  out.desk = in.desk;
   copy(out.host, sizeof(out.host), in.host);
 
   uint8_t order[agentlink::MAX_SESSIONS];
@@ -377,6 +379,7 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
     out.dockRows[1] = d;
   }
   out.tappable = view.link == DeckLink::Live;
+  out.pin = view.desk != DeskPin::None;
   if (view.link == DeckLink::Never || !view.hasHero) return;
   rest.cutTop(GAP);
   out.hero = rest.cutTop(view.tall ? HERO_TALL_H : HERO_H);
@@ -394,6 +397,7 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
 DeckHit hitDeck(const DeckLayout& l, const int x, const int y, int* spine) {
   if (l.rail.back.contains(x, y)) return DeckHit::Back;
   if (l.rail.marks[DECK_RAIL_LEGEND].contains(x, y)) return DeckHit::Legend;
+  if (l.pin && l.rail.marks[DECK_RAIL_PIN].contains(x, y)) return DeckHit::Pin;
   if (!l.tappable) return DeckHit::None;
   if (!l.hero.empty() && l.hero.contains(x, y)) return DeckHit::Hero;
   for (int i = 0; i < l.spineCount; ++i) {
@@ -763,6 +767,7 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   rail.title = v.host[0] ? v.host : nullptr;
   rail.titleFont = Font::Label;
   rail.marks[DECK_RAIL_LEGEND] = &ag::legend28;
+  if (v.desk != DeskPin::None) rail.marks[DECK_RAIL_PIN] = v.desk == DeskPin::On ? &ag::pin_on28 : &ag::pin28;
   rail.markCount = DECK_RAIL_MARKS;
   rail.battery = v.battery;
   drawRail(c, l.rail, rail);

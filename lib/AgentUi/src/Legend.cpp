@@ -104,10 +104,27 @@ int legendRows(const Box& area) {
   return rows < 1 ? 1 : rows;
 }
 
+namespace {
+
+// Grid rows the settings take on the last page.
+constexpr int SETTINGS_ROWS = (LEGEND_SETTINGS * LEGEND_SETTING_H + GAP + LEGEND_ROW_H - 1) / LEGEND_ROW_H;
+
+int gridRows() {
+  return walk([](size_t, int, int, bool) {});
+}
+
+// The settings share the last page of glyphs when they fit under it, else take a page of their own.
+bool settingsOwnPage(const Box& area) {
+  const int rows = legendRows(area);
+  const int left = gridRows() % rows;
+  return left == 0 || left + SETTINGS_ROWS > rows;
+}
+
+}  // namespace
+
 int legendPages(const Box& area) {
   const int rows = legendRows(area);
-  const int total = walk([](size_t, int, int, bool) {});
-  return (total + rows - 1) / rows;
+  return (gridRows() + rows - 1) / rows + (settingsOwnPage(area) ? 1 : 0);
 }
 
 void layoutLegend(const Box& area, const int page, LegendLayout& out) {
@@ -131,7 +148,72 @@ void layoutLegend(const Box& area, const int page, LegendLayout& out) {
         LegendCell{Box{x0, out.grid.y + r * LEGEND_ROW_H, x1 - x0, LEGEND_ROW_H}, static_cast<uint8_t>(i)};
     if (groupStart && r > 0) out.rules[out.ruleCount++] = static_cast<int16_t>(out.grid.y + r * LEGEND_ROW_H);
   });
+  if (p != out.pages - 1) return;
+  // The last page: the settings rows under what the grid holds, after a rule.
+  const int used = p * rows >= gridRows() ? 0 : gridRows() - p * rows;
+  int y = out.grid.y + used * LEGEND_ROW_H + (used > 0 ? GAP : 0);
+  out.hasSettings = true;
+  for (Box& row : out.settings) {
+    row = Box{out.grid.x + PAD, y, out.grid.w - 2 * PAD, LEGEND_SETTING_H};
+    y += LEGEND_SETTING_H;
+  }
 }
+
+int hitLegendSetting(const LegendLayout& layout, const int x, const int y) {
+  if (!layout.hasSettings) return -1;
+  for (int i = 0; i < LEGEND_SETTINGS; ++i) {
+    if (layout.settings[i].contains(x, y)) return i;
+  }
+  return -1;
+}
+
+namespace {
+
+// One value of a setting: up to two glyphs side by side, inverted when it is the current one.
+void drawSegment(Canvas& c, const Box& seg, const agentglyph::Glyph* a, const agentglyph::Glyph* b, const bool on) {
+  if (on) c.roundFill(seg.inset(W_HAIR), R_BTN);
+  const int w = a->size + (b ? b->size + 4 : 0);
+  int x = seg.x + (seg.w - w) / 2;
+  c.glyph(*a, x, seg.y + (seg.h - a->size) / 2, !on);
+  if (b) c.glyph(*b, x + a->size + 4, seg.y + (seg.h - b->size) / 2, !on);
+}
+
+void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view) {
+  namespace ag = agentglyph;
+  c.fill(Box{layout.settings[0].x, layout.settings[0].y - GAP / 2 - W_HAIR / 2, layout.settings[0].w, W_HAIR});
+  for (int i = 0; i < LEGEND_SETTINGS; ++i) {
+    Box row = layout.settings[i].inset(0, GAP / 2);
+    const uint8_t values = LEGEND_SETTING_VALUES[i];
+    Box segs = row.cutRight(values * LEGEND_SEG_W);
+    c.roundFrame(segs, R_BTN, W_HAIR);
+    for (uint8_t v = 0; v < values; ++v) {
+      const Box seg = segs.cutLeft(LEGEND_SEG_W);
+      const bool on = view.settings[i] == v;
+      if (i == static_cast<int>(LegendSetting::Pips)) {
+        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::check20, nullptr, on);
+      } else {
+        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::wait28, v == 2 ? &ag::done28 : nullptr, on);
+      }
+    }
+    // The setting's mark and its word.
+    const int cy = row.y + row.h / 2;
+    if (i == static_cast<int>(LegendSetting::Pips)) {
+      const Pip sample[] = {Pip::NeedsYou, Pip::Working, Pip::Finished};
+      drawPips(c, Box{row.x, cy - PIP / 2, pipsWidth(3), PIP}, sample, 3);
+    } else {
+      c.glyph(ag::glow28, row.x + (pipsWidth(3) - 28) / 2, cy - 14);
+    }
+    const char* word = view.settingWords[i];
+    if (!word || !*word) continue;
+    const int tx = row.x + pipsWidth(3) + PAD;
+    char buf[48];
+    const size_t n =
+        fitText(c, Font::Label, word, strlen(word), row.w - (tx - row.x) - GAP, Cut::End, buf, sizeof(buf));
+    c.text(Font::Label, tx, cy - LINE_H[static_cast<int>(Font::Label)] / 2, buf, n);
+  }
+}
+
+}  // namespace
 
 void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& view) {
   RailView rail;
@@ -153,6 +235,7 @@ void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& vi
     const int w = canvas.textWidth(Font::Label, buf, n);
     canvas.text(Font::Label, b.x + (b.w - w) / 2, b.y + 12 + 36 + 6, buf, n);
   }
+  if (layout.hasSettings) drawSettings(canvas, layout, view);
   drawPageDots(canvas, layout.dots, layout.page, layout.pages);
 }
 

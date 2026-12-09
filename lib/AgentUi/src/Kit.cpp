@@ -295,6 +295,11 @@ void drawPips(Canvas& canvas, const Box& box, const Pip* pips, const int count) 
         break;
       case Pip::Finished:
         canvas.roundFrame(p, PIP / 2, W_HAIR);
+        canvas.roundFill(Box{p.x + 4, p.y + 4, PIP - 8, PIP - 8}, 2);
+        break;
+      case Pip::More:
+        canvas.fill(Box{p.x, p.y + PIP / 2 - 1, PIP, W_HAIR});
+        canvas.fill(Box{p.x + PIP / 2 - 1, p.y, W_HAIR, PIP});
         break;
       case Pip::Failed:
         canvas.line(p.x + 1, p.y + 1, p.right() - 2, p.bottom() - 2, W_HAIR + 1);

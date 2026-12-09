@@ -87,10 +87,21 @@ constexpr int LEGEND_MAX_ROWS = 8;
 constexpr int LEGEND_ROW_H = 96;   // 12 + glyph 36 + 6 + a Label line 30 + 12
 constexpr int LEGEND_DOTS_H = 40;  // the page dots under the grid
 
+// The last page's settings rows (PLAN 7.4), each changed by a tap: the pips while reading (off, on)
+// and the frontlight's glow (off, requests, requests and finishes).
+enum class LegendSetting : uint8_t { Pips, Glow };
+constexpr int LEGEND_SETTINGS = 2;
+constexpr int LEGEND_SETTING_H = 72;
+constexpr int LEGEND_SEG_W = 72;  // one value of a setting
+// The values each setting cycles through.
+constexpr uint8_t LEGEND_SETTING_VALUES[LEGEND_SETTINGS] = {2, 3};
+
 struct LegendView {
   uint8_t page = 0;
   int8_t battery = -1;  // quarters, -1: not shown
   const char* words[LEGEND_WORDS] = {};
+  uint8_t settings[LEGEND_SETTINGS] = {};          // the current values
+  const char* settingWords[LEGEND_SETTINGS] = {};  // "Marks", "Glow"
 };
 
 struct LegendCell {
@@ -108,6 +119,8 @@ struct LegendLayout {
   uint8_t cellCount = 0;
   int16_t rules[LEGEND_MAX_ROWS] = {};  // y of a hairline above a row that starts a group
   uint8_t ruleCount = 0;
+  bool hasSettings = false;            // the last page: the settings rows under the grid
+  Box settings[LEGEND_SETTINGS] = {};  // each row is its touch box
 };
 
 // Rows that fit in `area` under the rail and above the dots.
@@ -117,5 +130,7 @@ int legendPages(const Box& area);
 // The cells of `page` (clamped to the pages there are).
 void layoutLegend(const Box& area, int page, LegendLayout& out);
 void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& view);
+// The settings row under (x, y), or -1.
+int hitLegendSetting(const LegendLayout& layout, int x, int y);
 
 }  // namespace agentui
