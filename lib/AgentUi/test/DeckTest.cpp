@@ -434,7 +434,8 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
   agentlink::Usage half = scenes::freshUsage();
   half.has = agentlink::USAGE_H5 | agentlink::USAGE_H5R;
   EXPECT_EQ(usageRow(half, UsageWindow::Week, NOW).state, DockState::Unknown);
-  // In the view: no usage at all draws nothing in the dock.
+  // In the view: no usage at all draws both tracks empty and the plug, and the dock opens nothing
+  // (audit P1-1: the band never vanishes, and Gauges would be blank).
   Model m;
   fill(m, 2);
   DeckView v;
@@ -443,7 +444,21 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
   layoutDeck(scenes::X4PRO_AREA, v, l);
   RecordCanvas c;
   drawDeck(c, l, v);
-  for (const auto& op : c.ops()) EXPECT_FALSE(op.box.overlaps(l.dock)) << op.text;
+  bool plug = false;
+  int labels = 0;
+  for (const auto& op : c.ops()) {
+    plug |= op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::plug20 && op.box.overlaps(l.dock);
+    labels += op.kind == RecordCanvas::Kind::Text && op.box.overlaps(l.dock);
+  }
+  EXPECT_TRUE(plug);
+  EXPECT_EQ(labels, 2);  // "5h" and "wk", no figures
+  EXPECT_FALSE(l.dockLive);
+  EXPECT_EQ(hitDeck(l, l.dock.x + 40, l.dock.y + 20), DeckHit::None);
+  // With a reading it opens Gauges.
+  const agentlink::Usage fresh = scenes::freshUsage();
+  buildDeckView(&m, liveInputs(&fresh), v);
+  layoutDeck(scenes::X4PRO_AREA, v, l);
+  EXPECT_EQ(hitDeck(l, l.dock.x + 40, l.dock.y + 20), DeckHit::Dock);
 }
 
 // Desk mode (PLAN 7.11): the pin shows only while a USB host is there; a tap on it is its own hit.

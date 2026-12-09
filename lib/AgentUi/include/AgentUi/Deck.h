@@ -197,6 +197,7 @@ struct DeckLayout {
   Box dockRows[2];
   Box empty;              // the body between the rail and the dock, for the empty and never-linked glyph
   bool tappable = false;  // hero, spines and dock open something (Live only)
+  bool dockLive = false;  // some usage came: the dock opens Gauges (else its empty tracks and the plug)
   bool pin = false;       // the desk pin shows in rail.marks[DECK_RAIL_PIN]
 };
 

@@ -143,9 +143,9 @@ agentlink::Usage freshUsage() {
 }
 
 std::vector<std::string> deckSceneNames() {
-  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",    "deck-job",
-          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty",    "deck-never",
-          "deck-blot",    "deck-meta",     "deck-desk",    "gauges",         "gauges-unknown"};
+  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",     "deck-job",
+          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty",     "deck-never",
+          "deck-blot",    "deck-meta",     "deck-desk",    "gauges",         "gauges-unknown", "deck-nousage"};
 }
 
 std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
@@ -154,7 +154,8 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
   sc->usage = freshUsage();
   inputs(*sc);
   Model& m = sc->model;
-  if (name == "deck-request" || name == "deck-lost" || name == "deck-meta") {
+  if (name == "deck-request" || name == "deck-lost" || name == "deck-meta" || name == "deck-nousage") {
+    if (name == "deck-nousage") sc->usage = agentlink::Usage{};  // the status line never fed the daemon
     sixAgents(m);
     if (name == "deck-lost") sc->lost = true;
     if (name == "deck-meta") {

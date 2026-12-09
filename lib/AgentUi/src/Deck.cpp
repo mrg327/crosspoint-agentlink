@@ -414,6 +414,9 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
     out.dockRows[1] = d;
   }
   out.tappable = view.link == DeckLink::Live;
+  // No usage ever came (Claude Code's status line does not feed the daemon): the dock draws its empty
+  // tracks and the plug, and opens nothing (audit P1-1).
+  out.dockLive = view.usage[0].state != DockState::None || view.usage[1].state != DockState::None;
   out.pin = view.desk != DeskPin::None;
   if (view.link == DeckLink::Never || !view.hasHero) return;
   rest.cutTop(GAP);
@@ -441,7 +444,7 @@ DeckHit hitDeck(const DeckLayout& l, const int x, const int y, int* spine) {
       return DeckHit::Spine;
     }
   }
-  if (l.dock.contains(x, y)) return DeckHit::Dock;
+  if (l.dockLive && l.dock.contains(x, y)) return DeckHit::Dock;
   return DeckHit::None;
 }
 
@@ -753,22 +756,28 @@ void drawSpine(Canvas& c, const Box& box, const SpineView& s, const bool live) {
   }
 }
 
-void drawDockRow(Canvas& c, const Box& box, const UsageRow& r, const char* label, const char* figure,
-                 const char* time) {
-  if (r.state == DockState::None) return;
+void drawDockRow(Canvas& c, const Box& box, const UsageRow& r, const char* label, const char* figure, const char* time,
+                 const bool noData) {
   Box row = box.inset(PAD, 0);
   const Box lb = row.cutLeft(28);
   textMid(c, Font::Tiny, lb, label);
   row.cutLeft(GAP);
   const Box bar = row.cutLeft(250);
   BarSpec spec;
-  if (r.state != DockState::Unknown) {
+  if (r.state != DockState::Unknown && r.state != DockState::None) {
     spec.fill = r.fill;
     spec.pace = r.pace;
     if (r.state == DockState::RunsOut) spec.tail = 1000;
   }
   drawBar(c, Box{bar.x, bar.y + (bar.h - BAR_BOX_H) / 2 + 2, bar.w, BAR_BOX_H}, spec);
-  if (r.state == DockState::Unknown) return;
+  if (noData) {
+    // Never fed: the plug where the figure goes, for "connect the status line".
+    row.cutLeft(PAD);
+    const Box pb = row.cutLeft(20);
+    c.glyph(ag::plug20, pb.x, pb.y + (pb.h - 20) / 2 + 2);
+    return;
+  }
+  if (r.state == DockState::Unknown || r.state == DockState::None) return;
   row.cutLeft(PAD);
   const Box fb = row.cutLeft(52);
   textMid(c, Font::Label, fb, figure);
@@ -854,7 +863,8 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   }
 
   for (int w = 0; w < 2; ++w) {
-    drawDockRow(c, l.dockRows[w], v.usage[w], v.windowLabel[w], v.usageFigure[w], v.usageTime[w]);
+    drawDockRow(c, l.dockRows[w], v.usage[w], v.windowLabel[w], v.usageFigure[w], v.usageTime[w],
+                w == 0 && !l.dockLive);
   }
 }
 
