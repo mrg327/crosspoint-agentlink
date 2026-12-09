@@ -115,6 +115,8 @@ screen was held for a long time.
 
 ### P0-1. A hold carries over to the next request (Focus)
 
+**Status: fixed** in `3bc2d60a` (the hold is dropped on any change of request, session or rule).
+
 - **What.** When the request under a held finger clears (answered on the PC, or its window ends),
   `loop()` calls `switchRequest(1)` (`AgentDetailActivity.cpp:647`) and the next waiting request
   takes the screen. The hold is not cancelled: there is no `hold.cancel()` anywhere in
@@ -134,6 +136,8 @@ screen was held for a long time.
 
 ### P0-2. A second tap while paging Review denies the request (Review)
 
+**Status: fixed** in `fcb83b88` (a 500 ms guard after a page turn; Deny left, Allow right, in Focus too).
+
 - **What.** A tap on the right two thirds turns the page (`lib/AgentUi/src/Review.cpp:431`). On
   the last page Deny sits in the bottom right, where a right thumb taps to page
   ([review-diff-last.png](preview/review-diff-last.png)). `turnTo()` sets the page at once
@@ -150,6 +154,8 @@ screen was held for a long time.
 - **Size.** S.
 
 ### P0-3. Taps act on a layout the panel has not shown yet (Focus)
+
+**Status: fixed** in `5e3209d5` (a stale touch repaints and acts on nothing).
 
 - **What.** Focus keeps one `view` and one `geo`. Both are rebuilt in `loop()` whenever the model
   changes (`refresh()`), but the repaint waits for the gate (`AgentDetailActivity.cpp:728`), which
@@ -175,6 +181,8 @@ screen was held for a long time.
 
 ### P0-4. The standing rule can be saved without being readable (Focus, Always)
 
+**Status: fixed** in `9859a7a3`, glyphs `4ebbbca1` (two lines, scope and breadth marks; a longer rule locks the row).
+
 - **What.** The Always row draws the rule on one line of `Code`, cut at the end with an ellipsis
   (`lib/AgentUi/src/Focus.cpp:825`). The row has room for about 35 characters; a rule may be 160
   bytes (`lib/AgentLink/include/AgentLink/Model.h:142`). The row always shows the folder glyph
@@ -195,6 +203,7 @@ screen was held for a long time.
 ### Panel life
 
 **P1-1. No usage: an empty dock that opens a blank page (Deck, Gauges).**
+**Status: fixed on the reader** in `0364e18f` (a and d; the empty dock does not open Gauges, so (b) is not reached). Left: (c), core.
 See 1.1. `Deck.cpp:725`, `Gauges.cpp:110-124`; no preview covers the state.
 Why: the first thing the owner saw on hardware looked broken, and nothing says what to do.
 Fix: (a) in state `None` draw both tracks empty with the dash, as for stale figures, so the dock
@@ -204,6 +213,7 @@ connect, and have `agentlink status` say whether a status line was ever seen; (d
 status-line step to MORNING.md section 5. Size: S on the reader, S in core.
 
 **P1-2. Desk mode repaints every minute, all day (Deck).**
+**Status: fixed** in `5a7fa753` (quantised hash, 5-minute floor). Left: the 30-minute stop and quiet hours.
 `allHash` hashes the whole view (`Deck.cpp:364`), which holds each agent's age ("3m"), the
 request's seconds left and the battery. The view is rebuilt every 30 s (`AgentsActivity.cpp:29`)
 and the cosmetic gate opens every 60 s (`lib/AgentLink/include/AgentLink/Repaint.h:44`). So while
@@ -216,6 +226,7 @@ no battery; raise `COSMETIC_REPAINT_MS` to 5 minutes; stop cosmetic repaints aft
 with no change of state, and between the daemon's quiet hours. Expect under 12 an hour. Size: S.
 
 **P1-3. A banner costs two full page renders, with no floor (Pulse over a book).**
+**Status: fixed** in `97f04608` (3 s floor, no count in the hash, the strip only on one fast refresh). Left: a "banner: off" setting.
 `agentbanner::poll()` returning true makes the EPUB reader repaint the page
 (`EpubReaderActivity.cpp:2698`). That is the reader's whole page path: with text anti-aliasing on
 (the default, `CrossPointSettings.h:303`) a black-and-white base plus a grey pass
@@ -228,6 +239,7 @@ the banner changed, draw it on the stored black-and-white frame and show it with
 no grey pass; consider a setting "banner: off" for owners who find pips and glow enough. Size: M.
 
 **P1-4. A flapping link redraws the whole screen in hatching every 3 s (all agent screens).**
+**Status: fixed** in `981134f8` (lost after 10 s, one link paint per 30 s, a hatched band, a half refresh on return).
 Link state is in every urgent hash. Lost draws 1 px diagonal lines over most of the screen
 ([deck-lost.png](preview/deck-lost.png), `Deck.cpp:806-822`); back draws them all away. BLE at the
 edge of range or a daemon restart alternates the two at the gate's 3 s floor. Fine 1 px diagonals
@@ -238,6 +250,7 @@ with the struck link mark plus a hatched rail only (it also keeps the last conte
 PLAN 7.2 promises). Size: M.
 
 **P1-5. An answer costs one refresh more than it needs (Focus, Review).**
+**Status: fixed** in `f3e7f1b2`.
 (a) The repaint waits 300 ms for the command's result (`AgentDetailActivity.h:158`). Over BLE the
 result is later, so the screen repaints once to un-arm the button and again when the request
 clears. (b) Review closes as soon as the answer is accepted (`AgentMessageActivity.cpp:418-421`),
@@ -247,6 +260,7 @@ Fix: fold for 800 ms on BLE (the transport is known); in Review wait for the cle
 (`ANSWER_CLEAR_MS`), and let Focus skip its paint when it is about to switch or close. Size: S.
 
 **P1-6. The half-refresh cadence is not shared everywhere, and nothing cleans a long-held frame.**
+**Status: fixed** in `981134f8` (Keys and Pair on `present()`, one counter in the renderer, a clean refresh after 10 minutes held or Desk off).
 `AgentKeysActivity.h:158` and `AgentPairActivity.h:35` start at `paintsUntilHalf = 1`: a 1.7 s
 half refresh on every open, against PLAN 6.5. The book's counter and Folio's are separate. A frame
 held for hours (Desk mode, a Deck left open, a banner nobody answers) is followed by a fast
@@ -266,6 +280,7 @@ Fix: wait 1.5 s on BLE, or let a fetch this screen asked for bypass the floor on
 ### Interaction
 
 **P1-8. Nothing says a button needs a hold, and a short hold gives nothing back.**
+**Status: fixed** in `dafd38ed` (a ring per hold button; inverted after two early releases).
 Allow, Always, Send, Stop, Run again and the reply rows look like tap buttons. A press let go
 early sends nothing and paints nothing (`AgentDetailActivity.cpp:385-390`,
 `AgentMessageActivity.cpp:366`). The armed cue is a repaint, so it shows about 1.5 s after the
@@ -276,6 +291,7 @@ right corner of every hold button, two arcs for the 1.5 s ones, and on the Legen
 presses in a row on the same button, repaint once with the mark inverted. Size: S, plus one glyph.
 
 **P1-9. A refused Allow turns into a second cross (Focus, Review).**
+**Status: fixed** in `dafd38ed` (the glyph kept, a dashed frame and a warning; known reasons as marks, others in `Label`).
 `Focus.cpp:909` swaps the glyph for `cross44`, so the black Allow button shows a white cross next
 to Deny's black cross ([focus-refused.png](preview/focus-refused.png),
 [review-refused.png](preview/review-refused.png)). It reads as "denied", or as two Deny buttons.
@@ -304,6 +320,7 @@ tap on it ends the snooze (`cmd snooze` with 0); show a small moon in place of t
 Deck's spine; let a request from a snoozed agent still draw its pip. Size: S, plus a glyph size.
 
 **P1-12. A vertical swipe changes the agent (Focus).**
+**Status: fixed** in `b65363b6` (from the rail or tabs: the agent; from a request's text: Review).
 `AgentDetailActivity.cpp:839-841`. The natural reason to swipe up on a diff or a long question is
 to read more. Instead the screen becomes another agent, possibly on its Request leaf, with only
 the name in the rail changing.
@@ -311,6 +328,7 @@ Fix: a vertical swipe that starts in the content box opens Review; one that star
 the tabs changes the agent. Or drop the gesture and rely on the count pill and the Deck. Size: S.
 
 **P1-13. The tabs move when a request comes or goes (Focus).**
+**Status: fixed** in `d2b8ec3f`.
 `Focus.cpp:645-652` lays out two or three equal cells. Now is the right-hand tab beside a request
 ([focus-request-diff.png](preview/focus-request-diff.png)) and the left-hand one without
 ([focus-now-working.png](preview/focus-now-working.png)). PLAN 7.7's mockup keeps three fixed
@@ -318,6 +336,7 @@ cells, and Principle 3 is "stable geometry".
 Fix: always three cells, Request, Now, Trail; an absent one is an empty cell. Size: S.
 
 **P1-14. Allow is offered for content that is not all on screen (Focus, Request).**
+**Status: partly fixed** in `338b802f` (the dotted rule and the hidden count). Left: the 28 px eye, locking Always.
 The box shows the first lines; the eye and the chevron at its foot are 20 px
 ([focus-request-command.png](preview/focus-request-command.png)). A command's tail, where `&&
 rm` would be, can be out of sight while Allow is live. The watch locks Approve until the text was
@@ -345,6 +364,7 @@ Fix: 18 px marks, 8 px gap, 3 px strokes; make "finished" a tick, not a ring wit
 four shapes differ in outline and not only in fill. Six still fit in 148 px. Size: S.
 
 **P1-17. Removed lines are struck through (Review, Request).**
+**Status: fixed** in `b2320a22` (no strike; the hollow bar 2 px).
 A 1 px line through 6.9 pt text ([review-diff-1.png](preview/review-diff-1.png)). What an edit
 removes is what the owner most needs to read.
 Fix: drop the strike; the hollow gutter bar already marks the line. If more is wanted, draw the
@@ -378,6 +398,7 @@ Fix: draw the pips row in the Home and library headers on their own paints (no e
 and add the banner hooks to `XtcReaderActivity`. Size: M.
 
 **P1-21. The hero's pills look like buttons and do nothing (Deck).**
+**Status: fixed** in `0b9222f2` (plain `Label` parted by dots).
 [deck-question.png](preview/deck-question.png), [deck-done-tall.png](preview/deck-done-tall.png):
 framed, rounded option and reply pills. A tap on one opens Focus like the rest of the card
 (`Deck.cpp:618`).

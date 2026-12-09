@@ -10,10 +10,10 @@ The overnight overhaul of the AgentLink screens ([PLAN.md](PLAN.md)). Built and 
 | --- | --- |
 | **Deck** (Home > Agents) | Replaces the tiles. A hero card for the agent that matters most (request, question, work, done, failed, job), spines for the rest (5 a page, 12 agents), a dock with the 5 h and weekly usage. Repaints only on urgent change, at most every 3 s. [deck-request](preview/deck-request.png) |
 | **Gauges** (tap the dock) | Usage windows, pace tick, reset or run-out time. [gauges](preview/gauges.png) |
-| **Focus** (tap hero or spine) | Replaces the session and request screens. Tabs: **Request** (approval, options, question, form one question at a time, notice; the diff's first lines and the agent's note), **Now** (ribbon of calls, turn figures, job bar, queued message, suggested replies; bar: stop, run again, bell, snooze, on PC, keys), **Trail** (map of up to 64 calls with sub-agents). Pill: next waiting request. Swipe up/down: next agent. [focus-request-diff](preview/focus-request-diff.png), [focus-now-working](preview/focus-now-working.png), [focus-trail-full](preview/focus-trail-full.png) |
-| **Review** (eye, or the content box) | Full-screen pager for a diff (struck / bold lines, hunks), a plan, a long command, the last message. Allow (hold 1 s) and Deny on the last page. [review-diff-1](preview/review-diff-1.png) |
+| **Focus** (tap hero or spine) | Replaces the session and request screens. Tabs: **Request** (approval, options, question, form one question at a time, notice; the diff's first lines and the agent's note), **Now** (ribbon of calls, turn figures, job bar, queued message, suggested replies; bar: stop, run again, bell, snooze, on PC, keys), **Trail** (map of up to 64 calls with sub-agents). Pill: next waiting request. Swipe up/down from the rail or tabs: next agent; from a request's text: Review. [focus-request-diff](preview/focus-request-diff.png), [focus-now-working](preview/focus-now-working.png), [focus-trail-full](preview/focus-trail-full.png) |
+| **Review** (eye, or the content box) | Full-screen pager for a diff (hollow / solid bars, bold added lines, hunks), a plan, a long command, the last message. Deny (left) and Allow (hold 1 s, right) on the last page, live 0.5 s after the page shows. [review-diff-1](preview/review-diff-1.png) |
 | **Pulse** (over a book) | New banner looks, pips in the page corner (tap: open that request), frontlight glow on a request (and on a finish with the bell or glow 2). [pulse-pips](preview/pulse-pips.png), [pulse-request](preview/pulse-request.png) |
-| **Desk mode** (pin on the Deck rail, USB host only) | Stays awake on the cable, rebuilds every 30 s, cosmetic repaints at most once a minute. [deck-desk](preview/deck-desk.png) |
+| **Desk mode** (pin on the Deck rail, USB host only) | Stays awake on the cable, rebuilds every 30 s, cosmetic repaints at most every 5 minutes (ages and figures move in 5-minute steps). [deck-desk](preview/deck-desk.png) |
 | **Legend** (mark on the Deck rail) | Every glyph on 3 pages; the last holds the pips and glow switches. [legend-1](preview/legend-1.png) |
 | **The fun** ([FUN.md](FUN.md)) | **Blot**, a drop of ink with five faces, sleeps on the quiet Deck. **The Colophon**: sleep the reader outside a book and the sleep screen is the day in agents (a 24-hour dial of finished turns, the day's figures, the week and the run). No refresh of their own, no protocol change. [colophon-day](preview/colophon-day.png), [deck-blot](preview/deck-blot.png) |
 | **Daemon, proto 0.30** | Review bodies for Edit / MultiEdit / Write (line diff) and plans, with the agent's note; `cmd review`. Older readers and the watch get exactly what they got before. Core `docs/design/REVIEW.md`. |
@@ -28,12 +28,12 @@ Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 - [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0 fun 2`. `agentlink trace` shows `proto [0,30]`.
 - [ ] Deck: Home > Agents, **one fast refresh**. 5 min of agent work, nothing urgent: no repaint. (H4)
 - [ ] A request: hero frames it within 3 s, one paint. Answer on PC: one more paint. (H4)
-- [ ] Hero tap opens Focus on Request: diff lines and note show; Deny `0.734 0.746` works; Allow hold. (H6)
+- [ ] Hero tap opens Focus on Request: diff lines and note show; Deny `0.266 0.746` (now on the left) works; Allow hold. (H6, H10)
 - [ ] Eye opens Review: pages turn `0.8 0.5` / `0.15 0.5`, one refresh each; lines match the terminal diff. (H5)
 - [ ] A form (AskUserQuestion, several questions): every question reachable, Send appears. (H6)
 - [ ] Now tab `0.743 0.116`: bell, snooze, stop (hold), queued-message cross each act in one paint. (H7)
 - [ ] Trail tab: calls map matches the session. (H7)
-- [ ] Dock `0.5 0.956` opens Gauges; numbers match Claude Code's usage. (H4)
+- [ ] Dock `0.5 0.956` opens Gauges; numbers match Claude Code's usage. With no usage yet the dock shows empty tracks and a plug, and a tap does nothing (set-up step below). (H4, H10)
 - [ ] Legend mark `0.835 0.046`; last page toggles pips `0.5 0.616` and glow `0.5 0.706`. (H1, H8)
 - [ ] In a book: request banner after 2 s, light pulses and goes back to your brightness; swipe it away, pip stays; corner `0.92 0.05` opens it. (H8)
 - [ ] Light off mid-pulse, then sleep: light comes back at your level, not the pulse's. (H8 step 4)
@@ -41,13 +41,14 @@ Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 - [ ] After a few finished turns, sleep from Home or the Deck: the Colophon, with no more flashes than the usual sleep screen; wake: no ghost. From a book: the book's own sleep screen. Legend row `0.5 0.796` or `CMD:ALINK FUN 0|1|2` switches it. (H9)
 - [ ] Unplug USB with BLE paired: link moves to BLE. `agentlink power` still lists spans.
 - [ ] No ghosting after an hour of use; count full refreshes in the log.
+- [ ] The audit fixes: NOTES.md H10.
 
 ## 3. Not done, or risky
 
 - Nothing measured on the panel: draw times, refresh counts, power and touch hit sizes are host numbers.
 - The `agentlink` env (boards without PSRAM, X4/X3) was not built tonight.
-- Refusal crosses stay until the next press (not 1.5 s) on Request and Review, to save a refresh.
-- Snooze shows no snoozed state. Gauges shows no weekday for a reset more than a day away.
+- Refusal marks (a dashed frame and a warning, not a cross) stay until the next press, to save a refresh.
+- Snooze shows no snoozed state (audit P1-11, not fixed). Gauges shows no weekday for a reset more than a day away.
 - Copilot `apply_patch` has no review body.
 - The long press on the pips' corner (open Deck) was not built: it would fight the page's word lookup.
 - The pips' white patch can cover a few pixels of text on a page that starts very high.
@@ -93,6 +94,17 @@ cargo install --locked --path crates/agentlink-hook
 tools/launchd.sh install                     # macOS; elsewhere start agentlinkd as you do now
 agentlink status                             # daemon up, devices listed
 ```
+
+**Usage on the dock.** The daemon learns the 5 h and weekly figures only from Claude Code's status
+line. Run `agentlink hooks statusline` and put the block it prints in `~/.claude/settings.json` as
+`statusLine` (the command is `agentlink-hook statusline`; `--chain '<your command>'` keeps a status line you already have; core `daemon/README.md`). The figures live in the daemon's memory,
+so after a restart the dock stays empty (tracks and a plug) until the next status-line run; a
+subscription account only, local sessions only. If `CMD:ALINK DUMP` shows no model and no context
+for any session, the status line is not installed.
+
+**Tap to turn pages (reader).** The reader turns pages by swipe only by default. For taps: Settings,
+Controls, page-turn gestures "Tap and swipe". Side effect: while a needs-you pip shows, a tap in the
+page's top-right corner (72 x 64 px) opens the request instead of turning the page.
 
 ## 6. Flash the reader
 

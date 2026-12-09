@@ -792,6 +792,61 @@ days; a clock that goes back; when the page is due; every scene inside its zones
 filled larger than a spoke's cap; Blot on the quiet Deck only with the fun on. `LegendTest`: three
 settings rows.)
 
+### H10. The audit fixes
+
+The fixes for [AUDIT.md](AUDIT.md)'s P0s and the panel-life P1s; each finding there names its
+commit. Watch `ALINK ui <screen> draw=<ms> mode=fast|half` throughout and count the lines.
+
+1. **A hold does not carry over (P0-1).** Two requests waiting. Hold Allow on the first, answer it
+   on the PC during the hold, let go: the log shows `focus: hold dropped`, no `cmd … approve` for
+   the second request, and the second request on screen with nothing sent. The same with Always.
+2. **Review's buttons (P0-2).** Review a two-page diff. Turn to the last page and tap the left
+   button's place (`0.266 0.9`) within half a second: nothing is sent. Deny is on the left, Allow
+   (hold) on the right where the page-turn tap lands; a tap on Allow sends nothing. In Focus too,
+   Deny `0.266 0.746` is left of Allow.
+3. **Taps act on the shown layout (P0-3).** In Focus with a request, answer it on the PC and tap at
+   once where Deny was: nothing is sent, the screen repaints to what is now there; a tap after the
+   paint acts as drawn. The same while a second request takes the screen.
+4. **The standing rule (P0-4).** A request whose rule is long (a Bash command of 80 characters):
+   the Always row shows it whole on two lines, with an hourglass (session) or a folder (project),
+   and a warning when it is wide (`*`, `**`). A rule longer than two lines: the row is hatched with
+   a small PC, and nothing happens on a hold. Pictures: `focus-rule-wide`, `focus-rule-locked`.
+5. **Desk mode (P1-2).** Desk on, on USB, agents working: `deck repaint` at most every 5 minutes
+   unless something urgent comes (a request still paints within 3 s). One hour: at most 12 cosmetic
+   repaints, plus one half refresh every few fast ones.
+6. **The banner's strip (P1-3).** In a book, a request: the banner paints **only its strip**
+   (`mode=fast`, no grey pass, no page re-render in the log); a second agent finishing within 3 s
+   adds no paint; the count changing paints nothing. Dismiss: one strip paint. The text under the
+   strip is intact after it goes. On a page with images, or held over 10 minutes: a full render as
+   before.
+7. **A flapping link (P1-4).** Pull USB with no BLE for 5 s and put it back: no lost state is
+   drawn. Leave it out 15 s: the Deck shows a hatched band at the rail's foot (not a hatched screen),
+   Focus and Review hatch their buttons. Flap it every 3 s for a minute: at most two lost paints.
+   When it comes back, the next paint is a half refresh.
+8. **One refresh per answer (P1-5).** Answer a request from Focus with others waiting: the next
+   request shows in **one** paint (not a grey one and then the next). From Review: one paint, and
+   Review closes. On BLE the same, the fold waiting up to 0.8 s.
+9. **The shared cadence (P1-6).** Keyboard and Pair: every few fast paints a half refresh, as on
+   the Deck (`mode=half` in the log). Leave a Folio screen on for over 10 minutes untouched, then
+   tap: the next paint is a half refresh.
+10. **The empty dock (P1-1).** With the daemon just restarted (no status line yet): the dock shows
+    two empty tracks and a plug; a tap on it does nothing. After the first status line: bars, and
+    a tap opens Gauges. Picture: `deck-nousage`.
+11. **Hold marks and refusals (P1-8, P1-9).** Allow, Send, Stop, Always and grant options carry a
+    ring in their corner (one arc: 1 s, two: 1.5 s); Deny, On PC and the eye none. Tap Allow
+    twice: the second time the ring shows inverted (one paint). Force a refusal (hold Allow while
+    the request clears on the PC): the button keeps its check, with a dashed frame and a warning;
+    the reason shows as a mark (hourglass: the request is gone) or in readable type.
+12. **Smaller ones.** Review: removed lines are no longer struck (P1-17). Focus: the Now tab keeps
+    its place whether a request waits or not (P1-13); a swipe up on a request's text opens Review,
+    from the rail or tabs it changes the agent (P1-12); a cut request text ends in a dotted rule
+    and the count of hidden lines (P1-14). Deck: the hero's options are words parted by dots, no
+    frames (P1-21).
+
+Without a device: `ctest --test-dir build/aui` and `build/al` (the guard, the rule fit, the desk
+hash, the link debounce, the shared cadence, the dock, the hold marks and the refusals each have a
+test).
+
 ## 7. If something looks wrong
 
 - `CMD:ALINK FUN 0`: no Blot and no Colophon; the sleep screen and the quiet Deck are as before
