@@ -46,9 +46,11 @@ painted the pictures in `preview/`. The old screens are unchanged and still use 
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
   with Pulse (S8), which adds the settings.
-- S1: the firmware host suite (`test/CMakeLists.txt`) gained its `add_subdirectory` line for
-  `lib/AgentUi/test` but was not configured tonight (disk); `build/aui` builds the same targets
-  standalone.
+- S1: the firmware host suite (`test/CMakeLists.txt`) includes `lib/AgentUi/test`. The S1 review
+  configured and ran it once in a scratch directory, deleted after: 1352 of 1352 passed.
+- `pio check` with no `-e` checks the `default` env, which does not define
+  `CROSSPOINT_AGENTLINK`, so it skips every AgentLink screen. Run it with `-e agentlink-x4pro`
+  (PLAN 16) as well; at S1 both find no defects.
 - S1: the `agentlink` env (boards without PSRAM) was not built (PLAN 13).
 
 ## 4. Sizes
@@ -107,6 +109,9 @@ log for `ALINK` lines.
    **If fast opens ghost,** set `constexpr bool OPEN_CLEAN = true;` in
    `src/activities/agentlink/AgentScreens.h` and flash again: each Folio screen's first paint is
    then a half refresh (`mode=half` on open), page turns stay fast.
+9. Sleep: with no request waiting, the Legend left alone sleeps after the normal auto-sleep time.
+   With a request waiting on the PC (one tile in "needs you" on the Agents screen), open the
+   Legend and leave it: the reader stays awake, as on the Agents screen.
 
 ## 7. If something looks wrong
 
