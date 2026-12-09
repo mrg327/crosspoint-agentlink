@@ -1,0 +1,138 @@
+# Folio: morning sheet
+
+The overnight overhaul of the AgentLink screens ([PLAN.md](PLAN.md)). Built and host-tested only:
+**nothing has run on a panel yet**. Full notes and the long hardware tests H1 to H8:
+[NOTES.md](NOTES.md). Pictures: [preview/](preview/).
+
+## 1. What is new
+
+| Screen | What |
+| --- | --- |
+| **Deck** (Home > Agents) | Replaces the tiles. A hero card for the agent that matters most (request, question, work, done, failed, job), spines for the rest (5 a page, 12 agents), a dock with the 5 h and weekly usage. Repaints only on urgent change, at most every 3 s. [deck-request](preview/deck-request.png) |
+| **Gauges** (tap the dock) | Usage windows, pace tick, reset or run-out time. [gauges](preview/gauges.png) |
+| **Focus** (tap hero or spine) | Replaces the session and request screens. Tabs: **Request** (approval, options, question, form one question at a time, notice; the diff's first lines and the agent's note), **Now** (ribbon of calls, turn figures, job bar, queued message, suggested replies; bar: stop, run again, bell, snooze, on PC, keys), **Trail** (map of up to 64 calls with sub-agents). Pill: next waiting request. Swipe up/down: next agent. [focus-request-diff](preview/focus-request-diff.png), [focus-now-working](preview/focus-now-working.png), [focus-trail-full](preview/focus-trail-full.png) |
+| **Review** (eye, or the content box) | Full-screen pager for a diff (struck / bold lines, hunks), a plan, a long command, the last message. Allow (hold 1 s) and Deny on the last page. [review-diff-1](preview/review-diff-1.png) |
+| **Pulse** (over a book) | New banner looks, pips in the page corner (tap: open that request), frontlight glow on a request (and on a finish with the bell or glow 2). [pulse-pips](preview/pulse-pips.png), [pulse-request](preview/pulse-request.png) |
+| **Desk mode** (pin on the Deck rail, USB host only) | Stays awake on the cable, rebuilds every 30 s, cosmetic repaints at most once a minute. [deck-desk](preview/deck-desk.png) |
+| **Legend** (mark on the Deck rail) | Every glyph on 3 pages; the last holds the pips and glow switches. [legend-1](preview/legend-1.png) |
+| **Daemon, proto 0.30** | Review bodies for Edit / MultiEdit / Write (line diff) and plans, with the agent's note; `cmd review`. Older readers and the watch get exactly what they got before. Core `docs/design/REVIEW.md`. |
+| Untouched | Books, BLE and USB link code, OTA, drain log, pairing, keyboard. |
+
+## 2. Try it
+
+Serial console: `CMD:TAP fx fy`, `CMD:SWIPE ms x1 y1 x2 y2`, `CMD:SCREENSHOT`, `CMD:ALINK DUMP`.
+Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
+
+- [ ] Book still opens, turns pages, sleeps and wakes as before.
+- [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0`. `agentlink trace` shows `proto [0,30]`.
+- [ ] Deck: Home > Agents, **one fast refresh**. 5 min of agent work, nothing urgent: no repaint. (H4)
+- [ ] A request: hero frames it within 3 s, one paint. Answer on PC: one more paint. (H4)
+- [ ] Hero tap opens Focus on Request: diff lines and note show; Deny `0.734 0.746` works; Allow hold. (H6)
+- [ ] Eye opens Review: pages turn `0.8 0.5` / `0.15 0.5`, one refresh each; lines match the terminal diff. (H5)
+- [ ] A form (AskUserQuestion, several questions): every question reachable, Send appears. (H6)
+- [ ] Now tab `0.743 0.116`: bell, snooze, stop (hold), queued-message cross each act in one paint. (H7)
+- [ ] Trail tab: calls map matches the session. (H7)
+- [ ] Dock `0.5 0.956` opens Gauges; numbers match Claude Code's usage. (H4)
+- [ ] Legend mark `0.835 0.046`; last page toggles pips `0.5 0.616` and glow `0.5 0.706`. (H1, H8)
+- [ ] In a book: request banner after 2 s, light pulses and goes back to your brightness; swipe it away, pip stays; corner `0.92 0.05` opens it. (H8)
+- [ ] Light off mid-pulse, then sleep: light comes back at your level, not the pulse's. (H8 step 4)
+- [ ] Desk pin `0.72 0.046` on USB: fills, stays awake; off the cable it sleeps as before. (H8)
+- [ ] Unplug USB with BLE paired: link moves to BLE. `agentlink power` still lists spans.
+- [ ] No ghosting after an hour of use; count full refreshes in the log.
+
+## 3. Not done, or risky
+
+- Nothing measured on the panel: draw times, refresh counts, power and touch hit sizes are host numbers.
+- The `agentlink` env (boards without PSRAM, X4/X3) was not built tonight.
+- Refusal crosses stay until the next press (not 1.5 s) on Request and Review, to save a refresh.
+- Snooze shows no snoozed state. Gauges shows no weekday for a reset more than a day away.
+- Copilot `apply_patch` has no review body.
+- The long press on the pips' corner (open Deck) was not built: it would fight the page's word lookup.
+- The pips' white patch can cover a few pixels of text on a page that starts very high.
+- Core `scripts/check commits` fails on one old commit from main (`12f4a36`), not from tonight.
+- Static RAM +104 B; the link is one 30 KB allocation (was 21 KB); Review takes 8.3 KB while open.
+- If a screen flashes too much: `agentscreens::OPEN_CLEAN`; `CMD:ALINK GLOW 0`, `PIPS 0`, `DESK 0` turn the new extras off.
+
+## 4. Checks and size
+
+Final, clean build of `exp/overhaul`:
+
+| Check | Result |
+| --- | --- |
+| `pio run -e agentlink-x4pro` | SUCCESS. RAM 117 796 B (35.9%). Flash 5 556 234 B (84.8%), +67 976 B since `4fa968bc` |
+| OTA slot (`app0`/`app1`, 0x640000 = 6 553 600 B) | `firmware.bin` 5 561 616 B: fits, 991 984 B (15.1%) free |
+| `pio check -e agentlink-x4pro` (low, medium, high) | PASSED, no defects |
+| Host tests: `build/al`, `build/aui` | 144 / 144, 109 / 109 |
+| Firmware host suite `test/` (books, drain log, NimBLE bond store …) | 1460 / 1460 |
+| clang-format 21 on every changed C++ file | clean (one test file reformatted) |
+| `usb_e2e.py`: reader link on a pty against the 0.30 daemon | 19 / 19 PASS (approve, deny, detail, review, pings) |
+| Core `scripts/check --changed` | every area passes but `commits` (old `12f4a36`) |
+| Core `scripts/check daemon protocol` | PASS (cargo tests, device / USB / OTA e2e) |
+| Core `lint_rust.py` | 574 findings, baseline 574 |
+
+## 5. Install the daemon (PC)
+
+```sh
+cd <core checkout>                           # github.com/mrg327/agentlink
+git fetch origin && git switch claude/exp-overhaul && git pull --ff-only
+cd daemon && cargo build --release --workspace
+
+# back up what runs now
+B=~/.agentlink/bak-$(date +%Y%m%d) && mkdir -p "$B"
+for b in agentlinkd agentlink agentlink-hook; do cp "$(command -v $b)" "$B/"; done
+cp -r ~/.agentlink/fw "$B/" 2>/dev/null; ls "$B"
+
+# stop the old daemon by its PID (or `tools/launchd.sh uninstall` on macOS), then install
+cargo install --locked --path crates/agentlinkd
+cargo install --locked --path crates/agentlink
+cargo install --locked --path crates/agentlink-hook
+tools/launchd.sh install                     # macOS; elsewhere start agentlinkd as you do now
+agentlink status                             # daemon up, devices listed
+```
+
+## 6. Flash the reader
+
+```sh
+cd <fork checkout>                           # github.com/mrg327/crosspoint-agentlink
+git fetch origin && git switch exp/overhaul && git pull --ff-only
+pio run -e agentlink-x4pro
+
+# by USB (cable in, serial console closed)
+pio run -e agentlink-x4pro -t upload
+# or over the link, USB or BLE (a patch when the daemon has the running image)
+agentlink ota .pio/build/agentlink-x4pro/firmware.bin   # --device <uid prefix> if several
+```
+
+`agentlink ota` ends with `ok` once the reader says hello with the new `fw`. An image that never
+links rolls back by itself.
+
+## 7. Go back
+
+```sh
+# reader: the build before Folio
+git switch --detach 4fa968bc && pio run -e agentlink-x4pro -t upload
+#   (or: pio run -e agentlink-x4pro && agentlink ota .pio/build/agentlink-x4pro/firmware.bin)
+# daemon: core e3eb39e, or the backup
+git -C <core checkout> switch --detach e3eb39e && cd <core checkout>/daemon && cargo install --locked --path crates/agentlinkd   # and agentlink, agentlink-hook
+#   or: stop agentlinkd, copy "$B"/* back over the installed binaries, start it again
+```
+
+A 0.29 reader works with the 0.30 daemon, and a 0.30 reader with the 0.29 daemon (no review
+bodies). The NVS keys `pips`, `glow`, `desk` stay in namespace `alink`; the old build ignores them.
+
+## 8. Commits
+
+Fork `exp/overhaul`, on `4fa968bc`:
+plan `afaeee4c` `12589d27`;
+S1 design system `c636b210` `f9deb7c2` `653360be` `6cb7ca34` `ddb241a8` `0addeb6a` `65995d56` `b157a991`;
+S2 notes `e3c0ec74`;
+S3 reader data `b5f68957` `17ea3940` `8ddf8895` `4912cf2e` `a26b7306` `b41092b9`;
+S4 Deck `7a827a71` `69e101ea` `79c32221` `62435c75` `bebcb507`;
+S5 Review `5820041a` `f0bb7d61` `c8a0e898` `e8ee32df` `bbb224ab` `a4614763`;
+S6 Focus Request `1a19ef19` `b63ddad9` `96ac688a` `3532c09a` `d7d2b641`;
+S7 Focus Now, Trail `2523b59f` `fd7d9b02` `d6642a9c` `8f08d35d` `5d05d1c5` `eabc16c6`;
+S8 Pulse, Desk `48009aa3` `4cb94d04` `970c344b` `7c4f07e3` `38db5e95` `436ed6d9` `d5386aee`;
+wrap-up: the commit that adds this sheet (`git log -1 origin/exp/overhaul`).
+
+Core `claude/exp-overhaul`, on `e3eb39e`: `3cd221e` `1fecc09` `8bfc4c7` `252f7a2` (protocol 0.30,
+issue 20261209-d672), `6940b44` `20243d9` (drawable review text, issue 20261209-bac0).

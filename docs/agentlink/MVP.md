@@ -932,7 +932,7 @@ the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the t
 | `agentlink-x4pro`, KEYS 0.27 (from `ca36bc7`, 5 446 430 B) | 114 148 B (+0) | 5 447 814 B (83.1%, +1 384) |
 | `agentlink-x4pro`, swipe typing (from `2ab08d2`: 114 980 B, 5 464 758 B) | 115 116 B (+136) | 5 466 842 B (83.4%, +2 084) |
 | `agentlink-x4pro`, drain log (from 115 236 B, 5 478 770 B) | 115 692 B (+456) | 5 486 534 B (83.7%, +7 764) |
-| `agentlink-x4pro`, Folio ([overhaul/](overhaul/MORNING.md#4-sizes); from 117 692 B, 5 488 258 B measured on its build machine) | 117 796 B (+104) | 5 556 226 B (84.8%, +67 968) |
+| `agentlink-x4pro`, Folio ([overhaul/](overhaul/NOTES.md#4-sizes); from 117 692 B, 5 488 258 B measured on its build machine) | 117 796 B (+104) | 5 556 234 B (84.8%, +67 976) |
 
 The link itself is heap (above), so static RAM barely moves. The last message and the keyboard add
 no static RAM: the link grows by 2.6 KB of heap (PSRAM on the X4 Pro; 120 B of it the 0.27
@@ -1009,7 +1009,7 @@ up past 12 s on pings.
 ## Hardware test: the done banner
 
 In Folio's look (PLAN 7.1; the pictures `overhaul/preview/pulse-done.png`, `pulse-error.png`,
-`pulse-request.png`; the rest of Pulse is H8 in [overhaul/MORNING.md](overhaul/MORNING.md)). On
+`pulse-request.png`; the rest of Pulse is H8 in [overhaul/NOTES.md](overhaul/NOTES.md)). On
 the X4 Pro, linked, a book open (EPUB), Claude Code on the PC; watch `ALINK banner:` lines:
 
 1. **Away from the terminal.** Prompt the agent, switch to another window, read. When the turn ends:

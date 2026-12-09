@@ -1,33 +1,12 @@
-# Folio: the morning review
+# Folio: build notes and hardware tests
 
-The owner's sheet for the overnight build of [PLAN.md](PLAN.md). Every stream fills in its part.
-Nothing here has run on a panel: each stream says "builds and passes its host tests", and the
-hardware tests below are what to check on the X4 Pro.
+Each stream's notes for the overnight build of [PLAN.md](PLAN.md), with the full hardware tests
+H1 to H8. The short sheet is [MORNING.md](MORNING.md). Nothing here has run on a panel: each stream
+says "builds and passes its host tests".
 
 ## 1. Flash
 
-Branches: `exp/overhaul` in this fork, `claude/exp-overhaul` in core.
-
-Pull both branches, build and restart the daemon from core's branch, then flash the reader from
-the machine it is plugged into (USB):
-
-```sh
-# Reader (on the machine the X4 Pro is plugged into)
-git fetch origin && git checkout exp/overhaul && git pull --rebase
-pio run -e agentlink-x4pro -t upload
-
-# Core (S2 moved it to protocol 0.30)
-git fetch origin && git checkout claude/exp-overhaul && git pull --rebase
-cd daemon && cargo build --workspace
-# stop the running agentlinkd by its PID (never `pkill -x agentlinkd` on a machine that runs it as
-# a service), then start the new one as usual: `cargo run -p agentlinkd`, or on macOS
-# `cargo install --locked --path crates/agentlinkd && tools/launchd.sh install`
-cargo run -p agentlink -- status        # the daemon is up, the reader is listed under devices
-```
-
-A 0.30 daemon serves today's 0.29 reader and the watch exactly as before (the new keys and
-`cmd review` are gated on the device's minor). A 0.30 reader against an older daemon gets no
-review bodies and shows a request's full text as before.
+The install, flash and rollback steps are in [MORNING.md](MORNING.md) §5 and §6.
 
 ## 2. What was built
 
@@ -271,8 +250,9 @@ MVP.md points at Folio and its done-banner test is in the new look.
 | after S6 | 117 716 (+0) | 5 541 058 (+4 592) |
 | after S7 | 117 716 (+0) | 5 549 150 (+8 092) |
 | after S8 (`38db5e95`) | 117 796 (+80) | 5 556 226 (+7 076) |
+| final, clean build (`d5386aee`) | 117 796 (+0) | 5 556 234 (+8) |
 
-Folio as a whole: +104 B of static RAM and +67 968 B of flash on this machine (84.8% of the app
+Folio as a whole: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B.
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
