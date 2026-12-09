@@ -26,6 +26,9 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentDay.h"
+#endif
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -782,6 +785,20 @@ void SleepActivity::onEnter() {
   } else {
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
   }
+
+#if defined(CROSSPOINT_AGENTLINK)
+  // The Colophon (docs/agentlink/overhaul/FUN.md): the day in agents, in place of the sleep screen
+  // when the reader was not put down on a book. Blank, Quick Resume and the transparent modes keep
+  // theirs. The same two refreshes as the default screen: a clean pass, then the page.
+  if (!APP_STATE.lastSleepFromReader && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::BLANK &&
+      agentday::posterDue()) {
+    renderBlankSleepScreen();
+    renderer.clearScreen();
+    agentday::drawPoster(renderer);
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
+#endif
 
   switch (SETTINGS.sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):

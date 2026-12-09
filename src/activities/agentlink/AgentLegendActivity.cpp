@@ -85,6 +85,7 @@ void AgentLegendActivity::onEnter() {
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = I18n::getInstance().get(WORDS[i]);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Pips)] = tr(STR_AGENTS_PIPS);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Glow)] = tr(STR_AGENTS_GLOW);
+  view.settingWords[static_cast<int>(agentui::LegendSetting::Fun)] = tr(STR_AGENTS_BLOT);
   show(0);
 }
 
@@ -95,6 +96,7 @@ void AgentLegendActivity::show(const int page) {
     view.page = layout.page;
     view.settings[static_cast<int>(agentui::LegendSetting::Pips)] = agentlinksvc::pipsOn() ? 1 : 0;
     view.settings[static_cast<int>(agentui::LegendSetting::Glow)] = agentlinksvc::glowMode();
+    view.settings[static_cast<int>(agentui::LegendSetting::Fun)] = agentlinksvc::funMode();
   }
   requestUpdate();
 }
@@ -130,6 +132,9 @@ void AgentLegendActivity::loop() {
       break;
     case static_cast<int>(agentui::LegendSetting::Glow):
       agentlinksvc::setGlow(static_cast<uint8_t>((agentlinksvc::glowMode() + 1) % 3));
+      break;
+    case static_cast<int>(agentui::LegendSetting::Fun):
+      agentlinksvc::setFun(static_cast<uint8_t>((agentlinksvc::funMode() + 1) % 3));
       break;
     default:
       return;

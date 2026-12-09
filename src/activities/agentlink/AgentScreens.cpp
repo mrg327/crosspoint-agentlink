@@ -66,6 +66,7 @@ void deckInputs(agentui::DeckInputs& in) {
   in.nowMs = millis();
   // Quarters, as the rail draws them.
   in.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  in.blot = agentlinksvc::funMode() >= 1;
   in.searching = tr(STR_AGENTS_SEARCHING);
   in.windowLabel[0] = tr(STR_AGENTS_WINDOW_5H);
   in.windowLabel[1] = tr(STR_AGENTS_WINDOW_WEEK);

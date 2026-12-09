@@ -45,7 +45,8 @@ agentlink::TransportMode mode();
 void describe(char* out, size_t cap);
 // A CMD:ALINK verb that main.cpp does not handle itself, upper-cased and trimmed. DUMP prints the
 // link's model on the serial console: a line for the link, one per session and request, one for
-// usage and one for the graph. False for a verb it does not know (main.cpp then answers ALINK_ERR).
+// usage and one for the graph. DAY prints the day's ledger. False for a verb it does not know (main.cpp then answers
+// ALINK_ERR).
 bool command(const char* verbAndArgs);
 
 // Folio's settings (docs/agentlink/overhaul/PLAN.md 7.1, 7.11), kept in NVS namespace "alink":
@@ -58,6 +59,11 @@ uint8_t glowMode();
 void setGlow(uint8_t mode);
 bool deskOn();
 void setDesk(bool on);
+// The fun (docs/agentlink/overhaul/FUN.md), key "fun": 0 off, 1 Blot on the quiet Deck, 2 (the
+// default) Blot and the Colophon as the sleep screen. Set by CMD:ALINK FUN 0|1|2 and the Legend's
+// last page.
+uint8_t funMode();
+void setFun(uint8_t mode);
 
 // The agentlink radio is up.
 bool radioUp();

@@ -28,6 +28,7 @@
 #if defined(CROSSPOINT_AGENTLINK_OTA)
 #include "AgentLinkOta.h"
 #endif
+#include "AgentDay.h"
 #include "AgentGlow.h"
 
 #ifndef CROSSPOINT_AGENTLINK_TRANSPORT
@@ -103,9 +104,12 @@ constexpr const char* PREFS_BT_MIGRATED = "btmaster";
 constexpr const char* PREFS_PIPS = "pips";
 constexpr const char* PREFS_GLOW = "glow";
 constexpr const char* PREFS_DESK = "desk";
+constexpr const char* PREFS_FUN = "fun";
 constexpr uint8_t GLOW_MAX = 2;  // agentui::GLOW_ALL
+constexpr uint8_t FUN_MAX = 2;   // Blot and the Colophon
 bool pipsSetting = true;
 uint8_t glowSetting = 1;  // agentui::GLOW_REQUESTS
+uint8_t funSetting = FUN_MAX;
 bool deskSetting = false;
 char lastHost[33] = {};
 
@@ -286,6 +290,8 @@ void loadSettings() {
   const uint8_t g = prefs.getUChar(PREFS_GLOW, 1);
   glowSetting = g > GLOW_MAX ? 1 : g;
   deskSetting = prefs.getUChar(PREFS_DESK, 0) != 0;
+  const uint8_t f = prefs.getUChar(PREFS_FUN, FUN_MAX);
+  funSetting = f > FUN_MAX ? FUN_MAX : f;
   prefs.end();
 }
 
@@ -312,6 +318,7 @@ void setupSerial() {
   logSerial.setRxBufferSize(RX_QUEUE_BYTES);
   loadMode();
   loadSettings();
+  agentday::begin();
 }
 
 bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
@@ -404,6 +411,7 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 
   if (bundle->via == Transport::Usb) bundle->link.setLineHandler(lineFn, lineCtx);
   bundle->link.tick(millis());
+  agentday::tick(bundle->link);
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   agentlinkota::tick();
 #endif
@@ -424,6 +432,7 @@ void stop() {
 
 void beforeSleep() {
   agentglow::cancel();
+  agentday::beforeSleep(bundle ? &bundle->link : nullptr);
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   agentlinkota::beforeSleep();
 #endif
@@ -454,16 +463,17 @@ TransportMode mode() { return currentMode; }
 void describe(char* out, const size_t cap) {
   const agentlink::Link* l = link();
 #if defined(CROSSPOINT_AGENTLINK_BLE)
-  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s pips %d glow %u desk %d",
+  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s pips %d glow %u desk %d fun %u",
            modeName(currentMode), usbFallback.silentNow() ? " (usb silent)" : "", agentlink::transportName(transport()),
            l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
            agentlinkble::running() ? agentlinkble::name() : "off", agentlinkble::ready() ? " ready" : "",
            static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0,
-           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0);
+           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting));
 #else
-  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s pips %d glow %u desk %d", modeName(currentMode),
-           agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
-           lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0, static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0);
+  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s pips %d glow %u desk %d fun %u",
+           modeName(currentMode), agentlink::transportName(transport()),
+           l && l->state() == agentlink::LinkState::Linked ? 1 : 0, lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0,
+           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting));
 #endif
 }
 
@@ -518,7 +528,7 @@ void dump(const agentlink::Link& l) {
 }  // namespace
 
 bool command(const char* verbAndArgs) {
-  // PIPS 0|1, GLOW 0|1|2, DESK 0|1: Folio's settings; the status line that follows shows them.
+  // PIPS 0|1, GLOW 0|1|2, DESK 0|1, FUN 0|1|2: Folio's settings; the status line that follows shows them.
   unsigned v = 0;
   char extra = 0;
   if (sscanf(verbAndArgs, "PIPS %u%c", &v, &extra) == 1 && v <= 1) {
@@ -531,6 +541,14 @@ bool command(const char* verbAndArgs) {
   }
   if (sscanf(verbAndArgs, "DESK %u%c", &v, &extra) == 1 && v <= 1) {
     setDesk(v != 0);
+    return true;
+  }
+  if (sscanf(verbAndArgs, "FUN %u%c", &v, &extra) == 1 && v <= FUN_MAX) {
+    setFun(static_cast<uint8_t>(v));
+    return true;
+  }
+  if (strcmp(verbAndArgs, "DAY") == 0) {
+    agentday::dump();
     return true;
   }
   if (strcmp(verbAndArgs, "DUMP") == 0) {
@@ -597,6 +615,16 @@ void setDesk(const bool on) {
   deskSetting = on;
   saveSetting(PREFS_DESK, on ? 1 : 0);
   LOG_INF("ALINK", "desk %d", on ? 1 : 0);
+}
+
+uint8_t funMode() { return funSetting; }
+
+void setFun(const uint8_t mode) {
+  const uint8_t m = mode > FUN_MAX ? FUN_MAX : mode;
+  if (m == funSetting) return;
+  funSetting = m;
+  saveSetting(PREFS_FUN, m);
+  LOG_INF("ALINK", "fun %u", static_cast<unsigned>(m));
 }
 
 bool busy() {
