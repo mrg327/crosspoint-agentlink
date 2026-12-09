@@ -77,7 +77,7 @@ Final, clean build of `exp/overhaul`:
 | With the fun (FUN.md), on top of the rows above | `pio run`: RAM 117 940 B (+144), flash 5 567 738 B (85.0%, +11 504); `firmware.bin` 5 573 120 B, 980 480 B free. `pio check`: no defects. `build/aui` 127 / 127, `build/al` 144 / 144, `test/` 1478 / 1478. clang-format 21 clean |
 | With the audit fixes (AUDIT.md, NOTES H10) | `pio run`: RAM 117 964 B (36.0%), flash 5 573 094 B (85.0%); `firmware.bin` 5 578 464 B, 975 136 B free. `pio check`: no defects. `build/aui` 135 / 135, `build/al` 148 / 148, `test/` 1490 / 1490. clang-format 21 clean |
 | With Home (HOME.md, NOTES H11) | `pio run`: RAM 117 964 B (36.0%, +0), flash 5 585 354 B (85.2%, +12 260); `firmware.bin` 5 590 736 B, 962 864 B (14.7%) free. `pio check`: no defects. `build/aui` 150 / 150, `build/al` 148 / 148, `test/` 1505 / 1505. clang-format 21 clean |
-| With the user-test fixes (NOTES H12) | `pio run`: RAM 118 044 B (36.0%, +80), flash 5 591 942 B (85.3%, +6 588); `firmware.bin` 5 597 312 B, 956 288 B (14.6%) free. `build/aui` 160 / 160, `build/al` 150 / 150. clang-format 21 clean |
+| With the user-test fixes (NOTES H12, bench fixes merged) | `pio run`: RAM 118 044 B (36.0%, +80), flash 5 591 898 B (85.3%, +6 544); `firmware.bin` 5 597 280 B, 956 320 B (14.6%) free. `pio check`: no defects. `build/aui` 162 / 162, `build/al` 150 / 150; `test/` not run (disk). clang-format 21 clean |
 | Core `scripts/check --changed` | every area passes but `commits` (old `12f4a36`) |
 | Core `scripts/check daemon protocol` | PASS (cargo tests, device / USB / OTA e2e) |
 | Core `lint_rust.py` | 574 findings, baseline 574 |

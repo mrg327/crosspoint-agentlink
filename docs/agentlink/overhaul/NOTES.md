@@ -915,17 +915,18 @@ states, the hits, the urgent set and the gate each have a test).
 
 ### H12. User-test fixes
 
-The blind user test's findings (the bench's two fixes included: its branch was not pushed, so they
-were redone here). Needs a 0.31 daemon (core `3d7a4d4`) for steps 4 and 5; an older one works
+The blind user test's findings, with the bench's two fixes (hold hint, countdown) merged from
+`usertest-fixes`. Needs a 0.31 daemon (core `3d7a4d4`) for steps 4 and 5; an older one works
 without the error text. Watch `ALINK focus repaint` and `ALINK ui` lines.
 
-1. **Hold, at once.** In Focus tap Allow (or Stop on Now) and let go at once: nothing is sent; on
-   the **first** release the hold mark inverts and "Hold to confirm" shows over the bar (Request: in
-   the context row; Review: in the page dots' row). One paint. Hold properly: it sends as before.
-2. **Countdown.** Leave a request open in Focus with 3 min left: the timer reads `3m`, `2m`, `1m`,
-   then `45s`, `30s`, `15s`: one paint per step, none between (count the `focus repaint` lines:
-   at most one a minute, then one per 15 s). The hourglass now means time left only: turn
-   durations show a clock.
+1. **Hold, at once** (the bench's fix, merged from `usertest-fixes`; H10 step on the hold has it
+   too). Tap Allow and let go at once: nothing is sent; on the **first** release the hold mark
+   inverts, and on a request "Hold to confirm" shows in the context row (Review: in the page dots'
+   row). On the Now leaf only the mark inverts: nothing moves. One paint. A refusal's row wins.
+2. **Countdown.** Leave a request open in Focus, and in Review, with 3 min left: the timer reads
+   `3m`, `2m`, `1m`, then `45s`, `30s`, `15s`, one paint per step and none between (at most one a
+   minute, then one per 15 s); never during a hold. The figure is the step's, so it is never ahead
+   of the time left. The hourglass now means time left only: turn durations show a clock.
 3. **Open on PC.** On a request tap the monitor: within a moment the PC with a check and "Answer on
    PC" fill the screen for 2 s (a tap skips it), then the next request or back where you came from.
    The Deck's spine and hero, and the agent's Now leaf, mark the agent as waiting on the PC
@@ -955,7 +956,7 @@ without the error text. Watch `ALINK focus repaint` and `ALINK ui` lines.
 11. **Deck hero.** A request or a new agent: the hero's first content after it showed empty
     repaints once (within 3 s), not at the next unrelated paint.
 
-Without a device: `ctest --test-dir build/aui -R "UserTest|Countdown|Format"`.
+Without a device: `ctest --test-dir build/aui -R "UserTest|Countdown|HoldHint|Format"`.
 
 ## 7. If something looks wrong
 
