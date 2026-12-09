@@ -915,14 +915,21 @@ int AgentDetailActivity::buttonAt(const int x, const int y) const {
 bool AgentDetailActivity::handleTouch() {
   if (!mappedInput.hasTouch() || hold.byConfirm()) return false;
   if (!hold.active()) {
-    // A sideways swipe turns the leaf; up or down, the agent.
-    const auto swipe = mappedInput.wasSwipe();
+    // A sideways swipe turns the leaf. Up or down from the rail or the tabs changes the agent; from a
+    // request's text it opens Review, to read more (audit P1-12), and elsewhere it does nothing.
+    int sx = 0, sy = 0;
+    const auto swipe = mappedInput.wasSwipe(&sx, &sy);
     if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) {
       turnLeaf(swipe == MappedInputManager::SwipeDir::Left ? 1 : -1);
       return true;
     }
     if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
-      if (!view.lost) switchAgent(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+      if (view.lost) return true;
+      if (geo.rail.rail.contains(sx, sy) || geo.tabRow.contains(sx, sy)) {
+        switchAgent(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+      } else if (leaf == FocusLeaf::Request && geo.content.contains(sx, sy)) {
+        openReview();
+      }
       return true;
     }
     int tx = 0, ty = 0;
