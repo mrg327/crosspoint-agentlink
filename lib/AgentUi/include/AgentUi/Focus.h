@@ -244,9 +244,10 @@ uint32_t focusActHoldMs(const FocusView& v, int act);
 // ---- The layout: every zone and everything you can tap. From Tokens only.
 
 constexpr int FOCUS_TABS = 3;
-constexpr int FOCUS_TIMER_W = 88;  // the hourglass and "300s"
-constexpr int FOCUS_PILL_W = 64;   // "1/3"
-constexpr int FOCUS_ROW_H = 72;    // an option
+constexpr int FOCUS_TAB_CELLS = 3;  // Request, Now, Trail: always three cells, an absent tab left empty
+constexpr int FOCUS_TIMER_W = 88;   // the hourglass and "300s"
+constexpr int FOCUS_PILL_W = 64;    // "1/3"
+constexpr int FOCUS_ROW_H = 72;     // an option
 constexpr int FOCUS_TITLE_H = 44;
 constexpr int FOCUS_NOTE_H = 30;
 constexpr int FOCUS_CONTEXT_H = 30;

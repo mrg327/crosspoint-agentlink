@@ -50,6 +50,9 @@ size_t firstLine(const char* t) {
   return n;
 }
 
+// The fixed cell of a tab (P1-13).
+int tabCell(const FocusLeaf leaf) { return leaf == FocusLeaf::Request ? 0 : (leaf == FocusLeaf::Trail ? 2 : 1); }
+
 }  // namespace
 
 // ---- The excerpt
@@ -665,8 +668,10 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
     if (v.hasRequest) out.tabLeaf[out.tabCount++] = FocusLeaf::Request;
     out.tabLeaf[out.tabCount++] = FocusLeaf::Now;
     if (v.trail) out.tabLeaf[out.tabCount++] = FocusLeaf::Trail;
+    // Three fixed cells, Request, Now, Trail (audit P1-13): a tab never moves when a request comes
+    // or goes; an absent one leaves its cell empty.
     for (int i = 0; i < out.tabCount; ++i) {
-      out.tabs[i] = tabBox(out.tabRow, out.tabCount, i);
+      out.tabs[i] = tabBox(out.tabRow, FOCUS_TAB_CELLS, tabCell(out.tabLeaf[i]));
       if (out.tabLeaf[i] == shown) out.activeTab = static_cast<int8_t>(i);
     }
   }
@@ -784,24 +789,26 @@ void drawRailPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
     drawPill(c, l.pill.centred(l.pill.w - GAP, 36), fig, Font::Label);
   }
   if (l.tabCount > 0) {
-    const ag::Glyph* glyphs[FOCUS_TABS] = {};
+    const ag::Glyph* glyphs[FOCUS_TAB_CELLS] = {};
     for (int i = 0; i < l.tabCount; ++i) {
       // The Now tab beside a Request tab: the request carries the needs-you mark, Now the work.
       const bool waits = v.look == Look::NeedsYou || v.look == Look::Asks;
       const ag::Glyph* now = v.hasRequest && waits ? &ag::work28 : &lookGlyph<28>(v.look);
+      const int cell = tabCell(l.tabLeaf[i]);
       switch (l.tabLeaf[i]) {
         case FocusLeaf::Request:
-          glyphs[i] = v.asks ? &ag::question28 : &ag::wait28;
+          glyphs[cell] = v.asks ? &ag::question28 : &ag::wait28;
           break;
         case FocusLeaf::Trail:
-          glyphs[i] = &ag::trail28;
+          glyphs[cell] = &ag::trail28;
           break;
         default:
-          glyphs[i] = now;
+          glyphs[cell] = now;
           break;
       }
     }
-    drawTabs(c, l.tabRow, glyphs, l.tabCount, l.activeTab);
+    const int active = l.activeTab >= 0 ? tabCell(l.tabLeaf[l.activeTab]) : -1;
+    drawTabs(c, l.tabRow, glyphs, FOCUS_TAB_CELLS, active);
   }
 }
 

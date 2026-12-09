@@ -488,3 +488,23 @@ TEST(Focus, TheRuleIsShownWholeOrNotOffered) {
     hourglass |= op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::hourglass20;
   EXPECT_TRUE(hourglass);
 }
+
+// Audit P1-13: the Now tab keeps its cell whether a request waits or not.
+TEST(Focus, TabsKeepTheirCells) {
+  auto withRequest = scene("focus-request-diff");
+  auto without = scene("focus-now-working");
+  FocusLayout a, b;
+  layoutFocus(scenes::X4PRO_AREA, withRequest->view, a);
+  layoutFocus(scenes::X4PRO_AREA, without->view, b);
+  const auto nowBox = [](const FocusLayout& l) {
+    for (int i = 0; i < l.tabCount; ++i) {
+      if (l.tabLeaf[i] == FocusLeaf::Now) return l.tabs[i];
+    }
+    return Box{};
+  };
+  ASSERT_FALSE(nowBox(a).empty());
+  ASSERT_FALSE(nowBox(b).empty());
+  EXPECT_EQ(nowBox(a).x, nowBox(b).x);
+  EXPECT_EQ(nowBox(a).w, nowBox(b).w);
+  for (int i = 0; i < a.tabCount; ++i) EXPECT_EQ(a.tabs[i].w, a.tabRow.w / FOCUS_TAB_CELLS);
+}
