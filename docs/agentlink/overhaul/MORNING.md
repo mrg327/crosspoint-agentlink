@@ -209,6 +209,10 @@ replaces S6's "until the next press"). From the stretch list: the lane kind's ma
 - S7: the message card is a fixed 144 px (three lines of Body) even for a one-line message.
 - S7: a refused command takes a 30 px row over the bar for its reason; that can leave a card out
   for those 1.5 s (the question before the message card).
+- S7 review: an accepted bell, cross or Run again repaints once its effect is in the model (up to
+  0.6 s after `ok`), not with the result alone (which showed the old bell or card until the next
+  touch). A held button whose board moved under it (a card came or went) sends nothing on release.
+  The front keys skip buttons that are off.
 - S7: "+N earlier" is the one word on the Trail (`STR_AGENTS_EARLIER`, added to english.yaml).
 - S7: what is pure is tested (which acts, on or off, what each sends and with which hold); the
   switch in `AgentDetailActivity::activate()` from a `FocusCmd` to the `Link` call, the graph's
@@ -546,7 +550,7 @@ countdown or the age).
 ### H7. Focus: the Now and Trail leaves (S7)
 
 Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, the serial console open.
-Every paint Focus asks for logs `ALINK focus repaint: leaf now|request rid <rid> acts <n>`, then
+Every paint Focus asks for logs `ALINK focus repaint: leaf now|request|trail rid <rid> acts <n>`, then
 `ALINK ui focus draw=<ms> mode=fast|half` (budget 35 ms for Now, 45 ms for Trail, at 240 MHz). A
 graph asked for logs `ALINK focus graph: sid <sid> n <calls>`. A Now command logs `ALINK cmd <id>
 sent: kind 9 sid <sid> rid 0` (kind 9 is every Now act), then `ALINK cmd <id> ok: …` or `ALINK cmd
@@ -568,9 +572,13 @@ waits): Request 0.176, Now 0.5, Trail 0.823, at y 0.116; a look again on the lea
    nothing new, no refresh.
 2. **A held stop.** Hold stop 1 s: it inverts at 1 s (**one refresh**); lift: `kind 9`, `ok`; the
    agent's turn is interrupted in its terminal (Escape). Lift before 1 s: nothing sent, no refresh.
-   Against a daemon that does not type into terminals stop is hatched and does nothing.
-3. **The bell and a finish banner.** Tap the bell: `kind 9`, `ok`, the bell fills (**one refresh**
-   once the result is in; the session's next delta carries `ntf`). Put another window in front of
+   Against a daemon that does not type into terminals stop is hatched and does nothing. Hold stop
+   while the turn ends (or a new message card comes): the bar's buttons move or stop goes off under
+   the finger, and the release sends **nothing** (no `kind 9`): a board that moved never sends the
+   act now under the finger.
+3. **The bell and a finish banner.** Tap the bell: `kind 9`, `ok`, the bell fills in **one refresh**:
+   the repaint waits for the session's next delta carrying `ntf` (at most 0.6 s after `ok`), so
+   the result and the filled bell show together. Tap it again: it empties the same way. Put another window in front of
    the agent's terminal and let the turn finish: the done banner shows over a book or the Deck
    (the pulse comes with S8). The bell is hatched once the agent no longer works.
 4. **A suggested reply.** A turn that ends with a question and suggested replies (the daemon's
@@ -581,7 +589,7 @@ waits): Request 0.176, Now 0.5, Trail 0.823, at y 0.116; a look again on the lea
 5. **A queued message.** While the agent works, open the keyboard (the first button), type a
    message and send it: the daemon queues it. Back on Now the queued card shows its start and a
    cross (`preview/focus-now-queued.png`). Tap the cross (`CMD:TAP 0.902 0.521` with a ribbon and
-   a two-line summary): `kind 9`, `ok`; the card goes (**one refresh**), `CMD:ALINK DUMP` shows the
+   a two-line summary): `kind 9`, `ok`; the card goes in **one refresh** (held up to 0.6 s for the delta that clears `qd`), `CMD:ALINK DUMP` shows the
    session's `qd` as 0 bytes, and the daemon does not type the message when the turn ends.
 6. **A job.** In a shell set up with `eval "$(agentlink shell-init bash)"` (or zsh) run a command
    of 20 s or more twice, e.g. `sleep 25; false`. On its second run open it from the Deck: no
@@ -589,7 +597,8 @@ waits): Request 0.176, Now 0.5, Trail 0.823, at y 0.116; a look again on the lea
    first run and the seconds so far (they move only with a repaint: tap the state row). When it
    ends: the exit status with a cross (1) and its length, and Run again in the keyboard's place
    (`preview/focus-now-job-ended.png`). Hold Run again 1 s, lift: `kind 9`, `ok`; the command runs
-   again in its shell.
+   again in its shell and Now shows it at work (bar, stop) in **one refresh**, held up to 0.6 s for
+   the job's state.
 7. **The Trail of a turn with sub-agents.** Ask Claude Code for something that starts two or three
    sub-agents (e.g. "use two explore agents to find X and Y"). Turn to Trail (side key, swipe
    left, or its tab): `ALINK focus graph`, **one fast refresh** after at most 0.5 s. The header
