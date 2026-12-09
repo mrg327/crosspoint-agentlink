@@ -1028,6 +1028,19 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
     glyphIn(c, ag::next24, foot.cutRight(24));
     foot.cutRight(4);
     glyphIn(c, ag::eye20, foot.cutRight(20));
+    foot.cutRight(GAP);
+    // The cut made plain (audit P1-14): a dotted rule and the count of lines out of sight, as the
+    // diff's "~ 9" does; a tail the daemon cut has no count, only the rule.
+    const unsigned hidden = static_cast<unsigned>(ex.count - n) + ex.dropped;
+    if (hidden > 0) {
+      char fig[12];
+      snprintf(fig, sizeof(fig), "%u", hidden);
+      const int w = c.textWidth(Font::Label, fig, strlen(fig));
+      textMid(c, Font::Label, foot.cutRight(w), fig);
+      foot.cutRight(GAP);
+    }
+    const int y = foot.y + foot.h / 2;
+    for (int x = foot.x; x + 2 <= foot.right(); x += 8) c.fill(Box{x, y - 1, 2, 2});
   }
 }
 

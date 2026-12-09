@@ -322,6 +322,20 @@ TEST(Focus, MoreWhenTheBoxCannotHoldIt) {
     FocusLayout l;
     scenes::drawFocusScene(*sc, canvas, &l);
     EXPECT_TRUE(focusMore(l, sc->view)) << name;
+    // The cut is plain (audit P1-14): a dotted rule in the foot, and the hidden lines' count when known.
+    int dots = 0;
+    bool count = false;
+    const auto& ex = sc->view.excerpt;
+    const int shown = ex.count < l.boxLines ? ex.count : l.boxLines;
+    const std::string hidden = std::to_string(ex.count - shown + ex.dropped);
+    for (const auto& op : canvas.ops()) {
+      if (!l.foot.overlaps(op.box)) continue;
+      EXPECT_TRUE(l.content.encloses(op.box)) << name;
+      dots += op.kind == RecordCanvas::Kind::Fill && op.box.w == 2 && op.box.h == 2;
+      count |= op.kind == RecordCanvas::Kind::Text && op.text == hidden;
+    }
+    EXPECT_GT(dots, 10) << name;
+    if (hidden != "0") EXPECT_TRUE(count) << name << " hides " << hidden;
   }
   auto notice = scene("focus-notice");
   RecordCanvas canvas;
