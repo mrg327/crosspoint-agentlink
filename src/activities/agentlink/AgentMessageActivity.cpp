@@ -306,6 +306,17 @@ void AgentMessageActivity::show() {
   foldUntil = 0;
   painted = true;
   gate.show(agentui::urgentHash(view), agentui::allHash(view), millis());
+  // A page turned, or the buttons came, went or changed: they wait for this paint. Not for the
+  // armed cue or a refusal, which leave the buttons where they are (and a held finger on them).
+  agentlink::Fnv face;
+  face.add(static_cast<uint32_t>(view.page) | static_cast<uint32_t>(view.pages) << 16);
+  face.byte(static_cast<uint8_t>(view.state));
+  face.byte(static_cast<uint8_t>(view.actions));
+  face.byte(static_cast<uint8_t>((view.cleared ? 1 : 0) | (view.lost ? 2 : 0) | (view.keys ? 4 : 0)));
+  if (face.value() != shownFace) {
+    shownFace = face.value();
+    guard.arm();
+  }
   requestUpdate();
 }
 
@@ -322,6 +333,7 @@ void AgentMessageActivity::turnTo(const int page) {
 }
 
 int AgentMessageActivity::buttonAt(const int x, const int y) const {
+  if (!guard.live(millis())) return -1;  // the buttons as drawn are not on the panel yet
   if (!layout.hasActions || view.page + 1 < view.pages || view.state == ReviewState::Loading || view.cleared ||
       view.lost) {
     return -1;
@@ -552,10 +564,12 @@ void AgentMessageActivity::loop() {
 
 void AgentMessageActivity::render(RenderLock&&) {
   const uint32_t started = millis();
+  const uint32_t seq = guard.drawing();
   renderer.clearScreen();
   GfxCanvas canvas(renderer);
   agentui::drawReview(canvas, layout, view);
   agentscreens::present(renderer, "review", started, !presented);
   presented = true;
+  guard.shown(seq, millis());
 }
 #endif

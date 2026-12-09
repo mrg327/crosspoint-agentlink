@@ -213,7 +213,8 @@ TEST(Focus, ButtonsKeepTheirSizes) {
   EXPECT_EQ(l.acts[2].h, BTN_SECOND_H);
   EXPECT_EQ(l.acts[3].h, BTN_QUIET_H);
   EXPECT_EQ(l.acts[4].h, BTN_QUIET_H);
-  EXPECT_LT(l.acts[0].x, l.acts[1].x);
+  // Deny at the left, Allow (a hold) at the right (audit P0-2).
+  EXPECT_LT(l.acts[1].x, l.acts[0].x);
   EXPECT_LT(l.acts[0].y, l.acts[2].y);
   EXPECT_LT(l.acts[2].y, l.acts[3].y);
   // The leaf is 676 px under the rail and the tabs.

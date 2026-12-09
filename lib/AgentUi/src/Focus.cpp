@@ -399,8 +399,9 @@ Groups groups(const FocusView& v) {
     switch (groupOf(v, v.acts[i])) {
       case Group::Primary:
         if (v.acts[i].act == FocusAct::Send) g.send = true;
-        // Send leads its row, on PC follows.
-        if (v.acts[i].act == FocusAct::Send && g.np > 0) {
+        // Send leads its row, on PC follows. Deny leads too: Allow (a hold) takes the right, where a
+        // hurried second tap lands, so that tap sends nothing (audit P0-2).
+        if ((v.acts[i].act == FocusAct::Send || v.acts[i].act == FocusAct::Deny) && g.np > 0) {
           for (int k = g.np; k > 0; --k) g.primary[k] = g.primary[k - 1];
           g.primary[0] = i;
           ++g.np;

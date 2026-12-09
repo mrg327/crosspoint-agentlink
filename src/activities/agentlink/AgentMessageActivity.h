@@ -83,6 +83,10 @@ class AgentMessageActivity final : public Activity {
   uint32_t pendingCmd = 0;
   unsigned long foldUntil = 0;  // a command's result is awaited until then before painting
   agentlink::RepaintGate gate;
+  // The buttons take no touch until the paint that shows them is on the panel and settled (a
+  // second tap meant to turn the page must not land on Deny).
+  agentlink::TouchGuard guard;
+  uint32_t shownFace = 0;  // the page and the buttons' state last painted (show())
   AgentHold hold;
 
   std::unique_ptr<agentui::ReviewText> body;  // the text and its index, one block (PSRAM)

@@ -254,6 +254,10 @@ TEST(Review, ScenesDrawTheirMarks) {
   scenes::drawReviewScene(*last, c2, &l);
   EXPECT_EQ(hitReview(l, last->view, l.action[0].x + 4, l.action[0].y + 4), ReviewHit::Allow);
   EXPECT_EQ(hitReview(l, last->view, l.action[1].x + 4, l.action[1].y + 4), ReviewHit::Deny);
+  // Deny at the left, Allow (a hold) at the right, where a thumb pages: a stray tap sends nothing.
+  EXPECT_LT(l.action[1].x, l.action[0].x);
+  EXPECT_GT(l.action[0].right(), l.body.x + l.body.w * 2 / 3);
+  EXPECT_EQ(hitReview(l, last->view, l.action[0].right() - 4, l.action[0].y + 4), ReviewHit::Allow);
   auto cleared = scenes::makeReviewScene("review-cleared");
   RecordCanvas c3;
   scenes::drawReviewScene(*cleared, c3, &l);

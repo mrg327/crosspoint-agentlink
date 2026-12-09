@@ -137,12 +137,12 @@ struct ReviewView {
 
 struct ReviewLayout {
   RailLayout rail;
-  Box kind;    // the kind's glyph in the rail (a tap: the last page)
-  Box counts;  // "+12 -3"
-  Box timer;   // the hourglass and the seconds, or the PC mark
-  Box body;    // everything under the rail
-  Box text;    // the lines of a page
-  Box action[2];
+  Box kind;       // the kind's glyph in the rail (a tap: the last page)
+  Box counts;     // "+12 -3"
+  Box timer;      // the hourglass and the seconds, or the PC mark
+  Box body;       // everything under the rail
+  Box text;       // the lines of a page
+  Box action[2];  // Allow and Deny (Deny at the left), or the keyboard and on PC (on PC at the right)
   Box dots;
   int lineH = 0;
   int perPage = 1;

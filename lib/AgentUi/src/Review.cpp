@@ -241,9 +241,14 @@ void layoutReview(const Box& area, const ReviewView& v, ReviewLayout& out) {
     if (v.actions == ReviewActions::Message && !v.keys) {
       out.action[1] = row;  // on PC alone
     } else {
+      // An answer puts Deny (a tap) at the left and Allow (a hold) at the right, where a thumb turns
+      // the page: a stray page tap there sends nothing. A message keeps the keyboard first.
       const int half = (row.w - GAP) / 2;
-      out.action[0] = Box{row.x, row.y, half, row.h};
-      out.action[1] = Box{row.right() - half, row.y, half, row.h};
+      const Box left{row.x, row.y, half, row.h};
+      const Box right{row.right() - half, row.y, half, row.h};
+      const bool answer = v.actions == ReviewActions::Answer;
+      out.action[0] = answer ? right : left;
+      out.action[1] = answer ? left : right;
     }
   }
 }

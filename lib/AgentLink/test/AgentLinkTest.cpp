@@ -954,6 +954,34 @@ TEST(Repaint, OnlyUrgentContentRepaintsOnItsOwn) {
 
 // Desk mode (PLAN 7.11): cosmetic changes repaint too, at most once a minute; urgent ones keep their
 // 3 s floor.
+TEST(Repaint, TouchGuardWaitsForThePaintAndHalfASecond) {
+  TouchGuard g;
+  EXPECT_TRUE(g.live(10000));   // nothing armed: live
+  g.arm();                      // the last page's buttons are asked for
+  EXPECT_FALSE(g.live(10000));  // not on the panel yet
+  const uint32_t seq = g.drawing();
+  g.shown(seq, 10500);  // on the panel at 10.5 s
+  EXPECT_FALSE(g.live(10600));
+  EXPECT_FALSE(g.live(10999));
+  EXPECT_TRUE(g.live(11000));
+}
+
+TEST(Repaint, TouchGuardIgnoresAPaintThatBeganBeforeTheArm) {
+  TouchGuard g;
+  const uint32_t early = g.drawing();  // a paint already under way
+  g.arm();
+  g.shown(early, 1000);  // it lands, but it may not show what the arm was for
+  EXPECT_FALSE(g.live(5000));
+  const uint32_t late = g.drawing();
+  g.shown(late, 6000);
+  EXPECT_FALSE(g.live(6400));
+  EXPECT_TRUE(g.live(6500));
+  // Armed again before the second paint lands: still dead.
+  g.arm();
+  g.shown(late, 7000);
+  EXPECT_FALSE(g.live(9000));
+}
+
 TEST(Repaint, CosmeticFloorInDeskMode) {
   RepaintGate g;
   g.setCosmetic(true);

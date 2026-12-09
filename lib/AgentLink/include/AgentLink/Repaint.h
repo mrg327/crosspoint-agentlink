@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -71,6 +72,36 @@ class RepaintGate {
   uint32_t shownUrgent = 0;
   uint32_t shownAll = 0;
   uint32_t shownAt = 0;
+};
+
+// Answers a tap can reach stay dead until the panel shows them, and a moment more (audit P0-2,
+// P0-3): e-ink shows a paint about half a second after it is asked for, and a second tap aimed at
+// the old picture must not land on a button that is not drawn yet.
+constexpr uint32_t TOUCH_SETTLE_MS = 500;
+
+// The loop task arms the guard when it asks for a paint that moves or reveals answers; the render
+// task says which arm it drew and when that paint was on the panel. Answers are live once the
+// latest arm is shown and TOUCH_SETTLE_MS passed. A paint that began before the arm does not count.
+class TouchGuard {
+ public:
+  // Loop task: before requestUpdate() for the paint that shows the new answers.
+  void arm() { armedSeq.fetch_add(1); }
+  // Render task: at the start of a paint (under the render lock).
+  uint32_t drawing() const { return armedSeq.load(); }
+  // Render task: the paint that began with `seq` is on the panel.
+  void shown(const uint32_t seq, const uint32_t nowMs) {
+    if (seq != armedSeq.load()) return;
+    shownAt.store(nowMs);
+    shownSeq.store(seq);
+  }
+  bool live(const uint32_t nowMs) const {
+    return shownSeq.load() == armedSeq.load() && nowMs - shownAt.load() >= TOUCH_SETTLE_MS;
+  }
+
+ private:
+  std::atomic<uint32_t> armedSeq{0};
+  std::atomic<uint32_t> shownSeq{0};
+  std::atomic<uint32_t> shownAt{0};
 };
 
 }  // namespace agentlink
