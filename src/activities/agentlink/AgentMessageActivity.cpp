@@ -2,31 +2,38 @@
 #include "AgentMessageActivity.h"
 
 #include <AgentLink/Link.h>
+#include <AgentUi/Kinds.h>
+#include <Arduino.h>
 #include <GfxRenderer.h>
+#include <HalPowerManager.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 
+#include "AgentCanvas.h"
 #include "AgentKeysActivity.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
-#include "fontIds.h"
 
+using agentlink::Attention;
 using agentlink::Link;
-using agentscreens::Box;
+using agentui::ReviewActions;
+using agentui::ReviewButton;
+using agentui::ReviewHit;
+using agentui::ReviewKind;
+using agentui::ReviewState;
 
 namespace {
-constexpr int SIDE = 26;      // text margin
-constexpr int TEXT_GAP = 22;  // header to text
-constexpr int DOTS_H = 56;    // the page dots' band at the bottom
-constexpr int KEYS_H = 96;    // the keyboard button on the last page
-constexpr int KEYS_GAP = 8;
-constexpr int MAX_LINES = 600;
-// A quick link answers within this: the first paint then shows the whole text, not the preview.
-constexpr unsigned long FETCH_WAIT_MS = 700;
 constexpr uint8_t MAX_REFETCHES = 2;
+// An answer waits this long for its result (or the request's clear) before the screen repaints, so
+// an accepted one paints nothing and a refused one costs one repaint.
+constexpr unsigned long ANSWER_FOLD_MS = 1500;
+
+static_assert(agentui::REVIEW_TEXT_MAX == agentlink::DETAIL_MAX, "Review holds what a fetch brings");
 
 const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
   for (size_t i = 0; i < m.sessionCount(); ++i) {
@@ -35,91 +42,287 @@ const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t si
   return nullptr;
 }
 
-// Where the text goes: under the header, above the dots band.
-Box textArea(const GfxRenderer& renderer) {
-  const Box area = agentscreens::screenArea(renderer);
-  const int top = area.y + agentscreens::HEADER_H + TEXT_GAP;
-  return Box{area.x + SIDE, top, area.w - 2 * SIDE, area.y + area.h - DOTS_H - top};
+// Seconds left in a request's answer window as of now, 0 for none (or none left).
+uint32_t secondsLeft(const Attention& a, const Link& link) {
+  if (a.leftMs > 0) {
+    const uint32_t elapsed = static_cast<uint32_t>(millis()) - a.arrivedMs;
+    return a.leftMs > elapsed ? (a.leftMs - elapsed + 999) / 1000 : 0;
+  }
+  const uint32_t now = link.unixNow();
+  if (a.expUnix > 0 && now > 0) return a.expUnix > now ? a.expUnix - now : 0;
+  return 0;
 }
+
+// How a request's own text reads: a shell command in Code, anything else as prose.
+ReviewKind textKind(const agentlink::Session* s, const Attention& a) {
+  const uint8_t k = agentui::toolKind(s ? s->tool : nullptr, a.text);
+  return k == agentui::KIND_SHELL || k == agentui::KIND_GIT || k == agentui::KIND_TEST ? ReviewKind::Command
+                                                                                       : ReviewKind::Text;
+}
+
+ReviewKind reviewKind(const uint8_t rv) { return rv == AL_REVIEW_KIND_DIFF ? ReviewKind::Diff : ReviewKind::Plan; }
 }  // namespace
 
 AgentMessageActivity::AgentMessageActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
-    : Activity("AgentMessage", renderer, mappedInput), sid(sid) {}
+    : Activity("AgentMessage", renderer, mappedInput), sid(sid), rid(0) {}
+
+AgentMessageActivity::AgentMessageActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid,
+                                           const uint32_t rid)
+    : Activity("AgentMessage", renderer, mappedInput), sid(sid), rid(rid) {}
 
 void AgentMessageActivity::onEnter() {
   Activity::onEnter();
   enteredAt = millis();
-  Link* link = agentlinksvc::link();
-  if (link) {
-    if (const agentlink::Session* s = sessionOf(link->model(), sid)) lm = s->lm;
-    if (lm) link->fetchLastMessage(sid);
-  }
+  body = makeUniqueNoThrow<agentui::ReviewText>();
+  if (!body) LOG_ERR("ALINK", "OOM: review text (%u bytes)", static_cast<unsigned>(sizeof(agentui::ReviewText)));
+  const Link* link = agentlinksvc::link();
   {
     RenderLock lock(*this);
-    take();
-  }
-  // Painted from loop(): once the text is in, or after FETCH_WAIT_MS with the preview.
-}
-
-void AgentMessageActivity::take() {
-  const Link* link = agentlinksvc::link();
-  if (!link) return;
-  const agentlink::Session* s = sessionOf(link->model(), sid);
-  repo = s && s->repo[0] ? s->repo : tr(STR_AGENTS);
-  const bool k = agentscreens::canType(*link, sid);
-  if (k != keys) layoutWidth = 0;
-  keys = k;
-  const agentlink::Detail& d = link->detail();
-  std::string next;
-  if (fetch == Fetch::Done) {
-    // The fetched text stays ours after the link's buffer moves on (the keyboard, a new fetch).
-    next = d.isLastMessage(sid, lm) && d.done ? std::string(d.text) : text;
-  } else if (fetch == Fetch::Failed) {
-    // Denied (privacy meta): nothing to show but the glyph. Otherwise what the session holds.
-    if (!denied && s) next = s->lp;
-  } else {
-    // Still coming: the preview, marked unfinished.
-    if (s) next = s->lp;
-    if (!next.empty()) next += " \xE2\x80\xA6";
-  }
-  if (next != text) {
-    text = std::move(next);
-    layoutWidth = 0;
-  }
-  paginate();
-}
-
-void AgentMessageActivity::paginate() {
-  const Box t = textArea(renderer);
-  if (t.w == layoutWidth) return;
-  layoutWidth = t.w;
-  const int lineH = std::max(1, renderer.getLineHeight(agentscreens::BODY_FONT_ID));
-  linesPerPage = std::max(1, t.h / lineH);
-  lines = agentscreens::wrapLines(renderer, agentscreens::BODY_FONT_ID, text, t.w, MAX_LINES);
-  // Trailing blank lines would only make an empty page.
-  while (!lines.empty() && lines.back().empty()) lines.pop_back();
-  // Full pages; the last also holds the keyboard button, so it takes fewer lines (and may hold
-  // the button alone).
-  const int lastCap = keys ? std::max(0, (t.h - KEYS_H - KEYS_GAP) / lineH) : linesPerPage;
-  pageStarts.clear();
-  const int n = static_cast<int>(lines.size());
-  int start = 0;
-  while (true) {
-    pageStarts.push_back(start);
-    const int left = n - start;
-    if (left <= lastCap) break;  // the rest fits, with the button when there is one
-    if (left <= linesPerPage) {  // fits only without the button: it gets a page of its own
-      pageStarts.push_back(n);
-      break;
+    view = agentui::ReviewView{};
+    view.state = ReviewState::Loading;
+    view.request = rid != 0;
+    const agentlink::Session* s = link ? sessionOf(link->model(), sid) : nullptr;
+    const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
+    const char* name = s && s->repo[0] ? s->repo : (a && a->title[0] ? a->title : tr(STR_AGENTS));
+    agentlink::copyText(view.name, sizeof(view.name), name, strlen(name));
+    if (rid) {
+      if (a) {
+        view.kind = a->rv ? reviewKind(a->rv) : textKind(s, *a);
+        view.tool = agentui::toolKind(s ? s->tool : nullptr, a->text);
+        view.hasCounts = a->rv == AL_REVIEW_KIND_DIFF && (a->addN || a->delN);
+        view.addN = a->addN;
+        view.delN = a->delN;
+        // Allow and deny only; options, questions and the other answers stay on the request screen.
+        const bool options = a->offers(AL_ACTION_REPLY) && a->optCount > 0;
+        if (a->offers(AL_ACTION_APPROVE) && !options && a->questionCount == 0) view.actions = ReviewActions::Answer;
+      }
+    } else {
+      view.kind = ReviewKind::Message;
+      view.actions = ReviewActions::Message;
     }
-    start += linesPerPage;
+    refreshLive();
+    relayout();
   }
-  page = std::min(page, pageCount() - 1);
+  startFetch();
+  // Painted from loop(): once the text is in, or after FETCH_WAIT_MS with the hourglass.
 }
 
-void AgentMessageActivity::paint() {
+void AgentMessageActivity::onExit() {
+  // The activity manager holds the render lock here.
+  view.body = nullptr;
+  body.reset();
+  Activity::onExit();
+}
+
+void AgentMessageActivity::startFetch() {
+  Link* link = agentlinksvc::link();
+  if (!link) {
+    fetch = Fetch::Failed;
+    takeFallback();
+    return;
+  }
+  if (rid == 0) {
+    if (const agentlink::Session* s = sessionOf(link->model(), sid)) lm = s->lm;
+    if (lm && link->fetchLastMessage(sid)) {
+      asked = Asked::Message;
+      return;
+    }
+    fetch = Fetch::Failed;
+    takeFallback();
+    return;
+  }
+  const Attention* a = link->model().attentionFor(rid);
+  if (!a) {
+    fetch = Fetch::Failed;
+    takeFallback();
+    return;
+  }
+  // The review body when there is one (a daemon below 0.30 sends none: fetchReview returns 0).
+  if (asked == Asked::None && a->rv && link->fetchReview(rid)) {
+    asked = Asked::Review;
+    return;
+  }
+  // Else the full text when the request holds only its start.
+  if (a->textLen > strlen(a->text) && a->textLen <= agentlink::DETAIL_MAX && link->privacy() != AL_PRIVACY_META &&
+      link->fetchDetail(rid)) {
+    asked = Asked::Detail;
+    return;
+  }
+  fetch = Fetch::Done;
+  take(a->text, strlen(a->text), textKind(sessionOf(link->model(), sid), *a));
+}
+
+bool AgentMessageActivity::ours() const {
+  const Link* link = agentlinksvc::link();
+  if (!link) return false;
+  const agentlink::Detail& d = link->detail();
+  switch (asked) {
+    case Asked::Review:
+      return d.isReview(rid);
+    case Asked::Detail:
+      return rid != 0 && d.rid == rid && d.rv == 0;
+    case Asked::Message:
+      return d.isLastMessage(sid, lm);
+    default:
+      return false;
+  }
+}
+
+void AgentMessageActivity::pollFetch() {
+  Link* link = agentlinksvc::link();
+  if (!link || fetch != Fetch::Waiting) return;
+  const agentlink::Detail& d = link->detail();
+  const bool mine = ours();
+  if (mine && d.done) {
+    fetch = Fetch::Done;
+    ReviewKind kind = ReviewKind::Message;
+    if (asked == Asked::Review) {
+      kind = reviewKind(d.rv);
+    } else if (asked == Asked::Detail) {
+      const Attention* a = link->model().attentionFor(rid);
+      kind = a ? textKind(sessionOf(link->model(), sid), *a) : view.kind;
+    }
+    take(d.text, std::min<size_t>(d.len, agentlink::DETAIL_MAX), kind);
+  } else if (mine && d.failed) {
+    denied = d.err == AL_RESULT_ERR_DENIED;
+    if (asked == Asked::Review) {
+      // No review after all: the request's full text instead.
+      LOG_INF("ALINK", "review rid %u: not fetched, full text instead", static_cast<unsigned>(rid));
+      startFetch();
+      return;
+    }
+    fetch = Fetch::Failed;
+    takeFallback();
+  } else if (!mine && link->state() == agentlink::LinkState::Linked) {
+    // A re-handshake or another screen's fetch replaced ours: ask again, a couple of times.
+    bool sent = false;
+    if (refetches < MAX_REFETCHES) {
+      ++refetches;
+      if (asked == Asked::Message) {
+        if (const agentlink::Session* s = sessionOf(link->model(), sid)) lm = s->lm;
+        sent = lm && link->fetchLastMessage(sid);
+      } else if (asked == Asked::Review) {
+        sent = link->fetchReview(rid) != 0;
+      } else if (asked == Asked::Detail) {
+        sent = link->fetchDetail(rid) != 0;
+      }
+    }
+    if (!sent) {
+      fetch = Fetch::Failed;
+      takeFallback();
+    }
+  } else {
+    return;
+  }
+  if (fetch != Fetch::Waiting) {
+    // Sizes only: the text is agent content.
+    LOG_INF("ALINK", "review %s %u: %s, %u bytes, %u lines, %u pages", rid ? "rid" : "sid",
+            static_cast<unsigned>(rid ? rid : sid), fetch == Fetch::Done ? "in" : "not fetched",
+            static_cast<unsigned>(body ? body->len : 0), static_cast<unsigned>(body ? body->count : 0),
+            static_cast<unsigned>(view.pages));
+  }
+}
+
+void AgentMessageActivity::takeFallback() {
+  const Link* link = agentlinksvc::link();
+  if (rid) {
+    const Attention* a = link ? link->model().attentionFor(rid) : nullptr;
+    if (a) {
+      take(a->text, strlen(a->text), textKind(sessionOf(link->model(), sid), *a));
+      return;
+    }
+  } else if (!denied && link) {
+    // What the session holds: the message's start.
+    if (const agentlink::Session* s = sessionOf(link->model(), sid)) {
+      take(s->lp, strlen(s->lp), ReviewKind::Message);
+      return;
+    }
+  }
+  take("", 0, view.kind);
+}
+
+void AgentMessageActivity::take(const char* text, const size_t len, const ReviewKind kind) {
+  RenderLock lock(*this);
+  view.kind = kind;
+  if (!body) {
+    view.body = nullptr;
+    view.state = ReviewState::Empty;
+    relayout();
+    return;
+  }
+  agentui::setReviewText(*body, kind, text, len);
+  relayout();
+  {
+    GfxCanvas canvas(renderer);
+    agentui::indexReview(canvas, layout.text.w, *body);
+  }
+  view.body = body.get();
+  view.state = body->count > 0 ? ReviewState::Ready : ReviewState::Empty;
+  relayout();  // the pages, now that the index is in
+}
+
+void AgentMessageActivity::relayout() {
+  const agentscreens::Box a = agentscreens::screenArea(renderer);
+  agentui::layoutReview(agentui::Box{a.x, a.y, a.w, a.h}, view, layout);
+  const int count = view.body ? view.body->count : 0;
+  view.pages = static_cast<uint16_t>(agentui::reviewPages(count, layout.perPage, layout.perLast));
+  if (view.page >= view.pages) view.page = static_cast<uint16_t>(view.pages - 1);
+}
+
+void AgentMessageActivity::refreshLive() {
+  const Link* link = agentlinksvc::link();
+  view.lost = !link || link->state() != agentlink::LinkState::Linked;
+  view.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  if (!link) return;
+  if (rid) {
+    const Attention* a = link->model().attentionFor(rid);
+    if (!a) {
+      view.cleared = true;  // for good: a request that left does not come back
+      view.armed = ReviewButton::None;
+    } else {
+      view.leftS = secondsLeft(*a, *link);
+    }
+    return;
+  }
+  const bool keys = agentscreens::canType(*link, sid);
+  if (keys != view.keys) {
+    view.keys = keys;
+    relayout();
+  }
+}
+
+void AgentMessageActivity::show() {
+  {
+    RenderLock lock(*this);
+    refreshLive();
+  }
+  foldUntil = 0;
   painted = true;
+  gate.show(agentui::urgentHash(view), agentui::allHash(view), millis());
   requestUpdate();
+}
+
+void AgentMessageActivity::turnTo(const int page) {
+  const int to = std::clamp(page, 0, static_cast<int>(view.pages) - 1);
+  if (to == view.page) return;
+  {
+    RenderLock lock(*this);
+    view.page = static_cast<uint16_t>(to);
+    view.refused = ReviewButton::None;
+    view.reason[0] = '\0';
+  }
+  show();
+}
+
+int AgentMessageActivity::buttonAt(const int x, const int y) const {
+  if (!layout.hasActions || view.page + 1 < view.pages || view.state == ReviewState::Loading || view.cleared ||
+      view.lost) {
+    return -1;
+  }
+  for (int i = 0; i < 2; ++i) {
+    if (layout.action[i].contains(x, y)) return i;
+  }
+  return -1;
 }
 
 void AgentMessageActivity::openKeys() {
@@ -129,117 +332,219 @@ void AgentMessageActivity::openKeys() {
     return;
   }
   startActivityForResult(std::move(screen), [this](const ActivityResult& r) {
-    // Sent: back to the session, as from the keyboard there. Otherwise this page again.
+    // Sent: back to where this was opened from, as from the keyboard there. Otherwise this page
+    // again (the activity manager repaints it).
     if (!r.isCancelled) {
       finish();
       return;
     }
-    RenderLock lock(*this);
-    take();
+    {
+      RenderLock lock(*this);
+      refreshLive();
+    }
+    gate.show(agentui::urgentHash(view), agentui::allHash(view), millis());
   });
+}
+
+void AgentMessageActivity::act(const ReviewHit hit, const uint32_t heldMs) {
+  Link* link = agentlinksvc::link();
+  if (!link) return;
+  uint32_t id = 0;
+  ReviewButton button = ReviewButton::None;
+  switch (hit) {
+    case ReviewHit::Allow:
+      // Let go before the hold time: nothing is sent and nothing is painted.
+      if (heldMs < agentlink::APPROVE_HOLD_MS) return;
+      button = ReviewButton::Allow;
+      id = link->approve(rid, heldMs);
+      break;
+    case ReviewHit::Deny:
+      button = ReviewButton::Deny;
+      id = link->deny(rid);
+      break;
+    case ReviewHit::Keys:
+      openKeys();
+      return;
+    case ReviewHit::OnPc:
+      // The PC shows the session; this screen stays as it is.
+      id = link->focus(sid, rid);
+      LOG_INF("ALINK", "cmd %u sent: focus sid %u", static_cast<unsigned>(id), static_cast<unsigned>(sid));
+      return;
+    default:
+      return;
+  }
+  LOG_INF("ALINK", "cmd %u sent: %s rid %u", static_cast<unsigned>(id),
+          button == ReviewButton::Allow ? "allow" : "deny", static_cast<unsigned>(rid));
+  if (!id) {
+    // Not sent (the link refused it locally): a cross on the button, at once.
+    {
+      RenderLock lock(*this);
+      view.refused = button;
+      view.reason[0] = '\0';
+    }
+    show();
+    return;
+  }
+  pendingCmd = id;
+  sent = button;
+  foldUntil = millis() + ANSWER_FOLD_MS;
 }
 
 void AgentMessageActivity::loop() {
   Link* link = agentlinksvc::link();
   if (!link) {
+    finish();  // USB gone
+    return;
+  }
+  const unsigned long now = millis();
+
+  // A command's result: an accepted answer closes the screen (the request's clear follows); a
+  // refused one shows a cross on its button and the daemon's reason, in one repaint.
+  const agentlink::CmdOutcome& out = link->lastOutcome();
+  if (pendingCmd && out.id == pendingCmd) {
+    pendingCmd = 0;
+    LOG_INF("ALINK", "cmd %u %s: %s", static_cast<unsigned>(out.id), out.ok ? "ok" : "refused", out.msg);
+    if (sent != ReviewButton::None) {
+      if (out.ok) {
+        answered = true;
+        finish();
+        return;
+      }
+      RenderLock lock(*this);
+      view.refused = sent;
+      agentlink::copyText(view.reason, sizeof(view.reason), out.msg, strlen(out.msg));
+    }
+    sent = ReviewButton::None;
+    if (painted) show();
+  }
+  if (foldUntil && static_cast<long>(now - foldUntil) >= 0) {
+    foldUntil = 0;
+    sent = ReviewButton::None;
+    show();
+  }
+
+  // The request left the reader: answered here (close), or on the PC or by its window (drawn off).
+  if (rid && !view.cleared && !link->model().attentionFor(rid)) {
+    if (answered || sent != ReviewButton::None) {
+      finish();
+      return;
+    }
+    LOG_INF("ALINK", "review rid %u: request cleared", static_cast<unsigned>(rid));
+    {
+      RenderLock lock(*this);
+      refreshLive();
+    }
+    if (painted) show();
+  }
+
+  if (fetch == Fetch::Waiting) {
+    pollFetch();
+    // The text came after the hourglass was painted: one repaint.
+    if (painted && fetch != Fetch::Waiting) show();
+  }
+  if (!painted && (fetch != Fetch::Waiting || now - enteredAt >= FETCH_WAIT_MS)) show();
+  if (!painted) return;
+
+  const agentui::Box& back = layout.rail.back;
+  if (!hold.active() && agentscreens::wentBack(mappedInput, agentscreens::Box{back.x, back.y, back.w, back.h})) {
     finish();
     return;
   }
-  // The fetch ended, or a re-handshake dropped it (ask again, a couple of times).
-  if (fetch == Fetch::Waiting) {
-    const agentlink::Detail& d = link->detail();
-    const bool ours = lm != 0 && d.isLastMessage(sid, lm);
-    if (ours && d.done) {
-      fetch = Fetch::Done;
-    } else if (ours && d.failed) {
-      fetch = Fetch::Failed;
-      denied = d.err == AL_RESULT_ERR_DENIED;
-    } else if (!ours && link->state() == agentlink::LinkState::Linked) {
-      if (const agentlink::Session* s = sessionOf(link->model(), sid)) lm = s->lm;
-      if (lm && refetches < MAX_REFETCHES && link->fetchLastMessage(sid)) {
-        ++refetches;
-      } else {
-        fetch = Fetch::Failed;
-      }
-    }
-    if (fetch != Fetch::Waiting) {
-      const std::string before = text;
+
+  // The buttons of the last page: Allow needs a hold, the others are taps.
+  const bool answer = view.actions == ReviewActions::Answer;
+  const auto hitOf = [answer](const int i) {
+    if (answer) return i == 0 ? ReviewHit::Allow : ReviewHit::Deny;
+    return i == 0 ? ReviewHit::Keys : ReviewHit::OnPc;
+  };
+  const auto holdOf = [answer](const int i) { return answer && i == 0 ? agentlink::APPROVE_HOLD_MS : 0u; };
+  AgentHold::Event ev =
+      hold.pollTouch(mappedInput, [this](const int x, const int y) { return buttonAt(x, y); }, holdOf, now);
+  if (ev == AgentHold::Event::None && !hold.active() && answer &&
+      buttonAt(layout.action[0].x, layout.action[0].y) == 0) {
+    // Button boards: Confirm on the last page holds Allow.
+    ev = hold.pollKey(mappedInput, 0, agentlink::APPROVE_HOLD_MS, now);
+  } else if (hold.byConfirm()) {
+    ev = hold.pollKey(mappedInput, 0, agentlink::APPROVE_HOLD_MS, now);
+  }
+  if (ev == AgentHold::Event::Armed) {
+    if (!AgentHold::armedCue()) {
       {
         RenderLock lock(*this);
-        take();
+        view.armed = ReviewButton::Allow;
       }
-      // Sizes only: the text is agent content.
-      LOG_INF("ALINK", "message sid %u: %s, %u bytes, %d pages", static_cast<unsigned>(sid),
-              fetch == Fetch::Done ? "in" : "not fetched", static_cast<unsigned>(text.size()), pageCount());
-      // Repaint only if the panel shows something else by now (the preview).
-      if (painted && before != text) paint();
+      show();
     }
-  }
-  if (!painted && (fetch != Fetch::Waiting || millis() - enteredAt >= FETCH_WAIT_MS)) paint();
-
-  if (agentscreens::wentBack(mappedInput, backBox)) {
-    finish();
     return;
   }
+  if (ev == AgentHold::Event::Up) {
+    const bool wasInverted = view.armed != ReviewButton::None;
+    {
+      RenderLock lock(*this);
+      view.armed = ReviewButton::None;
+    }
+    if (hold.onTarget()) {
+      act(hitOf(hold.target()), hold.heldMs());
+      if (foldUntil) return;  // the repaint waits for the result
+    }
+    if (wasInverted) show();
+    return;
+  }
+  if (hold.active() || ev == AgentHold::Event::Down) return;  // nothing navigates during a hold
 
-  int step = 0;
+  // Paging: the side keys, a sideways swipe, a tap on the right two thirds or the left third.
   if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
       mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-    step = 1;
-  } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
-             mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-    step = -1;
-  } else if (mappedInput.hasTouch()) {
-    const auto swipe = mappedInput.wasSwipe();
-    if (swipe == MappedInputManager::SwipeDir::Left) step = 1;
-    if (swipe == MappedInputManager::SwipeDir::Right) step = -1;
+    turnTo(view.page + 1);
+    return;
   }
-  if (step != 0) {
-    const int to = std::clamp(page + step, 0, pageCount() - 1);
-    if (to != page) {
-      page = to;
-      paint();
+  if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+      mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+    turnTo(view.page - 1);
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    // Button boards: next page; on a message's last page, the keyboard.
+    if (view.page + 1 < view.pages) {
+      turnTo(view.page + 1);
+    } else if (view.actions == ReviewActions::Message && view.keys && !view.lost) {
+      openKeys();
     }
     return;
   }
-
-  if (!keys || !onLastPage() || !painted) return;
+  if (!mappedInput.hasTouch()) return;
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Left) {
+    turnTo(view.page + 1);
+    return;
+  }
+  if (swipe == MappedInputManager::SwipeDir::Right) {
+    turnTo(view.page - 1);
+    return;
+  }
   int x = 0, y = 0;
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-      (mappedInput.hasTouch() && mappedInput.wasScreenTapped(x, y) && keysBox.contains(x, y))) {
-    openKeys();
+  if (!mappedInput.wasScreenTapped(x, y)) return;
+  switch (agentui::hitReview(layout, view, x, y)) {
+    case ReviewHit::Next:
+      turnTo(view.page + 1);
+      break;
+    case ReviewHit::Prev:
+      turnTo(view.page - 1);
+      break;
+    case ReviewHit::Kind:
+      turnTo(view.pages - 1);  // the rail's kind glyph: straight to the end
+      break;
+    default:
+      break;  // back and the buttons are handled above
   }
 }
 
 void AgentMessageActivity::render(RenderLock&&) {
-  paginate();  // orientation may have changed
-  const Box area = agentscreens::screenArea(renderer);
-  const Box t = textArea(renderer);
+  const uint32_t started = millis();
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, repo.c_str(), &agentglyph::bubble28);
-
-  const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
-  const int first = pageStarts.empty() ? 0 : pageStarts[page];
-  const int end = page + 1 < pageCount() ? pageStarts[page + 1] : static_cast<int>(lines.size());
-  int y = t.y;
-  for (int i = first; i < end; ++i) {
-    renderer.drawText(agentscreens::BODY_FONT_ID, t.x, y, lines[i].c_str());
-    y += lineH;
-  }
-  if (lines.empty()) {
-    // No text to show (privacy meta, or none came): the bubble alone.
-    agentscreens::drawGlyph(renderer, agentglyph::bubble30, area.x + (area.w - 30) / 2, t.y + (t.h - 30) / 2);
-  }
-
-  keysBox = Box{};
-  if (keys && onLastPage()) {
-    keysBox = Box{area.x + 16, area.y + area.h - DOTS_H - KEYS_H, area.w - 32, KEYS_H};
-    renderer.fillRoundedRect(keysBox.x, keysBox.y, keysBox.w, keysBox.h, 12, Color::Black);
-    agentscreens::drawGlyph(renderer, agentglyph::keyboard44, keysBox.x + (keysBox.w - 44) / 2,
-                            keysBox.y + (KEYS_H - 44) / 2, false);
-  }
-  agentscreens::drawPageDots(renderer, page, pageCount(), area.y + area.h - DOTS_H / 2);
-  if (pageCount() > 1) agentscreens::drawSideTabs(renderer);
-  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+  GfxCanvas canvas(renderer);
+  agentui::drawReview(canvas, layout, view);
+  agentscreens::present(renderer, "review", started, !presented);
+  presented = true;
 }
 #endif
