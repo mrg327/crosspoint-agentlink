@@ -83,6 +83,21 @@ void drawPageDots(Canvas& canvas, const Box& box, int page, int pages);
 void drawHatch(Canvas& canvas, const Box& box);
 void clearPatch(Canvas& canvas, const Box& box);
 
+// ---- Holds and refusals (audit P1-8, P1-9).
+
+// The hold mark in the bottom right corner of a button drawn with drawButton(style, armed): a ring
+// with one arc for a 1 s hold, two for a 1.5 s one. No mark for a tap (0) or an Off button.
+// `inverted`: drawn the other way round (after presses let go too early).
+void drawHoldMark(Canvas& canvas, const Box& button, ButtonStyle style, bool armed, uint32_t holdMs,
+                  bool inverted = false);
+// The same mark for a row or a box whose ground is `onInk` (black) or white.
+void drawHoldMarkOn(Canvas& canvas, const Box& box, bool onInk, uint32_t holdMs);
+// A refused answer keeps its own glyph: a warning in its top right corner and a dashed frame inside.
+void drawRefusedMark(Canvas& canvas, const Box& button, bool onInk);
+// The daemon's reason as a mark, for the reasons it is known to give (hold too short: the hold mark;
+// the request is gone: the hourglass; only the PC can: the monitor). Null: show the words.
+const agentglyph::Glyph* refusalGlyph(const char* reason);
+
 // ---- Tabs: equal cells with one glyph each; the active one has a 6 px rule under it.
 constexpr int MAX_TABS = 4;
 Box tabBox(const Box& box, int count, int index);

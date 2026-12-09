@@ -288,7 +288,10 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     a.grantMask = 0x3;
     offer(a, {AL_ACTION_REPLY, AL_ACTION_FOCUS});
     build(*sc, 4);
-    for (uint8_t i = 0; i < a.optCount; ++i) addAct(sc->view, FocusAct::Option, a.opts[i], i);
+    for (uint8_t i = 0; i < a.optCount; ++i) {
+      addAct(sc->view, FocusAct::Option, a.opts[i], i);
+      if (a.grantMask & (1u << i)) sc->view.acts[sc->view.actCount - 1].holdMs = agentlink::GRANT_HOLD_MS;
+    }
     addAct(sc->view, FocusAct::OnPc);
   } else if (name == "focus-question") {
     Session& s = addSession(m, 5, "api", AL_SESS_STATE_INPUT, 52);

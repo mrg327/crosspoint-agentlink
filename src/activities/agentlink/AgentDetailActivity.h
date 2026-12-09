@@ -181,6 +181,10 @@ class AgentDetailActivity final : public Activity {
   // nothing on release.
   Button pressed;
   bool stillPressed(const Button& now) const;
+  static bool sameButton(const Button& x, const Button& y);
+  // Presses on a hold button let go too early, in a row on the same button (shortPressed).
+  uint8_t shortPresses = 0;
+  Button shortPressed;
 
   // A press on a button, by finger or by Confirm; hold buttons arm after their time.
   AgentHold hold;

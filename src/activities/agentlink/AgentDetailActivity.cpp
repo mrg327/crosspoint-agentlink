@@ -230,6 +230,7 @@ void AgentDetailActivity::rebuild() {
     out = agentui::FocusActView{};
     out.a = b.a;
     out.b = b.b;
+    out.holdMs = b.holdMs;
     switch (b.kind) {
       case Kind::Approve:
         out.act = FocusAct::Allow;
@@ -267,6 +268,10 @@ void AgentDetailActivity::rebuild() {
     }
   }
   v.selected = mappedInput.hasTouch() ? -1 : static_cast<int8_t>(selected);
+  v.holdHint = -1;
+  for (int i = 0; shortPresses >= 2 && i < buttonCount; ++i) {
+    if (sameButton(buttons[i], shortPressed)) v.holdHint = static_cast<int8_t>(i);
+  }
   v.armed = hold.armed() && selected < buttonCount ? static_cast<int8_t>(selected) : -1;
   const bool refused = feedback == tr(STR_AGENTS_REFUSED) && feedbackAct >= 0 && feedbackAct < buttonCount;
   v.refused = refused ? static_cast<int8_t>(feedbackAct) : -1;
@@ -444,11 +449,16 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     return true;
   }
   if (button.holdMs && heldMs < button.holdMs) {
-    // Let go too early: nothing is sent.
+    // Let go too early: nothing is sent. The second time in a row on the same button, its hold mark
+    // shows inverted (one repaint) to say it wants a hold (audit P1-8).
     feedback = tr(STR_AGENTS_HOLD);
     feedbackMsg[0] = '\0';
+    if (!sameButton(button, shortPressed)) shortPresses = 0;
+    shortPressed = button;
+    if (shortPresses < 2) ++shortPresses;
     return false;
   }
+  shortPresses = 0;
   uint32_t id = 0;
   switch (button.kind) {
     case Kind::Approve:
@@ -878,11 +888,12 @@ bool AgentDetailActivity::effectShown() const {
   }
 }
 
-bool AgentDetailActivity::stillPressed(const Button& now) const {
-  return now.kind == pressed.kind && now.a == pressed.a && now.b == pressed.b && now.holdMs == pressed.holdMs &&
-         now.rid == pressed.rid && now.sid == pressed.sid && now.rule == pressed.rule &&
-         strcmp(now.label, pressed.label) == 0;
+bool AgentDetailActivity::sameButton(const Button& x, const Button& y) {
+  return x.kind == y.kind && x.a == y.a && x.b == y.b && x.holdMs == y.holdMs && x.rid == y.rid && x.sid == y.sid &&
+         x.rule == y.rule && strcmp(x.label, y.label) == 0;
 }
+
+bool AgentDetailActivity::stillPressed(const Button& now) const { return sameButton(now, pressed); }
 
 void AgentDetailActivity::dropHold() {
   if (!hold.active()) return;

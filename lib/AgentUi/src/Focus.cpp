@@ -313,6 +313,21 @@ FocusCommand focusCommand(const FocusView& v, const int act) {
 
 // ---- The Trail's marks
 
+uint32_t focusActHoldMs(const FocusView& v, const int act) {
+  if (act < 0 || act >= v.actCount || act >= FOCUS_ACTS) return 0;
+  const FocusActView& a = v.acts[act];
+  if (a.holdMs) return a.holdMs;
+  switch (a.act) {
+    case FocusAct::Allow:
+    case FocusAct::Send:
+      return agentlink::APPROVE_HOLD_MS;
+    case FocusAct::Always:
+      return agentlink::GRANT_HOLD_MS;
+    default:
+      return focusCommand(v, act).holdMs;
+  }
+}
+
 TrailMark trailMark(const uint16_t node) {
   TrailMark m;
   const uint8_t k = agentlink::graphKind(node);
@@ -793,7 +808,8 @@ void drawRailPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
 // The selection ring of a button board.
 void ring(Canvas& c, const Box& b, const bool onInk) { c.roundFrame(b.inset(6), R_CHIP, W_HAIR, !onInk); }
 
-void drawRow(Canvas& c, const Box& b, const FocusActView& a, const bool live, const bool refused, const bool armed) {
+void drawRow(Canvas& c, const Box& b, const FocusActView& a, const bool live, const bool refused, const bool armed,
+             const uint32_t holdMs, const bool hint) {
   const bool inverted = (a.picked || armed) && live;
   if (inverted) {
     c.roundFill(b, R_BTN);
@@ -802,7 +818,14 @@ void drawRow(Canvas& c, const Box& b, const FocusActView& a, const bool live, co
   }
   if (!live) c.hatch(b.inset(W_HAIR + 2), 8);
   Box in = b.inset(PAD, 0);
-  if (refused) glyphIn(c, ag::cross20, in.cutRight(20), !inverted);
+  if (refused) glyphIn(c, ag::warn20, in.cutRight(20), !inverted);
+  if (live && holdMs) {
+    // The hold mark at the right, mid-height (a row is too low for the corner).
+    const Box hb = in.cutRight(20 + 4);
+    if (hint) c.roundFill(hb.centred(28, 28), R_CHIP, !inverted);
+    c.glyph(holdMs > 1000 ? ag::hold_long20 : ag::hold20, hb.right() - 20, hb.y + (hb.h - 20) / 2,
+            hint ? inverted : !inverted);
+  }
   if (!live) {
     char buf[64];
     const size_t n = fitText(c, Font::LabelBold, a.label, strlen(a.label), in.w, Cut::End, buf, sizeof(buf));
@@ -833,7 +856,7 @@ void drawAlways(Canvas& c, const Box& b, const FocusView& v, bool live, const bo
   }
   if (!live) c.hatch(b.inset(W_RULE + 2), 8);
   Box in = b.inset(PAD, 0);
-  const ag::Glyph& g = refused ? ag::cross44 : ag::always36;
+  const ag::Glyph& g = ag::always36;
   const Box gb = in.cutLeft(g.size);
   if (!live) clearPatch(c, gb.centred(g.size + 8, g.size + 8));
   glyphIn(c, g, gb, !inverted);
@@ -848,6 +871,11 @@ void drawAlways(Canvas& c, const Box& b, const FocusView& v, bool live, const bo
   // matches anything, the warning.
   const Box marks = in.cutRight(2 * 20 + 4);
   const Box top{marks.x, b.y + PAD, marks.w, 20};
+  if (refused) {
+    drawRefusedMark(c, b, inverted);
+  } else {
+    drawHoldMarkOn(c, b, inverted, agentlink::GRANT_HOLD_MS);
+  }
   glyphIn(c, v.ruleScope == AL_RULE_SCOPE_PROJECT ? ag::folder20 : ag::hourglass20,
           Box{top.right() - 20, top.y, 20, 20}, !inverted);
   if (v.ruleWide) glyphIn(c, ag::warn20, Box{top.x, top.y, 20, 20}, !inverted);
@@ -877,7 +905,7 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
       case FocusAct::Option:
       case FocusAct::Toggle:
       case FocusAct::Reply:
-        drawRow(c, b, a, live && !a.off, refused, armed);
+        drawRow(c, b, a, live && !a.off, refused, armed, focusActHoldMs(v, i), v.holdHint == i);
         if (v.selected == i) ring(c, b, a.picked || armed);
         continue;
       case FocusAct::Always:
@@ -943,8 +971,15 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         break;
     }
     if (!live || a.off) style = ButtonStyle::Off;
-    if (refused) g = &ag::cross44;
     drawButton(c, b, style, g, armed);
+    // A refusal keeps the button's glyph (a cross would read as Deny): its warning and a dashed
+    // frame. A hold button carries the hold mark (audit P1-8, P1-9).
+    const bool ink = style == ButtonStyle::Primary ? !armed : armed;
+    if (refused && style != ButtonStyle::Off) {
+      drawRefusedMark(c, b, ink);
+    } else {
+      drawHoldMark(c, b, style, armed, focusActHoldMs(v, i), v.holdHint == i);
+    }
     if (v.selected == i && live) ring(c, b, onInk);
   }
   // Send, until it is offered: drawn off where it will be.
@@ -993,9 +1028,14 @@ void drawContext(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (l.context.empty()) return;
   Box row = l.context;
   if (v.refused >= 0 && v.reason[0]) {
-    glyphIn(c, ag::cross20, row.cutLeft(20));
+    // The warning, and the reason as a mark when the daemon gave a known one, else in words.
+    glyphIn(c, ag::warn20, row.cutLeft(20));
     row.cutLeft(GAP);
-    textMid(c, Font::Tiny, row, v.reason);
+    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
+      glyphIn(c, *g, row.cutLeft(20));
+    } else {
+      textMid(c, Font::Label, row, v.reason);
+    }
     return;
   }
   if (v.variant == FocusVariant::Question || v.variant == FocusVariant::Form) return;
@@ -1120,9 +1160,13 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (!l.ask.empty()) drawWrapped(c, Font::Body, l.ask, v.ask, FOCUS_ASK_LINES);
   if (!l.reason.empty() && v.refused >= 0) {
     Box row = l.reason;
-    glyphIn(c, ag::cross20, row.cutLeft(20));
+    glyphIn(c, ag::warn20, row.cutLeft(20));
     row.cutLeft(GAP);
-    textMid(c, Font::Tiny, row, v.reason);
+    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
+      glyphIn(c, *g, row.cutLeft(20));
+    } else {
+      textMid(c, Font::Label, row, v.reason);
+    }
   }
   drawActs(c, l, v);
 }
@@ -1322,6 +1366,8 @@ uint32_t allHash(const FocusView& v) {
   h.byte(static_cast<uint8_t>(v.look));
   h.byte(static_cast<uint8_t>(v.battery));
   h.byte(static_cast<uint8_t>(v.selected));
+  h.byte(static_cast<uint8_t>(v.holdHint));
+  h.byte(static_cast<uint8_t>(v.ruleScope | (v.ruleWide ? 0x80 : 0)));
   h.byte(v.waitIndex);
   h.add(v.leftS);
   h.add(v.name);

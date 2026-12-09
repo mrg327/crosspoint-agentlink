@@ -71,6 +71,7 @@ struct FocusActView {
   uint8_t b = 0;
   bool picked = false;
   bool off = false;     // drawn hatched; does nothing (the Now leaf's buttons that do not apply now)
+  uint16_t holdMs = 0;  // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
   char label[49] = {};  // an option's or a reply's text
 };
 
@@ -149,8 +150,9 @@ struct FocusView {
   // The answers, in the activity's order.
   FocusActView acts[FOCUS_ACTS];
   uint8_t actCount = 0;
-  int8_t armed = -1;    // an act whose hold reached its time: drawn inverted
-  int8_t refused = -1;  // an act the daemon refused: a cross, and `reason` under the actions
+  int8_t armed = -1;     // an act whose hold reached its time: drawn inverted
+  int8_t refused = -1;   // an act the daemon refused: its warning and dashed frame, `reason` under the actions
+  int8_t holdHint = -1;  // an act let go too early twice in a row: its hold mark inverted
   char reason[48] = {};
 
   // The Now leaf.
@@ -235,6 +237,9 @@ struct FocusCommand {
   uint8_t arg = 0;
 };
 FocusCommand focusCommand(const FocusView& v, int act);
+// The hold act `act` needs, in ms (0: a tap): its own holdMs, else by its kind (Allow and Send 1 s,
+// Always 1.5 s), else the Now leaf's command's.
+uint32_t focusActHoldMs(const FocusView& v, int act);
 
 // ---- The layout: every zone and everything you can tap. From Tokens only.
 

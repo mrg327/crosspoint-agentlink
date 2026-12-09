@@ -400,8 +400,15 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
   if (l.hasActions && last && v.state != ReviewState::Loading) {
     const auto button = [&](const Box& b, const ReviewButton which, const ButtonStyle live, const ag::Glyph& g) {
       if (b.empty()) return;
-      const bool refused = v.refused == which;
-      drawButton(c, b, styleOf(v, live), refused ? &ag::cross44 : &g, v.armed == which && !v.cleared && !v.lost);
+      // A refused answer keeps its glyph (a cross would read as Deny) and gets a dashed frame.
+      const ButtonStyle style = styleOf(v, live);
+      const bool armed = v.armed == which && !v.cleared && !v.lost;
+      drawButton(c, b, style, &g, armed);
+      if (v.refused == which) {
+        drawRefusedMark(c, b, style == ButtonStyle::Primary ? !armed : armed);
+      } else if (which == ReviewButton::Allow) {
+        drawHoldMark(c, b, style, armed, agentlink::APPROVE_HOLD_MS, v.holdHint);
+      }
     };
     if (v.actions == ReviewActions::Answer) {
       button(l.action[0], ReviewButton::Allow, ButtonStyle::Primary, ag::check44);
@@ -412,11 +419,23 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
     }
   }
   if (v.refused != ReviewButton::None && v.reason[0]) {
-    char buf[64];
-    const size_t n = fitText(c, Font::Tiny, v.reason, strlen(v.reason), l.dots.w - 2 * PAD, Cut::End, buf, sizeof(buf));
-    if (n) {
-      const int w = c.textWidth(Font::Tiny, buf, n);
-      c.text(Font::Tiny, l.dots.x + (l.dots.w - w) / 2, l.dots.y + (l.dots.h - lineHeightOf(Font::Tiny)) / 2, buf, n);
+    // The reason as a mark when it is a known one, else its words in Label (Tiny was too small).
+    if (const ag::Glyph* g = refusalGlyph(v.reason)) {
+      Box row = l.dots;
+      const int w = 20 + GAP + 20;
+      row = Box{row.x + (row.w - w) / 2, row.y, w, row.h};
+      glyphIn(c, ag::warn20, row.cutLeft(20));
+      row.cutLeft(GAP);
+      glyphIn(c, *g, row);
+    } else {
+      char buf[64];
+      const size_t n =
+          fitText(c, Font::Label, v.reason, strlen(v.reason), l.dots.w - 2 * PAD, Cut::End, buf, sizeof(buf));
+      if (n) {
+        const int w = c.textWidth(Font::Label, buf, n);
+        c.text(Font::Label, l.dots.x + (l.dots.w - w) / 2, l.dots.y + (l.dots.h - lineHeightOf(Font::Label)) / 2, buf,
+               n);
+      }
     }
   } else {
     drawPageDots(c, l.dots, v.page, v.pages);
@@ -456,6 +475,7 @@ uint32_t allHash(const ReviewView& v) {
   h.byte(static_cast<uint8_t>(v.battery));
   h.byte(static_cast<uint8_t>(v.armed));
   h.byte(static_cast<uint8_t>(v.refused));
+  h.byte(v.holdHint ? 1 : 0);
   h.add(v.leftS);
   h.add(v.addN);
   h.add(v.delN);

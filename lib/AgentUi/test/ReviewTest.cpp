@@ -258,6 +258,10 @@ TEST(Review, ScenesDrawTheirMarks) {
   EXPECT_LT(l.action[1].x, l.action[0].x);
   EXPECT_GT(l.action[0].right(), l.body.x + l.body.w * 2 / 3);
   EXPECT_EQ(hitReview(l, last->view, l.action[0].right() - 4, l.action[0].y + 4), ReviewHit::Allow);
+  // Allow, a hold, carries the hold mark inside its box.
+  bool mark = false;
+  for (const auto& op : c2.ops()) mark |= op.glyph == &agentglyph::hold20 && l.action[0].encloses(op.box);
+  EXPECT_TRUE(mark);
   auto cleared = scenes::makeReviewScene("review-cleared");
   RecordCanvas c3;
   scenes::drawReviewScene(*cleared, c3, &l);

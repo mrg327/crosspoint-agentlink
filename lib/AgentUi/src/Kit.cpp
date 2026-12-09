@@ -255,6 +255,58 @@ void drawHatch(Canvas& canvas, const Box& box) { canvas.hatch(box, 8); }
 
 void clearPatch(Canvas& canvas, const Box& box) { canvas.fill(box, false); }
 
+void drawHoldMarkOn(Canvas& canvas, const Box& box, const bool onInk, const uint32_t holdMs) {
+  if (holdMs == 0) return;
+  const agentglyph::Glyph& g = holdMs > 1000 ? agentglyph::hold_long20 : agentglyph::hold20;
+  canvas.glyph(g, box.right() - g.size - GAP, box.bottom() - g.size - GAP, !onInk);
+}
+
+void drawHoldMark(Canvas& canvas, const Box& button, const ButtonStyle style, const bool armed, const uint32_t holdMs,
+                  const bool inverted) {
+  if (holdMs == 0 || style == ButtonStyle::Off) return;
+  // The ground under the corner, as drawButton() fills it.
+  const bool onInk = style == ButtonStyle::Primary ? !armed : armed;
+  if (inverted) {
+    const Box spot{button.right() - 20 - GAP - 4, button.bottom() - 20 - GAP - 4, 28, 28};
+    canvas.roundFill(spot, R_CHIP, !onInk);
+    drawHoldMarkOn(canvas, button, !onInk, holdMs);
+    return;
+  }
+  drawHoldMarkOn(canvas, button, onInk, holdMs);
+}
+
+void drawRefusedMark(Canvas& canvas, const Box& button, const bool onInk) {
+  // A 4 px frame of 12 px dashes, 6 px in.
+  const Box f = button.inset(6);
+  constexpr int W = W_RULE, DASH = 12, SKIP = 8;
+  for (int x = f.x + R_CHIP; x < f.right() - R_CHIP; x += DASH + SKIP) {
+    const int w = x + DASH < f.right() - R_CHIP ? DASH : f.right() - R_CHIP - x;
+    canvas.fill(Box{x, f.y, w, W}, !onInk);
+    canvas.fill(Box{x, f.bottom() - W, w, W}, !onInk);
+  }
+  for (int y = f.y + R_CHIP; y < f.bottom() - R_CHIP; y += DASH + SKIP) {
+    const int h = y + DASH < f.bottom() - R_CHIP ? DASH : f.bottom() - R_CHIP - y;
+    canvas.fill(Box{f.x, y, W, h}, !onInk);
+    canvas.fill(Box{f.right() - W, y, W, h}, !onInk);
+  }
+  const Box spot{button.right() - 20 - GAP - 4, button.y + GAP, 28, 28};
+  canvas.roundFill(spot, R_CHIP, onInk);
+  canvas.glyph(agentglyph::warn20, spot.x + 4, spot.y + 4, !onInk);
+}
+
+const agentglyph::Glyph* refusalGlyph(const char* reason) {
+  if (!reason || !*reason) return nullptr;
+  const auto has = [reason](const char* w) { return strstr(reason, w) != nullptr; };
+  if (has("too short")) return &agentglyph::hold20;
+  if (has("no pending request") || has("not that session's request") || has("unknown session") || has("stale")) {
+    return &agentglyph::hourglass20;
+  }
+  if (has("focus unsupported") || has("no window") || has("no terminal") || has("cannot be typed")) {
+    return &agentglyph::monitor20;
+  }
+  return nullptr;
+}
+
 // ---- Tabs
 
 Box tabBox(const Box& box, const int count, const int index) {

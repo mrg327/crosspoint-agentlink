@@ -119,10 +119,11 @@ struct ReviewView {
   bool lost = false;       // the link is down: buttons off, the struck PC
   bool keys = false;       // Message: the keyboard can type into the session
   bool hasCounts = false;  // Diff: added and removed lines are known
+  bool holdHint = false;   // Allow was let go too early twice: its hold mark drawn inverted
   uint8_t tool = 0;        // CallKind of a Text or Command request
   int8_t battery = -1;
   ReviewButton armed = ReviewButton::None;    // a hold reached its time: drawn inverted
-  ReviewButton refused = ReviewButton::None;  // the daemon refused it: a cross, and `reason`
+  ReviewButton refused = ReviewButton::None;  // the daemon refused it: a dashed frame, and `reason`
   uint32_t leftS = 0;                         // the answer window's seconds left as of this paint; 0 = none
   uint32_t addN = 0;
   uint32_t delN = 0;
