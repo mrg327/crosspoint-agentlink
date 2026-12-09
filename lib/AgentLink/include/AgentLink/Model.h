@@ -116,6 +116,12 @@ struct Session {
 
 // The session waits on its terminal with nothing to answer here: in input, no request of it held
 // (handed back, expired, or never held). The owner answers on the PC.
+// The state the screens show: an idle session whose last turn failed still shows failed, until a new
+// turn starts (Session::failedTurn).
+inline uint8_t shownState(const Session& s) {
+  return s.state == AL_SESS_STATE_IDLE && s.failedTurn ? static_cast<uint8_t>(AL_SESS_STATE_ERROR) : s.state;
+}
+
 inline bool waitsOnPc(const Session& s, const bool hasRequest) { return s.state == AL_SESS_STATE_INPUT && !hasRequest; }
 
 inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE || state == AL_SESS_STATE_ERROR; }

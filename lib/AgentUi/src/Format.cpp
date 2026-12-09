@@ -54,6 +54,8 @@ size_t formatTimeLeft(char* out, const size_t cap, const uint32_t seconds) {
                        static_cast<unsigned>(seconds % 86400 / 3600)));
 }
 
+uint32_t countdownShown(const uint32_t leftS) { return leftS >= 60 ? leftS : (leftS + 14) / 15 * 15; }
+
 size_t formatCount(char* out, const size_t cap, const uint32_t n) {
   if (cap == 0) return 0;
   if (n < 1000) return done(out, cap, snprintf(out, cap, "%u", static_cast<unsigned>(n)));

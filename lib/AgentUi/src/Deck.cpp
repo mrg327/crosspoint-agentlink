@@ -44,8 +44,12 @@ uint32_t secondsLeft(const Attention& a, const uint32_t nowMs, const uint32_t no
 void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInputs& in) {
   const bool meta = in.privacy == AL_PRIVACY_META;
   const bool asks = att && att->kind == AL_ATT_KIND_QUESTION;
+  const uint8_t state = agentlink::shownState(s);
   h.sid = s.sid;
-  h.look = sessionLook(s.state, att != nullptr, asks);
+  h.look = sessionLook(state, att != nullptr, asks);
+  h.onPc = agentlink::waitsOnPc(s, att != nullptr);
+  h.pcWhy = h.onPc ? s.pcWhy : 0;
+  h.pcWord = in.onPc;
   h.mark = isJob(s) ? AgentMark::Job : (s.agent == AL_AGENT_CLAUDE ? AgentMark::Spark : AgentMark::Bot);
   copy(h.name, sizeof(h.name), s.repo[0] ? s.repo : "?");
   formatAge(h.age, sizeof(h.age), in.nowUnix, s.tst);
@@ -113,7 +117,7 @@ void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInp
     return;
   }
 
-  switch (s.state) {
+  switch (state) {
     case AL_SESS_STATE_WORK:
     case AL_SESS_STATE_START: {
       h.body = HeroBody::Working;
@@ -135,8 +139,9 @@ void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInp
       }
       break;
     case AL_SESS_STATE_ERROR:
+      // The error's own text first (proto 0.31), then what the agent last said.
       h.body = HeroBody::Failed;
-      if (!meta) copy(h.text, sizeof(h.text), s.sum[0] ? s.sum : s.lp);
+      if (!meta) copy(h.text, sizeof(h.text), s.er[0] ? s.er : (s.sum[0] ? s.sum : s.lp));
       break;
     default:
       h.body = HeroBody::Idle;
@@ -148,8 +153,9 @@ void fillHero(HeroView& h, const Session& s, const Attention* att, const DeckInp
 void fillSpine(SpineView& v, const Session& s, const Attention* att, const DeckInputs& in) {
   const bool meta = in.privacy == AL_PRIVACY_META;
   const bool asks = att && att->kind == AL_ATT_KIND_QUESTION;
+  const uint8_t state = agentlink::shownState(s);
   v.sid = s.sid;
-  v.look = sessionLook(s.state, att != nullptr, asks);
+  v.look = sessionLook(state, att != nullptr, asks);
   copy(v.name, sizeof(v.name), s.repo[0] ? s.repo : "?");
   formatAge(v.age, sizeof(v.age), in.nowUnix, s.tst);
   v.ctx = s.ctx == agentlink::CTX_UNKNOWN ? CTX_NONE : (s.ctx > 100 ? 100 : s.ctx);
@@ -166,11 +172,17 @@ void fillSpine(SpineView& v, const Session& s, const Attention* att, const DeckI
     }
     return;
   }
+  if (agentlink::waitsOnPc(s, false)) {
+    v.line = SpineLine::OnPc;
+    v.pcWhy = s.pcWhy;
+    copy(v.text, sizeof(v.text), in.onPc);
+    return;
+  }
   if (isJob(s) && v.exitCode != NO_EXIT) {
     v.line = SpineLine::Exit;
     return;
   }
-  switch (s.state) {
+  switch (state) {
     case AL_SESS_STATE_WORK:
     case AL_SESS_STATE_START:
       for (size_t i = 0; i < agentlink::MAX_STEPS && v.stepCount < DECK_STEPS; ++i) {
@@ -192,9 +204,9 @@ void fillSpine(SpineView& v, const Session& s, const Attention* att, const DeckI
       }
       break;
     case AL_SESS_STATE_ERROR:
-      if (!meta && (s.sum[0] || s.lp[0])) {
+      if (!meta && (s.er[0] || s.sum[0] || s.lp[0])) {
         v.line = SpineLine::Text;
-        copy(v.text, sizeof(v.text), s.sum[0] ? s.sum : s.lp);
+        copy(v.text, sizeof(v.text), s.er[0] ? s.er : (s.sum[0] ? s.sum : s.lp));
       }
       break;
     default:
@@ -259,6 +271,10 @@ UsageRow usageRow(const agentlink::Usage& u, const UsageWindow window, const uin
 
 void buildHero(HeroView& out, const Session& session, const Attention* request, const DeckInputs& in) {
   fillHero(out, session, request, in);
+}
+
+bool heroHasContent(const HeroView& h) {
+  return h.text[0] || h.head[0] || h.ribbonCount > 0 || h.body == HeroBody::Approval || h.body == HeroBody::Question;
 }
 
 // ---- Build
@@ -364,6 +380,8 @@ uint32_t urgentHash(const DeckView& v) {
   for (int i = 0; i < r; ++i) h.add(rids[i]);
   h.add(v.waitCount);
   h.add(v.hasHero ? v.hero.sid : 0u);
+  // A hero's first content after it showed empty: once per hero (the latch only ever moves to it).
+  h.add(v.heroFilled);
   return h.value();
 }
 
@@ -555,12 +573,23 @@ const ag::Glyph& linkGlyph(const DeckView& v) {
   return v.linkMark == LinkMark::Ble ? ag::bt28 : ag::plug28;
 }
 
+// The mark of a session that waits on its PC: the monitor, and for a request that ran out of time the
+// struck hourglass beside it.
+int drawOnPcMark(Canvas& c, const int x, const Box& row, const uint8_t why) {
+  glyphMid(c, ag::monitor20, x, row);
+  if (why != AL_CLEAR_WHY_EXPIRED) return 20;
+  glyphMid(c, ag::hourglass20, x + 24, row);
+  drawSmallCross(c, x + 24 + 10, row.y + (row.h - 20) / 2 - 2);
+  return 44;
+}
+
 void drawHeroHead(Canvas& c, const Box& head, const HeroView& h, const bool waits) {
   Box row = head.inset(PAD, 0);
   if (waits) row.cutLeft(28);  // clear of the corner tab
   const ag::Glyph& g = lookGlyph<44>(h.look);
   glyphMid(c, g, row.x, row);
   row.cutLeft(g.size + PAD);
+  if (h.onPc) row.cutLeft(drawOnPcMark(c, row.x, row, h.pcWhy) + PAD);
   // The age and the agent's mark at the right.
   if (h.age[0]) {
     const int aw = c.textWidth(Font::Label, h.age, strlen(h.age));
@@ -613,7 +642,7 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
       Box f = foot;
       if (h.leftS > 0) {
         char left[10];
-        formatTimeLeft(left, sizeof(left), h.leftS);
+        formatTimeLeft(left, sizeof(left), countdownShown(h.leftS));
         const int w = chipWidth(c, &ag::hourglass20, left, Font::Label);
         drawChip(c, f.cutRight(w), &ag::hourglass20, left, Font::Label);
       }
@@ -680,7 +709,15 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
       break;
     }
     case HeroBody::Idle:
-      wrapped(c, Font::Body, b, h.text, tall ? 7 : 4, Wrap::Prose);
+      if (h.onPc) {
+        // Nothing to answer here: the terminal asks. The PC and the word say where.
+        Box row = b.cutTop(44);
+        glyphMid(c, ag::monitor36, row.x, row);
+        row.cutLeft(36 + PAD);
+        textMid(c, Font::LabelBold, row, h.pcWord);
+        b.cutTop(GAP);
+      }
+      wrapped(c, Font::Body, b, h.text, h.onPc ? (tall ? 5 : 2) : (tall ? 7 : 4), Wrap::Prose);
       break;
     case HeroBody::Job: {
       const Box foot = b.cutBottom(32);
@@ -694,7 +731,7 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
           f.cutLeft(w + PAD);
         }
         formatDuration(fig, sizeof(fig), h.jobS);
-        drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+        drawChip(c, f, &ag::clock20, fig, Font::Label);
       } else {
         if (h.exitCode != NO_EXIT) {
           snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(h.exitCode));
@@ -704,7 +741,7 @@ void drawHeroBody(Canvas& c, const Box& body, const HeroView& h, const bool tall
         }
         if (h.jobS > 0) {
           formatDuration(fig, sizeof(fig), h.jobS);
-          drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+          drawChip(c, f, &ag::clock20, fig, Font::Label);
         }
       }
       break;
@@ -760,6 +797,10 @@ void drawSpine(Canvas& c, const Box& box, const SpineView& s, const bool live) {
       break;
     }
     case SpineLine::Text:
+      textMid(c, Font::Label, line, s.text);
+      break;
+    case SpineLine::OnPc:
+      line.cutLeft(drawOnPcMark(c, line.x, line, s.pcWhy) + GAP);
       textMid(c, Font::Label, line, s.text);
       break;
     case SpineLine::None:

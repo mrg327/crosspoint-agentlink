@@ -38,6 +38,11 @@ TEST(Format, Duration) {
 TEST(Format, TimeLeft) {
   EXPECT_EQ(fmt(formatTimeLeft, 48u), "48s");
   EXPECT_EQ(fmt(formatTimeLeft, 12u * 60), "12m");
+  // A countdown shows its 15 s step's figure under a minute.
+  EXPECT_EQ(countdownShown(29), 30u);
+  EXPECT_EQ(countdownShown(30), 30u);
+  EXPECT_EQ(countdownShown(150), 150u);
+  EXPECT_EQ(fmt(formatTimeLeft, countdownShown(50)), "1m");
   EXPECT_EQ(fmt(formatTimeLeft, 2u * 3600 + 10 * 60), "2h10");
   EXPECT_EQ(fmt(formatTimeLeft, 3u * 86400 + 5 * 3600 + 59), "3d5h");
 }

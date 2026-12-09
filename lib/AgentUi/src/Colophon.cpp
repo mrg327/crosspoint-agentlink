@@ -325,7 +325,7 @@ void drawFigures(Canvas& c, const Box& row, const ColophonView& v) {
     snprintf(chips[n++].text, sizeof(chips[0].text), "+%s -%s", a, r);
   }
   if (v.figs & agentlink::TURN_DUR) {
-    chips[n].glyph = &ag::hourglass20;
+    chips[n].glyph = &ag::clock20;
     formatDuration(chips[n++].text, sizeof(chips[0].text), v.seconds);
   }
   const int gap = 20;

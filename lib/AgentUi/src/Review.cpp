@@ -371,7 +371,7 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
       glyphIn(c, ag::monitor28, l.timer);
     } else if (v.leftS) {
       char left[8];
-      formatTimeLeft(left, sizeof(left), v.leftS);
+      formatTimeLeft(left, sizeof(left), countdownShown(v.leftS));
       const int w = chipWidth(c, &ag::hourglass20, left, Font::Label);
       Box chip = l.timer;
       if (w < chip.w) chip.cutLeft(chip.w - w);

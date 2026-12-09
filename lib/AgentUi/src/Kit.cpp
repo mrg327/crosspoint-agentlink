@@ -499,7 +499,7 @@ int drawTurnChips(Canvas& c, const Box& row, const TurnChips& t, const Font f) {
   }
   if (t.has & agentlink::TURN_DUR) {
     formatDuration(fig, sizeof(fig), t.dur);
-    chip(&agentglyph::hourglass20, fig);
+    chip(&agentglyph::clock20, fig);
   }
   return x;
 }

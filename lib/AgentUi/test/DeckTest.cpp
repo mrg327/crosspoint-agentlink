@@ -513,3 +513,37 @@ TEST(Deck, HeroOptionsAreNotFramed) {
     }
   }
 }
+
+// The user test (H12): a request that left the reader for the PC is marked as the PC's, and the
+// hero's first content after it showed empty repaints once.
+TEST(DeckUserTest, ARequestLeftForThePcIsMarked) {
+  Model m;
+  fill(m, 2);
+  agentlink::Session* s = m.sessionFor(1, false, 0);
+  ASSERT_NE(s, nullptr);
+  s->state = AL_SESS_STATE_INPUT;  // waits, with no request held here
+  s->pcWhy = AL_CLEAR_WHY_EXPIRED;
+  DeckInputs in = liveInputs();
+  in.onPc = "Answer on PC";
+  DeckView v;
+  buildDeckView(&m, in, v);
+  ASSERT_TRUE(v.hasHero);
+  EXPECT_EQ(v.hero.sid, 1u);
+  EXPECT_TRUE(v.hero.onPc);
+  EXPECT_EQ(v.hero.pcWhy, AL_CLEAR_WHY_EXPIRED);
+  RecordCanvas c;
+  DeckLayout l;
+  layoutDeck(scenes::X4PRO_AREA, v, l);
+  drawDeck(c, l, v);
+  EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
+}
+
+TEST(DeckUserTest, TheHerosFirstContentIsUrgentOnce) {
+  Model m;
+  fill(m, 2);
+  DeckView v;
+  buildDeckView(&m, liveInputs(), v);
+  const uint32_t before = urgentHash(v);
+  v.heroFilled = v.hero.sid;  // the activity's latch: the hero showed content
+  EXPECT_NE(urgentHash(v), before);
+}

@@ -89,6 +89,7 @@ void deckInputs(agentui::DeckInputs& in) {
   in.searching = tr(STR_AGENTS_SEARCHING);
   in.windowLabel[0] = tr(STR_AGENTS_WINDOW_5H);
   in.windowLabel[1] = tr(STR_AGENTS_WINDOW_WEEK);
+  in.onPc = tr(STR_AGENTS_ANSWER_ON_PC);
 }
 
 Box screenArea(const GfxRenderer& renderer) {

@@ -70,6 +70,10 @@ void AgentsActivity::build() {
   in.page = page;
   in.desk = deskPin();
   agentui::buildDeckView(live ? &link->model() : nullptr, in, next);
+  // A hero that showed empty (an agent starting, no call yet) and now has content: urgent once, so the
+  // first call does not wait for the next tap (user test: the hero stayed empty 18 s).
+  if (live && next.hasHero && agentui::heroHasContent(next.hero)) heroFilled = next.hero.sid;
+  next.heroFilled = heroFilled;
   // Hashed once per build, not on every loop pass.
   nextUrgent = agentui::urgentHash(next);
   nextAll = agentui::allHash(next);

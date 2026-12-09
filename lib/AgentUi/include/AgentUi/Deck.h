@@ -63,7 +63,7 @@ enum class AgentMark : uint8_t { Spark, Bot, Job };
 // The desk pin on the rail (PLAN 7.11): shown only while a USB host is on the cable.
 enum class DeskPin : uint8_t { None, Off, On };
 // The spine's second line.
-enum class SpineLine : uint8_t { None, Request, Calls, Turn, Exit, Text };
+enum class SpineLine : uint8_t { None, Request, Calls, Turn, Exit, Text, OnPc };
 
 constexpr size_t DECK_MAX_SESSIONS = agentlink::MAX_SESSIONS;
 constexpr int DECK_SPINES = 5;       // per page under the 280 px hero
@@ -100,6 +100,11 @@ struct HeroView {
   uint32_t pr = 0;
   uint32_t leftS = 0;  // seconds left to answer; 0 = no window
   uint32_t jobS = 0;   // a job's duration (ended) or elapsed time (running)
+  // It waits on its terminal with nothing to answer here (agentlink::waitsOnPc): the PC mark, and why
+  // its request left (AL_CLEAR_WHY_EXPIRED: the struck hourglass; else handed back or never held).
+  bool onPc = false;
+  uint8_t pcWhy = 0;
+  const char* pcWord = nullptr;  // "Answer on PC"
   TurnChips turn;
   RibbonCall ribbon[DECK_RIBBON] = {};
   char name[33] = {};
@@ -122,9 +127,10 @@ struct SpineView {
   uint8_t stepCount = 0;
   uint8_t steps[DECK_STEPS] = {};  // call kinds, newest first
   TurnChips turn;
+  uint8_t pcWhy = 0;  // OnPc: why its request left (AL_CLEAR_WHY_*)
   char name[33] = {};
   char age[8] = {};
-  char text[41] = {};  // Request: the title or the question's start; Text: the summary
+  char text[41] = {};  // Request: the title or the question's start; Text: the summary; OnPc: the word
 };
 
 struct DeckView {
@@ -150,6 +156,9 @@ struct DeckView {
   UsageRow usage[2];
   char usageFigure[2][6] = {};  // "42%"
   char usageTime[2][8] = {};    // "2h10"
+  // The hero whose content has shown at least once (the activity's latch, set after the build): its
+  // first content after an empty hero is urgent, once (a working agent's first call).
+  uint32_t heroFilled = 0;
   // Words from the activity (DeckInputs).
   const char* searching = nullptr;  // "Waiting for the PC"
   const char* windowLabel[2] = {};  // "5h", "wk"
@@ -172,6 +181,7 @@ struct DeckInputs {
   // Words (tr()), copied into the view.
   const char* searching = nullptr;
   const char* windowLabel[2] = {};
+  const char* onPc = nullptr;  // "Answer on PC"
 };
 
 // What to show, from the model (null while not linked: `out` then keeps its last content, marked
@@ -184,6 +194,9 @@ void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView
 void buildHero(HeroView& out, const agentlink::Session& session, const agentlink::Attention* request,
                const DeckInputs& in);
 void drawHero(Canvas& canvas, const Box& head, const Box& body, const HeroView& hero, bool tall, bool waits);
+
+// The hero shows something of the agent's own: a request, a call, a summary, a message, a ribbon.
+bool heroHasContent(const HeroView& hero);
 
 // Spines per page and pages for `sessions` live sessions (the hero included).
 int deckSpinesPerPage(int sessions);

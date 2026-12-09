@@ -16,6 +16,11 @@ size_t formatDuration(char* out, size_t cap, uint32_t seconds);
 // Time left: "48s", "12m", "2h10", "3d5h".
 size_t formatTimeLeft(char* out, size_t cap, uint32_t seconds);
 
+// The seconds a countdown shows: as they are from a minute up (formatTimeLeft shows minutes), else
+// rounded up to its 15 s step (15, 30, 45, then "1m"), so the figure is right for the whole step
+// it is painted for (Focus's countdownStep) and never up to 15 s stale.
+uint32_t countdownShown(uint32_t leftS);
+
 // A count: "999", "1.2k", "12k", "1.2M", "12M"; rounded down, so it never says more than there is.
 size_t formatCount(char* out, size_t cap, uint32_t n);
 

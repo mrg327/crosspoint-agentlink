@@ -64,6 +64,7 @@ class AgentsActivity final : public Activity {
   uint32_t builtAt = 0;     // the last build (millis)
   int page = 0;
 
+  uint32_t heroFilled = 0;  // the hero whose content has shown (DeckView::heroFilled)
   agentui::DeckView next;   // loop task
   agentui::DeckView shown;  // what the render task draws (written under the render lock)
   agentui::DeckLayout layout;

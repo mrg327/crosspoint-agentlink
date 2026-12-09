@@ -247,7 +247,7 @@ TEST(Review, ScenesDrawTheirMarks) {
   EXPECT_TRUE(has("41"));
   EXPECT_TRUE(has("9"));
   EXPECT_TRUE(has("+19 -2"));
-  EXPECT_TRUE(has("31s"));
+  EXPECT_TRUE(has("45s"));
   // The last page holds allow and deny; cleared, they are hatched and nothing hits them.
   auto last = scenes::makeReviewScene("review-diff-last");
   RecordCanvas c2;
