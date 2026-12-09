@@ -13,17 +13,25 @@ Branches: `exp/overhaul` in this fork, `claude/exp-overhaul` in core.
 git fetch origin && git checkout exp/overhaul
 pio run -e agentlink-x4pro -t upload
 
-# Core (once a stream has changed it; S1 did not)
+# Core (S2 moved it to protocol 0.30)
 git fetch origin && git checkout claude/exp-overhaul
-cd daemon && cargo build && <restart agentlinkd as usual>
+cd daemon && cargo build --workspace
+# stop the running agentlinkd by its PID (never `pkill -x agentlinkd` on a machine that runs it as
+# a service), then start the new one as usual: `cargo run -p agentlinkd`, or on macOS
+# `cargo install --locked --path crates/agentlinkd && tools/launchd.sh install`
+cargo run -p agentlink -- status        # the daemon is up, the reader is listed under devices
 ```
+
+A 0.30 daemon serves today's 0.29 reader and the watch exactly as before (the new keys and
+`cmd review` are gated on the device's minor). A 0.30 reader against an older daemon gets no
+review bodies and shows a request's full text as before.
 
 ## 2. What was built
 
 | Stream | State | Commits |
 | --- | --- | --- |
 | S1 design system | done (builds and passes its host tests) | see PLAN §17 |
-| S2 protocol 0.30 | | |
+| S2 protocol 0.30 | done in core (builds and passes its host tests and e2e) | core `1fecc09`, `8bfc4c7` (issue 20261209-d672) |
 | S3 reader data | | |
 | S4 Deck | | |
 | S5 Review | | |
@@ -42,6 +50,15 @@ and the Legend screen (`AgentLegendActivity`), opened from the PC glyph at the r
 header. On the PC: `RecordCanvas`, `agentui_preview` and `lib/AgentUi/tools/preview.py`, which
 painted the pictures in `preview/`. The old screens are unchanged and still use their own counters.
 
+**S2.** Core only (no firmware change). Protocol 0.30: for an `Edit`, `MultiEdit` or `Write`
+the daemon builds a line diff of the text the tool call carries, for an `ExitPlanMode` with a
+string `plan` the plan's cleaned text, and titles that card "Review plan". The attention carries
+`rv` (1 diff, 2 plan), `rl` (bytes), `la` / `lr` (whole-diff line counts) and the agent's own
+`note` (the call's `description`, 120 bytes); `cmd review` (op 22) serves the body as `detail`
+chunks marked `rv`. Gate `REVIEW_MINOR = 30`. From the stretch list: Copilot CLI's `edit` /
+`create` calls with their text are reviewed, and a web fetch's `prompt` is its note. Design:
+core's `docs/design/REVIEW.md`; code `daemon/crates/agentlink-core/src/review.rs`.
+
 ## 3. Not built, and known gaps
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
@@ -52,6 +69,11 @@ painted the pictures in `preview/`. The old screens are unchanged and still use 
   `CROSSPOINT_AGENTLINK`, so it skips every AgentLink screen. Run it with `-e agentlink-x4pro`
   (PLAN 16) as well; at S1 both find no defects.
 - S1: the `agentlink` env (boards without PSRAM) was not built (PLAN 13).
+- S2: Copilot's `apply_patch` has no review body (its patch format is not parsed).
+- S2: `agentlink status` does not print the protocol version; the daemon's 0.30 shows in the
+  `welcome` of `agentlink trace` (`"proto":[0,30]`), see H2.
+- S2: on core's branch, `scripts/check --changed` reports one commit-message finding on an older
+  commit from main (`12f4a36`, subject 79 characters); every S2 commit passes.
 
 ## 4. Sizes
 
@@ -112,6 +134,25 @@ log for `ALINK` lines.
 9. Sleep: with no request waiting, the Legend left alone sleeps after the normal auto-sleep time.
    With a request waiting on the PC (one tile in "needs you" on the Agents screen), open the
    Legend and leave it: the reader stays awake, as on the Agents screen.
+
+### H2. The daemon at protocol 0.30 (S2)
+
+No screen of its own: the review bodies are seen on the reader through H5 (Review) and H6 (the
+Request leaf). On the PC, after building and restarting the daemon from `claude/exp-overhaul`
+(§1):
+
+1. `cargo run -p agentlink -- status` (in core's `daemon/`): the daemon is up and the linked reader
+   (and the watch, if linked) is listed under `devices` as before.
+2. `cargo run -p agentlink -- trace --follow`, then unplug and plug the reader (or wait for a
+   re-handshake): the `welcome` line carries `"proto":[0,30]`; the reader's `hello` still says
+   its own minor (0.29 before S3, 0.30 after).
+3. With today's reader (0.29): ask an agent for an edit. The request card looks and acts as before
+   (title "Edit file", the path); the trace's `attention` has none of `rv`, `rl`, `note`, `la`,
+   `lr`. Approve with the usual hold: the edit goes through.
+4. The watch, if linked, behaves as before (it is at or below 0.29 and gets nothing new).
+5. Without a device: from core's root, `uv run --with cbor2 --with websockets python
+   daemon/tools/review_e2e.py "$PWD"` prints 22 PASS lines (an edit, a 300-line write, a plan and
+   a shell command, against fake devices at 0.30 and 0.29).
 
 ## 7. If something looks wrong
 

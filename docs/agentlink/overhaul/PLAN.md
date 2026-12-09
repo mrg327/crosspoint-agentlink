@@ -1993,7 +1993,7 @@ last `pio run`.
 | --- | --- | --- | --- | --- | --- |
 | before Folio | | `4fa968bc` | 5 486 534 | 115 692 | |
 | S1 design system | done (builds, passes host tests) | see `git log` (S1: glyphs, AgentUi, canvas, Legend, docs) | 5 502 510 (+14 252 from 5 488 258 measured here before S1) | 117 692 (+0) | Legend settings rows left to S8. Glyph masks are `inline constexpr` (one copy per image). Kit has tabs, pips and ribbon (stretch). `agentscreens::present(renderer, screen, startMs, opening)` takes an `opening` flag for `OPEN_CLEAN`. Firmware host suite: 1352 of 1352 pass (S1 review). The Legend keeps the reader awake while a request waits, as the Agents screen does |
-| S2 protocol 0.30 (core) | todo | | n/a | n/a | |
+| S2 protocol 0.30 (core) | done (builds, passes host tests and `review_e2e.py`) | core `1fecc09`, `8bfc4c7`, issue 20261209-d672 | n/a (no firmware change) | n/a | Stretch: Copilot `edit` / `create` reviewed, a web fetch's `prompt` is its note; `apply_patch` not. `agentlink status` shows no proto: the 0.30 is seen in the trace's `welcome` (H2). Grew: `agentlink_proto::Attention` (rv, rl, note, la, lr) and `Detail` (rv); new `ReviewKind`, `CmdOp::Review`. The `@ <line>` form is reserved, never sent. Detail chunks of a review carry `rv`; S3 must keep them apart from the request's own text by it |
 | S3 reader data | todo | | | | |
 | S4 Deck | todo | | | | |
 | S5 Review | todo | | | | |
