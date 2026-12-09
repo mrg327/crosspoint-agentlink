@@ -105,11 +105,13 @@ constexpr const char* PREFS_PIPS = "pips";
 constexpr const char* PREFS_GLOW = "glow";
 constexpr const char* PREFS_DESK = "desk";
 constexpr const char* PREFS_FUN = "fun";
+constexpr const char* PREFS_HOME = "home";
 constexpr uint8_t GLOW_MAX = 2;  // agentui::GLOW_ALL
 constexpr uint8_t FUN_MAX = 2;   // Blot and the Colophon
 bool pipsSetting = true;
 uint8_t glowSetting = 1;  // agentui::GLOW_REQUESTS
 uint8_t funSetting = FUN_MAX;
+bool homeSetting = true;
 bool deskSetting = false;
 char lastHost[33] = {};
 
@@ -292,6 +294,7 @@ void loadSettings() {
   deskSetting = prefs.getUChar(PREFS_DESK, 0) != 0;
   const uint8_t f = prefs.getUChar(PREFS_FUN, FUN_MAX);
   funSetting = f > FUN_MAX ? FUN_MAX : f;
+  homeSetting = prefs.getUChar(PREFS_HOME, 1) != 0;
   prefs.end();
 }
 
@@ -463,17 +466,20 @@ TransportMode mode() { return currentMode; }
 void describe(char* out, const size_t cap) {
   const agentlink::Link* l = link();
 #if defined(CROSSPOINT_AGENTLINK_BLE)
-  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s pips %d glow %u desk %d fun %u",
+  snprintf(out, cap,
+           "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s pips %d glow %u desk %d fun %u home %d",
            modeName(currentMode), usbFallback.silentNow() ? " (usb silent)" : "", agentlink::transportName(transport()),
            l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
            agentlinkble::running() ? agentlinkble::name() : "off", agentlinkble::ready() ? " ready" : "",
            static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0,
-           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting));
+           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting),
+           homeSetting ? 1 : 0);
 #else
-  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s pips %d glow %u desk %d fun %u",
+  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s pips %d glow %u desk %d fun %u home %d",
            modeName(currentMode), agentlink::transportName(transport()),
            l && l->state() == agentlink::LinkState::Linked ? 1 : 0, lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0,
-           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting));
+           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0, static_cast<unsigned>(funSetting),
+           homeSetting ? 1 : 0);
 #endif
 }
 
@@ -528,7 +534,8 @@ void dump(const agentlink::Link& l) {
 }  // namespace
 
 bool command(const char* verbAndArgs) {
-  // PIPS 0|1, GLOW 0|1|2, DESK 0|1, FUN 0|1|2: Folio's settings; the status line that follows shows them.
+  // PIPS 0|1, GLOW 0|1|2, DESK 0|1, FUN 0|1|2, HOME 0|1: Folio's settings; the status line that follows shows
+  // them.
   unsigned v = 0;
   char extra = 0;
   if (sscanf(verbAndArgs, "PIPS %u%c", &v, &extra) == 1 && v <= 1) {
@@ -545,6 +552,10 @@ bool command(const char* verbAndArgs) {
   }
   if (sscanf(verbAndArgs, "FUN %u%c", &v, &extra) == 1 && v <= FUN_MAX) {
     setFun(static_cast<uint8_t>(v));
+    return true;
+  }
+  if (sscanf(verbAndArgs, "HOME %u%c", &v, &extra) == 1 && v <= 1) {
+    setHome(v != 0);
     return true;
   }
   if (strcmp(verbAndArgs, "DAY") == 0) {
@@ -625,6 +636,23 @@ void setFun(const uint8_t mode) {
   funSetting = m;
   saveSetting(PREFS_FUN, m);
   LOG_INF("ALINK", "fun %u", static_cast<unsigned>(m));
+}
+
+bool homeOn() { return homeSetting; }
+
+void setHome(const bool on) {
+  if (on == homeSetting) return;
+  homeSetting = on;
+  saveSetting(PREFS_HOME, on ? 1 : 0);
+  LOG_INF("ALINK", "home %d", on ? 1 : 0);
+}
+
+bool radioOff() {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return SETTINGS.ble.enabled == 0 && !usbHost;
+#else
+  return false;
+#endif
 }
 
 bool busy() {

@@ -472,6 +472,36 @@ SHAPES.update(BLOT)
 SHAPES["hold"] = union(ring(12, 12, 9, 1.6), arc(12, 12, 8.6, 5, 0, 135))
 SHAPES["hold_long"] = union(ring(12, 12, 9, 1.6), arc(12, 12, 8.6, 5, 0, 110), arc(12, 12, 8.6, 5, 180, 290))
 
+# Home (docs/agentlink/overhaul/HOME.md): the dock's marks, the Bluetooth switch off, the Legend's row.
+SHAPES["library"] = union(
+    rect_stroke(3, 4.5, 4.6, 15, 2),
+    rect_stroke(9.6, 7, 4.6, 12.5, 2),
+    poly([(16.4, 8.2), (19.6, 7.2), (22.2, 18.6), (19, 19.6), (16.4, 8.2)], 2),
+    seg(1.5, 21.6, 22.5, 21.6, 2),
+)
+SHAPES["gear"] = union(
+    ring(12, 12, 5.6, 2.8),
+    *[rotate(seg(12, 2.6, 12, 5.4, 3.4), a) for a in range(0, 360, 45)],
+)
+SHAPES["transfer"] = union(
+    seg(7.5, 20, 7.5, 5, 2.4),
+    poly([(3.5, 9), (7.5, 5), (11.5, 9)], 2.4),
+    seg(16.5, 4, 16.5, 19, 2.4),
+    poly([(12.5, 15), (16.5, 19), (20.5, 15)], 2.4),
+)
+SHAPES["puzzle"] = union(
+    minus(rect_stroke(3.5, 9, 13, 11.5, 2.2), disc(10, 9, 2.4), disc(16.5, 14.75, 2.4)),
+    disc(10, 6.8, 2.9),
+    disc(18.6, 14.75, 2.9),
+)
+BT = SHAPES["bt"]
+SHAPES["bt_off"] = union(minus(BT, seg(3.5, 3.5, 20.5, 20.5, 5.5)), seg(3.5, 3.5, 20.5, 20.5, 2.2))
+SHAPES["home"] = union(
+    poly([(2.5, 11.5), (12, 3), (21.5, 11.5)], 2.4),
+    poly([(5.5, 10.5), (5.5, 20.5), (18.5, 20.5), (18.5, 10.5)], 2.2),
+    rect_stroke(10, 14.5, 4, 6, 2),
+)
+
 
 GLYPHS = [
     ("wait", 52),  # tiles
@@ -541,6 +571,8 @@ FOLIO = (
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
     + [("hold", 20), ("hold_long", 20), ("hold", 36), ("hold_long", 36)]  # the hold mark (audit P1-8)
     + [("monitor", 20), ("plug", 20)]  # a refusal "on the PC", a locked rule; the dock without usage
+    + [(n, 36) for n in ("library", "gear", "transfer", "puzzle")]  # Home's dock (HOME.md)
+    + [("bt_off", 28), ("home", 28), ("read", 96)]  # Bluetooth off; the Legend's Home row; no book yet
 )
 # Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
 DROPPED = [("bubble", 20), ("pin_on", 36)]

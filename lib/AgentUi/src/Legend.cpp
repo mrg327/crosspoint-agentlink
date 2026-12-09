@@ -46,6 +46,8 @@ constexpr LegendItem ITEMS[] = {
     {&ag::snooze36, W::Snooze, G::Actions},
     {&ag::rerun36, W::RunAgain, G::Actions},
     {&ag::queue36, W::Queued, G::Actions},
+    {&ag::library36, W::Library, G::Actions},
+    {&ag::transfer36, W::Transfer, G::Actions},
 
     {&ag::back36, W::Back, G::Marks},
     {&ag::plug36, W::Usb, G::Marks},
@@ -66,6 +68,8 @@ constexpr LegendItem ITEMS[] = {
     {&ag::accept36, W::AcceptEdits, G::Marks},
     {&ag::bolt36, W::Auto, G::Marks},
     {&ag::trail36, W::Trail, G::Marks},
+    {&ag::gear36, W::Settings, G::Marks},
+    {&ag::puzzle36, W::Plugins, G::Marks},
 };
 constexpr size_t ITEM_COUNT = sizeof(ITEMS) / sizeof(ITEMS[0]);
 static_assert(ITEM_COUNT == LEGEND_WORDS, "one Legend item per word");
@@ -189,7 +193,7 @@ void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view)
     for (uint8_t v = 0; v < values; ++v) {
       const Box seg = segs.cutLeft(LEGEND_SEG_W);
       const bool on = view.settings[i] == v;
-      if (i == static_cast<int>(LegendSetting::Pips)) {
+      if (i == static_cast<int>(LegendSetting::Pips) || i == static_cast<int>(LegendSetting::Home)) {
         drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::check20, nullptr, on);
       } else if (i == static_cast<int>(LegendSetting::Glow)) {
         drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::wait28, v == 2 ? &ag::done28 : nullptr, on);
@@ -203,7 +207,9 @@ void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view)
       const Pip sample[] = {Pip::NeedsYou, Pip::Working, Pip::Finished};
       drawPips(c, Box{row.x, cy - PIP / 2, pipsWidth(3), PIP}, sample, 3);
     } else {
-      const ag::Glyph& mark = i == static_cast<int>(LegendSetting::Glow) ? ag::glow28 : ag::blot_happy28;
+      const ag::Glyph& mark = i == static_cast<int>(LegendSetting::Glow)   ? ag::glow28
+                              : i == static_cast<int>(LegendSetting::Home) ? ag::home28
+                                                                           : ag::blot_happy28;
       c.glyph(mark, row.x + (pipsWidth(3) - 28) / 2, cy - 14);
     }
     const char* word = view.settingWords[i];

@@ -1233,7 +1233,7 @@ static void handleSerialLine(String& line, bool& remoteActed) {
       } else if (arg != "STATUS") {
         ok = agentlinksvc::command(arg.c_str());  // DUMP, and what the service adds
       }
-      char status[160];
+      char status[192];
       agentlinksvc::describe(status, sizeof(status));
       logSerial.printf("%s %s\n", ok ? "ALINK_OK" : "ALINK_ERR", status);
 #endif

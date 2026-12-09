@@ -255,6 +255,12 @@ UsageRow usageRow(const agentlink::Usage& u, const UsageWindow window, const uin
   return r;
 }
 
+// ---- The hero on its own
+
+void buildHero(HeroView& out, const Session& session, const Attention* request, const DeckInputs& in) {
+  fillHero(out, session, request, in);
+}
+
 // ---- Build
 
 int deckSpinesPerPage(const int sessions) { return sessions <= DECK_TALL_MAX ? DECK_SPINES_TALL : DECK_SPINES; }
@@ -809,6 +815,11 @@ void drawDots(Canvas& c, const Box& strip, const int page, const int pages) {
 }
 
 }  // namespace
+
+void drawHero(Canvas& c, const Box& head, const Box& body, const HeroView& h, const bool tall, const bool waits) {
+  drawHeroHead(c, head, h, waits);
+  drawHeroBody(c, body, h, tall);
+}
 
 void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   RailView rail;

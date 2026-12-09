@@ -8,6 +8,7 @@
 #include "ColophonScenes.h"
 #include "DeckScenes.h"
 #include "FocusScenes.h"
+#include "HomeScenes.h"
 #include "PulseScenes.h"
 #include "ReviewScenes.h"
 
@@ -19,12 +20,13 @@ namespace ag = agentglyph;
 namespace scenes {
 
 const char* const LEGEND_EN[agentui::LEGEND_WORDS] = {
-    "Needs you",   "Asks",         "Working",      "Done",   "Failed", "Idle",      "Run",     "Edit",    "Read",
-    "Search",      "Web",          "Sub-agent",    "Plan",   "Git",    "Tests",     "MCP",     "Other",   "Allow",
-    "Deny",        "Always",       "Open on PC",   "Review", "Type",   "Send",      "Stop",    "Notify",  "Notify on",
-    "Snooze",      "Run again",    "Queued",       "Back",   "USB",    "Bluetooth", "PC lost", "Desk",    "Legend",
-    "Claude Code", "Other agent",  "Pull request", "Files",  "Clock",  "Time left", "Warning", "Project", "Message",
-    "Diff",        "Accept edits", "Auto",         "Trail",
+    "Needs you",    "Asks",   "Working",   "Done",      "Failed",     "Idle",    "Run",         "Edit",
+    "Read",         "Search", "Web",       "Sub-agent", "Plan",       "Git",     "Tests",       "MCP",
+    "Other",        "Allow",  "Deny",      "Always",    "Open on PC", "Review",  "Type",        "Send",
+    "Stop",         "Notify", "Notify on", "Snooze",    "Run again",  "Queued",  "Library",     "File Transfer",
+    "Back",         "USB",    "Bluetooth", "PC lost",   "Desk",       "Legend",  "Claude Code", "Other agent",
+    "Pull request", "Files",  "Clock",     "Time left", "Warning",    "Project", "Message",     "Diff",
+    "Accept edits", "Auto",   "Trail",     "Settings",  "Plugins",
 };
 
 namespace {
@@ -231,6 +233,8 @@ void drawLegendPage(RecordCanvas& canvas, const Box& area, const int page) {
   view.settingWords[1] = "Glow";
   view.settings[2] = 2;
   view.settingWords[2] = "Blot";
+  view.settings[3] = 1;
+  view.settingWords[3] = "Home";
   agentui::drawLegend(canvas, layout, view);
 }
 
@@ -240,6 +244,11 @@ std::vector<Scene> all() {
   for (const std::string& name : colophonSceneNames()) out.push_back({name, -1, false, false, false, false, true});
   const int pages = agentui::legendPages(X4PRO_AREA);
   for (int i = 0; i < pages; ++i) out.push_back({"legend-" + std::to_string(i + 1), i});
+  for (const std::string& name : homeSceneNames()) {
+    Scene scene{name, -1};
+    scene.home = true;
+    out.push_back(scene);
+  }
   for (const std::string& name : deckSceneNames()) out.push_back({name, -1, true});
   for (const std::string& name : reviewSceneNames()) out.push_back({name, -1, false, true});
   for (const std::string& name : focusSceneNames()) out.push_back({name, -1, false, false, true});
@@ -247,7 +256,9 @@ std::vector<Scene> all() {
 }
 
 void draw(const Scene& scene, RecordCanvas& canvas) {
-  if (scene.colophon) {
+  if (scene.home) {
+    if (const auto sc = makeHomeScene(scene.name)) drawHomeScene(*sc, canvas);
+  } else if (scene.colophon) {
     if (const auto sc = makeColophonScene(scene.name)) drawColophonScene(*sc, canvas);
   } else if (scene.pulse) {
     if (const auto sc = makePulseScene(scene.name)) drawPulseScene(*sc, canvas);

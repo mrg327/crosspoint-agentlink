@@ -49,6 +49,8 @@ constexpr StrId WORDS[] = {
     StrId::STR_AGENTS_SNOOZE,
     StrId::STR_AGENTS_RUN_AGAIN,
     StrId::STR_AGENTS_QUEUED,
+    StrId::STR_LIBRARY,
+    StrId::STR_FILE_TRANSFER,
     StrId::STR_AGENTS_BACK,
     StrId::STR_AGENTS_USB,
     StrId::STR_BLUETOOTH,
@@ -68,9 +70,11 @@ constexpr StrId WORDS[] = {
     StrId::STR_AGENTS_ACCEPT_EDITS,
     StrId::STR_AGENTS_AUTO,
     StrId::STR_AGENTS_TRAIL,
+    StrId::STR_SETTINGS_TITLE,
+    StrId::STR_PLUGINS,
 };
 static_assert(sizeof(WORDS) / sizeof(WORDS[0]) == agentui::LEGEND_WORDS, "one word per Legend item");
-static_assert(static_cast<size_t>(W::Trail) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Trail");
+static_assert(static_cast<size_t>(W::Plugins) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Plugins");
 
 agentui::Box toUi(const agentscreens::Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
 agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
@@ -86,6 +90,7 @@ void AgentLegendActivity::onEnter() {
   view.settingWords[static_cast<int>(agentui::LegendSetting::Pips)] = tr(STR_AGENTS_PIPS);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Glow)] = tr(STR_AGENTS_GLOW);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Fun)] = tr(STR_AGENTS_BLOT);
+  view.settingWords[static_cast<int>(agentui::LegendSetting::Home)] = tr(STR_AGENTS_HOME);
   show(0);
 }
 
@@ -97,6 +102,7 @@ void AgentLegendActivity::show(const int page) {
     view.settings[static_cast<int>(agentui::LegendSetting::Pips)] = agentlinksvc::pipsOn() ? 1 : 0;
     view.settings[static_cast<int>(agentui::LegendSetting::Glow)] = agentlinksvc::glowMode();
     view.settings[static_cast<int>(agentui::LegendSetting::Fun)] = agentlinksvc::funMode();
+    view.settings[static_cast<int>(agentui::LegendSetting::Home)] = agentlinksvc::homeOn() ? 1 : 0;
   }
   requestUpdate();
 }
@@ -135,6 +141,10 @@ void AgentLegendActivity::loop() {
       break;
     case static_cast<int>(agentui::LegendSetting::Fun):
       agentlinksvc::setFun(static_cast<uint8_t>((agentlinksvc::funMode() + 1) % 3));
+      break;
+    case static_cast<int>(agentui::LegendSetting::Home):
+      // Home itself changes when the reader is next taken there.
+      agentlinksvc::setHome(!agentlinksvc::homeOn());
       break;
     default:
       return;

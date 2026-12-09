@@ -41,6 +41,7 @@ struct Scene {
   bool focus = false;     // a scene of FocusScenes.h
   bool pulse = false;     // a scene of PulseScenes.h
   bool colophon = false;  // a scene of ColophonScenes.h
+  bool home = false;      // a scene of HomeScenes.h
 };
 std::vector<Scene> all();
 void draw(const Scene& scene, RecordCanvas& canvas);

@@ -47,6 +47,8 @@ enum class LegendWord : uint8_t {
   Snooze,
   RunAgain,
   Queued,
+  Library,   // Home's dock (HOME.md)
+  Transfer,  // Home's dock
   // Marks.
   Back,
   Usb,
@@ -67,6 +69,8 @@ enum class LegendWord : uint8_t {
   AcceptEdits,
   Auto,
   Trail,
+  Settings,  // Home's dock
+  Plugins,   // Home's dock
   Count,
 };
 constexpr size_t LEGEND_WORDS = static_cast<size_t>(LegendWord::Count);
@@ -88,21 +92,21 @@ constexpr int LEGEND_ROW_H = 96;   // 12 + glyph 36 + 6 + a Label line 30 + 12
 constexpr int LEGEND_DOTS_H = 40;  // the page dots under the grid
 
 // The last page's settings rows (PLAN 7.4), each changed by a tap: the pips while reading (off, on),
-// the frontlight's glow (off, requests, requests and finishes) and the fun (FUN.md: off, Blot, Blot
-// and the Colophon).
-enum class LegendSetting : uint8_t { Pips, Glow, Fun };
-constexpr int LEGEND_SETTINGS = 3;
-constexpr int LEGEND_SETTING_H = 72;
-constexpr int LEGEND_SEG_W = 72;  // one value of a setting
+// the frontlight's glow (off, requests, requests and finishes), the fun (FUN.md: off, Blot, Blot
+// and the Colophon) and Home (HOME.md: the classic one, Folio's).
+enum class LegendSetting : uint8_t { Pips, Glow, Fun, Home };
+constexpr int LEGEND_SETTINGS = 4;
+constexpr int LEGEND_SETTING_H = 64;  // four rows share the last page of glyphs on the X4 Pro
+constexpr int LEGEND_SEG_W = 72;      // one value of a setting
 // The values each setting cycles through.
-constexpr uint8_t LEGEND_SETTING_VALUES[LEGEND_SETTINGS] = {2, 3, 3};
+constexpr uint8_t LEGEND_SETTING_VALUES[LEGEND_SETTINGS] = {2, 3, 3, 2};
 
 struct LegendView {
   uint8_t page = 0;
   int8_t battery = -1;  // quarters, -1: not shown
   const char* words[LEGEND_WORDS] = {};
   uint8_t settings[LEGEND_SETTINGS] = {};          // the current values
-  const char* settingWords[LEGEND_SETTINGS] = {};  // "Marks", "Glow", "Blot"
+  const char* settingWords[LEGEND_SETTINGS] = {};  // "Marks", "Glow", "Blot", "Home"
 };
 
 struct LegendCell {

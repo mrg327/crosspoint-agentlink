@@ -64,6 +64,14 @@ void setDesk(bool on);
 // last page.
 uint8_t funMode();
 void setFun(uint8_t mode);
+// Home (docs/agentlink/overhaul/HOME.md), key "home": 1 (the default) Folio's Home, shared by the
+// agents and the book; 0 the classic one with its Agents row. Set by CMD:ALINK HOME 0|1 and the
+// Legend's last page; the Home in front follows on its next loop pass.
+bool homeOn();
+void setHome(bool on);
+// Bluetooth is switched off (the radio's master switch) and no USB host is on the cable: no link can
+// come up until one of the two changes. Always false in a build without BLE.
+bool radioOff();
 
 // The agentlink radio is up.
 bool radioUp();

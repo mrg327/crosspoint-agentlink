@@ -178,6 +178,13 @@ struct DeckInputs {
 // Lost, or becomes Never when it held no session). Pure: no renderer, no metrics.
 void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView& out);
 
+// The hero's parts on their own, for Home's agent card (Home.h): `out` (zeroed by the caller) from
+// one session and its waiting request, and the head and body drawn into the boxes layoutDeck() would
+// give them. `waits`: the card carries the corner tab, so the head keeps clear of it.
+void buildHero(HeroView& out, const agentlink::Session& session, const agentlink::Attention* request,
+               const DeckInputs& in);
+void drawHero(Canvas& canvas, const Box& head, const Box& body, const HeroView& hero, bool tall, bool waits);
+
 // Spines per page and pages for `sessions` live sessions (the hero included).
 int deckSpinesPerPage(int sessions);
 int deckPages(int sessions);
