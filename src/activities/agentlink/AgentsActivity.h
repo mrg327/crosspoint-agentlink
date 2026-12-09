@@ -29,6 +29,7 @@ class AgentsActivity final : public Activity {
   AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&& lock) override;
   // Awake while a request waits, and in Desk mode on a USB host.

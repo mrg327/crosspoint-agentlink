@@ -111,6 +111,7 @@ void AgentMessageActivity::onExit() {
   // The activity manager holds the render lock here.
   view.body = nullptr;
   body.reset();
+  agentscreens::leaving(renderer);
   Activity::onExit();
 }
 
@@ -278,7 +279,7 @@ void AgentMessageActivity::relayout() {
 
 void AgentMessageActivity::refreshLive() {
   const Link* link = agentlinksvc::link();
-  view.lost = !link || link->state() != agentlink::LinkState::Linked;
+  view.lost = !link || agentscreens::linkLost();
   view.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
   if (!link) return;
   if (rid) {

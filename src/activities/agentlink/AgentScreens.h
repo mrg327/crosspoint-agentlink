@@ -26,21 +26,15 @@ struct DeckInputs;
 // next item: request, or page of tiles).
 namespace agentscreens {
 
-// Fast refreshes with a half refresh every N paints to clear ghosting, N being the reader's
-// "Refresh frequency" setting (the same cycle as ReaderUtils::displayWithRefreshCycle).
-inline HalDisplay::RefreshMode nextRefresh(int& paintsUntilHalf) {
-  if (paintsUntilHalf <= 1) {
-    paintsUntilHalf = SETTINGS.getRefreshFrequency();
-    return HalDisplay::HALF_REFRESH;
-  }
-  --paintsUntilHalf;
-  return HalDisplay::FAST_REFRESH;
-}
+// Folio's one ghost-clearing cadence (docs/agentlink/overhaul/PLAN.md 6.5, audit P1-6): every agent
+// screen asks agentlink::wantClean() with the panel's own count of fast refreshes since its last half
+// or full one (GfxRenderer counts the book's refreshes too, so a run of fast ones never crosses from
+// one to the other uncleaned), a half refresh every N, N being the "Refresh frequency" setting. A
+// frame held for HELD_CLEAN_MS is followed by a half refresh, and so is the paint after cleanNext().
+HalDisplay::RefreshMode nextRefresh(const GfxRenderer& renderer);
 
-// Folio's one ghost-clearing cadence (docs/agentlink/overhaul/PLAN.md 6.5): every agent screen
-// counts on one counter, a half refresh every N paints, N being the "Refresh frequency" setting.
-// A screen's first paint is a fast one like any other.
-HalDisplay::RefreshMode nextRefresh();
+// The next present() is a half refresh (Desk mode ended, the link came back).
+void cleanNext();
 
 // True puts a half refresh back on each screen's first paint (present() with `opening`), in case
 // fast opens leave ghosts on a panel.
@@ -50,6 +44,14 @@ constexpr bool OPEN_CLEAN = false;
 // logs `ALINK ui <screen> draw=<ms> mode=fast|half`, the draw time counted from `drawStartedMs`
 // (millis() when render() began) to the refresh.
 void present(const GfxRenderer& renderer, const char* screen, uint32_t drawStartedMs, bool opening = false);
+
+// An agent screen closes: when its frame was up for HELD_CLEAN_MS or longer, the next refresh of
+// whatever shows next (the book's page included) is a half one (GfxRenderer::promoteNextRefresh).
+void leaving(const GfxRenderer& renderer);
+
+// The link as the screens show it (agentlink::LinkShown, audit P1-4): lost only once it has been
+// down LINK_LOST_AFTER_MS, back at once. Loop task.
+bool linkLost();
 
 // The Agents screens keep the reader awake only while a request waits; otherwise the normal
 // auto-sleep applies (a button press restarts its timer in the main loop).

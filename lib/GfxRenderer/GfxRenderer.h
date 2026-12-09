@@ -82,6 +82,10 @@ class GfxRenderer {
   mutable HalDisplay::RefreshMode promotedRefresh_ = HalDisplay::FAST_REFRESH;
   // Swap in (and clear) the promoted mode, if one is pending.
   HalDisplay::RefreshMode applyPromotedRefresh(HalDisplay::RefreshMode refreshMode) const;
+  // Every refresh of the whole panel: fast ones since the last half or full one, and when.
+  mutable uint16_t fastSinceClean_ = 0;
+  mutable uint32_t lastRefreshMs_ = 0;
+  void noteRefresh(HalDisplay::RefreshMode mode) const;
 
   // Tiled grayscale strip target. When active, drawPixel()/clearScreen()
   // operate on a caller-owned scratch holding one horizontal band of physical
@@ -229,6 +233,10 @@ class GfxRenderer {
   int getScreenHeight() const;
   void tapToLogical(float nx, float ny, int& outX, int& outY) const;
   void displayBuffer(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
+  // Fast refreshes of the whole panel since the last half or full one, by any screen (the book's and
+  // the agent screens' alike), and millis() of the last refresh of any kind (0: none yet).
+  uint16_t fastRefreshesSinceClean() const { return fastSinceClean_; }
+  uint32_t lastRefreshMs() const { return lastRefreshMs_; }
   // One-shot: the next displayBuffer(), displayBufferAsync(), or
   // displayGrayscaleBase() call uses `mode`
   // instead of what its caller asked for, then the override clears itself.

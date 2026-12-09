@@ -32,7 +32,6 @@ class AgentPairActivity final : public Activity {
   uint32_t passkey = 0;
   char host[33] = {};
   uint32_t seq = 0;
-  int paintsUntilHalf = 1;  // the first paint is a half refresh
   agentscreens::Box backBox;
 };
 #endif

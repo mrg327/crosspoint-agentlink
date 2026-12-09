@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentScreens.h"
 
+#include <AgentLink/Repaint.h>
 #include <AgentUi/Deck.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
@@ -20,25 +21,26 @@ namespace agentscreens {
 using agentlink::Session;
 
 namespace {
-// Paints since the last half refresh, shared by every agent screen.
-int paintsSinceHalf = 0;
+bool cleanPending = false;
+agentlink::LinkShown linkShown;
+bool shownLost = false;
 }  // namespace
 
-HalDisplay::RefreshMode nextRefresh() {
-  if (++paintsSinceHalf >= SETTINGS.getRefreshFrequency()) {
-    paintsSinceHalf = 0;
-    return HalDisplay::HALF_REFRESH;
-  }
-  return HalDisplay::FAST_REFRESH;
+HalDisplay::RefreshMode nextRefresh(const GfxRenderer& renderer) {
+  const uint32_t last = renderer.lastRefreshMs();
+  const uint32_t held = last ? millis() - last : 0;
+  const bool clean =
+      agentlink::wantClean(renderer.fastRefreshesSinceClean(), SETTINGS.getRefreshFrequency(), held, cleanPending);
+  cleanPending = false;
+  return clean ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
 }
 
+void cleanNext() { cleanPending = true; }
+
 void present(const GfxRenderer& renderer, const char* screen, const uint32_t drawStartedMs, const bool opening) {
-  HalDisplay::RefreshMode mode = nextRefresh();
+  HalDisplay::RefreshMode mode = nextRefresh(renderer);
   if constexpr (OPEN_CLEAN) {
-    if (opening && mode != HalDisplay::HALF_REFRESH) {
-      paintsSinceHalf = 0;
-      mode = HalDisplay::HALF_REFRESH;
-    }
+    if (opening) mode = HalDisplay::HALF_REFRESH;
   } else {
     (void)opening;
   }
@@ -48,9 +50,26 @@ void present(const GfxRenderer& renderer, const char* screen, const uint32_t dra
   renderer.displayBuffer(mode);
 }
 
+void leaving(const GfxRenderer& renderer) {
+  const uint32_t last = renderer.lastRefreshMs();
+  if (last == 0 || millis() - last < agentlink::HELD_CLEAN_MS) return;
+  LOG_INF("ALINK", "ui: a frame held %u s goes: the next refresh is a half one",
+          static_cast<unsigned>((millis() - last) / 1000));
+  renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+}
+
+bool linkLost() {
+  const agentlink::Link* link = agentlinksvc::link();
+  const bool lost = linkShown.lost(link && link->state() == agentlink::LinkState::Linked, millis());
+  // The paint that takes the lost marks away is a clean one.
+  if (shownLost && !lost) cleanNext();
+  shownLost = lost;
+  return lost;
+}
+
 void deckInputs(agentui::DeckInputs& in) {
   const agentlink::Link* link = agentlinksvc::link();
-  in.linked = link && link->state() == agentlink::LinkState::Linked;
+  in.linked = link && !linkLost();
   if (link) {
     in.host = link->hostName();
     in.privacy = link->privacy();

@@ -65,6 +65,11 @@ void AgentDetailActivity::onEnter() {
   repaint();
 }
 
+void AgentDetailActivity::onExit() {
+  agentscreens::leaving(renderer);
+  Activity::onExit();
+}
+
 void AgentDetailActivity::rebuild() {
   Link* link = agentlinksvc::link();
   if (!link) return;
@@ -155,7 +160,7 @@ void AgentDetailActivity::rebuild() {
   // The view: the shell, the leaves and the board as acts, at the same indexes.
   agentui::FocusView& v = view;
   v.tabs = !requestOnly;
-  v.lost = link->state() != agentlink::LinkState::Linked;
+  v.lost = agentscreens::linkLost();
   v.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
   v.waitCount = static_cast<uint8_t>(std::min<size_t>(m.attentionCount(), 255));
   v.waitIndex = 0;
@@ -744,7 +749,7 @@ void AgentDetailActivity::loop() {
     refresh();
     repaint();  // no answer yet: the armed button goes back
   }
-  if (link->version() != scannedVersion) {
+  if (link->version() != scannedVersion || agentscreens::linkLost() != view.lost) {
     refresh();
     hashScreen();
   }

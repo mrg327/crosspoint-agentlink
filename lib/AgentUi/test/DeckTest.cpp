@@ -229,6 +229,18 @@ TEST(Deck, LostKeepsTheLastContentAndOpensNothing) {
   const Box& lg = l.rail.marks[DECK_RAIL_LEGEND];
   EXPECT_EQ(hitDeck(l, lg.x + 4, lg.y + 4), DeckHit::Legend);
   EXPECT_EQ(hitDeck(l, l.rail.back.x + 4, l.rail.back.y + 4), DeckHit::Back);
+  // The content stays readable (the hero's name and the spines' text are drawn) and only a band
+  // along the rail is hatched: a lost link costs a small change, not a hatched screen (audit P1-4).
+  RecordCanvas c;
+  drawDeck(c, l, v);
+  int hatched = 0;
+  bool name = false;
+  for (const auto& op : c.ops()) {
+    if (op.kind == RecordCanvas::Kind::Hatch) hatched += op.box.w * op.box.h;
+    name |= op.kind == RecordCanvas::Kind::Text && op.text.find(v.spines[0].name) != std::string::npos;
+  }
+  EXPECT_TRUE(name);
+  EXPECT_LE(hatched, l.rail.rail.w * DECK_LOST_BAND_H);
   // Never linked: the same, without content.
   DeckView never;
   buildDeckView(nullptr, down, never);

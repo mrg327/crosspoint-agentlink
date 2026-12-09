@@ -22,7 +22,8 @@ namespace {
 agentui::Box toUi(const agentscreens::Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
 agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
 
-bool linkLive(const agentlink::Link* link) { return link && link->state() == agentlink::LinkState::Linked; }
+// The link as the screens show it: lost only after it has been down a while (audit P1-4).
+bool linkLive(const agentlink::Link* link) { return link && !agentscreens::linkLost(); }
 
 // Desk mode (PLAN 7.11): the view is built again this often so its ages move, and the hero's graph
 // is asked for again at most this often.
@@ -54,6 +55,11 @@ bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting() 
 void AgentsActivity::onEnter() {
   Activity::onEnter();
   show();
+}
+
+void AgentsActivity::onExit() {
+  agentscreens::leaving(renderer);  // a Deck left up for long: the next screen opens clean
+  Activity::onExit();
 }
 
 void AgentsActivity::build() {
@@ -130,6 +136,8 @@ void AgentsActivity::loop() {
   // The pin comes and goes with the USB host at once.
   const bool desk = deskLive();
   if (desk != gate.cosmeticOn()) {
+    // Desk mode ends: the frame it held all day goes with a clean refresh (audit P1-6).
+    if (!desk) agentscreens::cleanNext();
     gate.setCosmetic(desk);
     LOG_INF("ALINK", "deck desk %s", desk ? "live" : "off");
   }

@@ -808,6 +808,10 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   drawRail(c, l.rail, rail);
 
   const bool live = v.link == DeckLink::Live;
+  if (v.link == DeckLink::Lost) {
+    const Box& r = l.rail.rail;
+    drawHatch(c, Box{r.x, r.bottom() - DECK_LOST_BAND_H, r.w, DECK_LOST_BAND_H});
+  }
   if (v.link == DeckLink::Never) {
     const ag::Glyph& g = ag::monitor_off_thin120;
     const int textH = v.searching ? GAP * 2 + lineH(Font::Label) : 0;
@@ -836,28 +840,14 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
       c.fill(Box{l.hero.x + 15, l.hero.y + 3, 3, 9}, false);
       c.fill(Box{l.hero.x + 15, l.hero.y + 14, 3, 3}, false);
     }
-    if (live) {
-      drawHeroHead(c, l.heroHead, h, waits);
-      drawHeroBody(c, l.heroBody, h, v.tall);
-      drawHeroMeta(c, l.heroMeta, h);
-    } else {
-      drawHatch(c, l.hero.inset(W_HEAVY + 2));
-      Box head = l.heroHead.inset(PAD, 0);
-      const ag::Glyph& g = lookGlyph<44>(h.look);
-      clearPatch(c, Box{head.x - 4, head.y + (head.h - g.size) / 2 - 4, g.size + 8, g.size + 8});
-      glyphMid(c, g, head.x, head);
-      head.cutLeft(g.size + PAD);
-      char buf[40];
-      const size_t n = fitText(c, Font::Title, h.name, strlen(h.name), head.w, Cut::Middle, buf, sizeof(buf));
-      const int w = c.textWidth(Font::Title, buf, n);
-      const int y = head.y + (head.h - lineH(Font::Title)) / 2;
-      clearPatch(c, Box{head.x - 4, y, w + 8, lineH(Font::Title)});
-      c.text(Font::Title, head.x, y, buf, n);
-    }
+    // Lost: the last content stays readable as it was (PLAN 7.2); nothing opens, the rail carries the
+    // struck PC and a hatched band under it (audit P1-4: no full-screen hatch to draw and clear).
+    drawHeroHead(c, l.heroHead, h, waits && live);
+    drawHeroBody(c, l.heroBody, h, v.tall);
+    drawHeroMeta(c, l.heroMeta, h);
     for (int i = 0; i < l.spineCount; ++i) {
       const Box& sb = l.spines[i];
-      if (!live) drawHatch(c, sb.inset(4));
-      drawSpine(c, sb, v.spines[i], live);
+      drawSpine(c, sb, v.spines[i], true);
       c.fill(Box{sb.x + PAD, sb.bottom() - W_HAIR, sb.w - 2 * PAD, W_HAIR});
     }
     drawDots(c, l.strip, v.page, v.pages);

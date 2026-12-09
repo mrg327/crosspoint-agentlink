@@ -105,4 +105,47 @@ class TouchGuard {
   std::atomic<uint32_t> shownAt{0};
 };
 
+// The agent screens' clean refreshes (PLAN 6.5, audit P1-6): a half refresh when the panel has had
+// `every` - 1 fast ones since its last half or full refresh (counted across the book and the agent
+// screens), when the frame on it was up HELD_CLEAN_MS or longer (the ghost of a long-held frame
+// shows most after it), or when `asked` (Desk mode ended, the link came back).
+constexpr uint32_t HELD_CLEAN_MS = 600000;
+inline bool wantClean(const uint32_t fastSinceClean, const int every, const uint32_t heldMs, const bool asked) {
+  return asked || (every > 0 && fastSinceClean + 1 >= static_cast<uint32_t>(every)) || heldMs >= HELD_CLEAN_MS;
+}
+
+// What the screens show of the link (audit P1-4). A link at the edge of BLE range, or a daemon
+// restarting, drops and comes back within seconds: the screens show it lost only once it has been
+// down LINK_LOST_AFTER_MS, and show it lost again at most LINK_PAINT_MS after they last showed it
+// back. It comes back on screen at once.
+constexpr uint32_t LINK_LOST_AFTER_MS = 10000;
+constexpr uint32_t LINK_PAINT_MS = 30000;
+
+class LinkShown {
+ public:
+  // Once per loop pass: true while the screens should show the link lost.
+  bool lost(const bool linked, const uint32_t nowMs) {
+    if (linked) {
+      downSince = 0;
+      if (shownLost) {
+        shownLost = false;
+        backAt = nowMs;
+        cameBack = true;
+      }
+      return false;
+    }
+    if (downSince == 0) downSince = nowMs ? nowMs : 1;
+    if (!shownLost && nowMs - downSince >= LINK_LOST_AFTER_MS && (!cameBack || nowMs - backAt >= LINK_PAINT_MS)) {
+      shownLost = true;
+    }
+    return shownLost;
+  }
+
+ private:
+  bool shownLost = false;
+  bool cameBack = false;
+  uint32_t downSince = 0;
+  uint32_t backAt = 0;
+};
+
 }  // namespace agentlink

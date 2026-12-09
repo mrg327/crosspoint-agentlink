@@ -982,6 +982,42 @@ TEST(Repaint, TouchGuardIgnoresAPaintThatBeganBeforeTheArm) {
   EXPECT_FALSE(g.live(9000));
 }
 
+TEST(Repaint, ALinkThatFlapsShowsLostRarely) {
+  LinkShown l;
+  EXPECT_FALSE(l.lost(true, 1000));
+  // Down: not shown lost for the first 10 s.
+  EXPECT_FALSE(l.lost(false, 2000));
+  EXPECT_FALSE(l.lost(false, 2000 + LINK_LOST_AFTER_MS - 1));
+  EXPECT_TRUE(l.lost(false, 2000 + LINK_LOST_AFTER_MS));
+  // Back: shown at once.
+  const uint32_t back = 20000;
+  EXPECT_FALSE(l.lost(true, back));
+  // Down again past 10 s, but within 30 s of coming back: still shown live.
+  EXPECT_FALSE(l.lost(false, back + 1000));
+  EXPECT_FALSE(l.lost(false, back + 1000 + LINK_LOST_AFTER_MS));
+  EXPECT_FALSE(l.lost(false, back + LINK_PAINT_MS - 1));
+  EXPECT_TRUE(l.lost(false, back + LINK_PAINT_MS));
+  // A drop of a few seconds (a daemon restart) never shows.
+  LinkShown r;
+  for (uint32_t t = 0; t < 120000; t += 500) {
+    const bool linked = (t / 4000) % 2 == 0;  // 4 s up, 4 s down
+    EXPECT_FALSE(r.lost(linked, t + 1));
+  }
+}
+
+TEST(Repaint, OneCleanCadenceForEveryScreen) {
+  // Every 15th refresh is a half one, whoever made the 14 fast ones before it.
+  EXPECT_FALSE(wantClean(0, 15, 0, false));
+  EXPECT_FALSE(wantClean(13, 15, 1000, false));
+  EXPECT_TRUE(wantClean(14, 15, 1000, false));
+  // A frame held ten minutes is cleaned however few fast refreshes came before it.
+  EXPECT_FALSE(wantClean(1, 15, HELD_CLEAN_MS - 1, false));
+  EXPECT_TRUE(wantClean(1, 15, HELD_CLEAN_MS, false));
+  // Asked for (Desk mode ended, the link came back).
+  EXPECT_TRUE(wantClean(0, 15, 0, true));
+  EXPECT_TRUE(wantClean(0, 1, 0, false));  // "every refresh"
+}
+
 TEST(Repaint, CosmeticFloorInDeskMode) {
   RepaintGate g;
   g.setCosmetic(true);

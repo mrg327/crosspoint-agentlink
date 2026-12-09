@@ -155,7 +155,6 @@ class AgentKeysActivity final : public Activity {
   agentscreens::Box backBox;
   std::string repo;
   uint32_t shownHash = 0;
-  int paintsUntilHalf = 1;  // the keyboard's first paint is a half refresh
   bool closed = false;
 };
 #endif

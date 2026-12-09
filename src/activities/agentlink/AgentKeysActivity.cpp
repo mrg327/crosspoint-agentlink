@@ -706,7 +706,7 @@ void AgentKeysActivity::render(RenderLock&&) {
     }
     if (err == Err::Unsupported) agentscreens::drawHatch(renderer, Box{b.x + 3, b.y + 3, b.w - 6, b.h - 6});
   }
-  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+  agentscreens::present(renderer, "keys", millis());
 }
 
 void AgentKeysActivity::drawTiles() const {

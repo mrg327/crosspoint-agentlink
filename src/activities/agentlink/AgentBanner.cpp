@@ -39,7 +39,7 @@ Box fromUi(const agentui::Box& b) { return Box{b.x, b.y, b.w, b.h}; }
 bool poll() {
   const agentlink::Link* link = agentlinksvc::link();
   agentui::PulseInputs in;
-  in.linked = link && link->state() == agentlink::LinkState::Linked;
+  in.linked = link && !agentscreens::linkLost();
   in.pips = agentlinksvc::pipsOn();
   in.nowMs = millis();
   if (link) {

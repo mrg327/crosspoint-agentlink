@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK) && defined(CROSSPOINT_AGENTLINK_BLE)
 #include "AgentPairActivity.h"
 
+#include <Arduino.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -112,6 +113,6 @@ void AgentPairActivity::render(RenderLock&&) {
     const std::string name = agentscreens::middleCut(renderer, UI_12_FONT_ID, host, area.w - 48, false);
     renderer.drawCenteredText(UI_12_FONT_ID, dy + DIGIT + NAME_GAP, name.c_str());
   }
-  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+  agentscreens::present(renderer, "pair", millis());
 }
 #endif

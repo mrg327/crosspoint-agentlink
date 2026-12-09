@@ -49,6 +49,7 @@ class AgentDetailActivity final : public Activity {
   AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid, bool requestOnly = false);
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool preventAutoSleep() override;

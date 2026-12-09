@@ -72,6 +72,7 @@ constexpr int DECK_TALL_MAX = 4;     // sessions up to which the hero is tall
 constexpr int DECK_RIBBON = 12;      // calls the hero's ribbon keeps (11 fit in the tall hero)
 constexpr int DECK_PILLS = 4;        // options or replies as pills
 constexpr int DECK_STEPS = 3;        // a spine's last calls
+constexpr int DECK_LOST_BAND_H = 6;  // link lost: a hatched band along the rail's foot, nothing more
 constexpr int DECK_RAIL_MARKS = 2;   // the desk pin (S8) and the legend mark
 constexpr int DECK_RAIL_PIN = 0;     // marks[] index of the pin's slot
 constexpr int DECK_RAIL_LEGEND = 1;  // marks[] index of the legend mark
