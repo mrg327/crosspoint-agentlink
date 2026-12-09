@@ -3,7 +3,9 @@
 #include <AgentLink/Repaint.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <type_traits>
 
 #include "AgentUi/Format.h"
 #include "AgentUi/Text.h"
@@ -363,6 +365,37 @@ uint32_t allHash(const DeckView& v) {
   agentlink::Fnv h;
   h.add(&v, sizeof(v));
   return h.value();
+}
+
+namespace {
+// "12m" in 5-minute steps ("10m"); hours and days are steps already.
+void stepAge(char* age, const size_t cap) {
+  const size_t n = strlen(age);
+  if (n < 2 || age[n - 1] != 'm') return;
+  const unsigned m = static_cast<unsigned>(strtoul(age, nullptr, 10));
+  memset(age, 0, cap);  // the hash reads every byte
+  snprintf(age, cap, "%um", m / (DESK_AGE_STEP_S / 60) * (DESK_AGE_STEP_S / 60));
+}
+}  // namespace
+
+uint32_t deskHash(const DeckView& v) {
+  // A byte copy, padding included, as allHash() hashes the struct whole (about 2 KB of stack).
+  static_assert(std::is_trivially_copyable<DeckView>::value, "DeckView is hashed as bytes");
+  DeckView q;
+  memcpy(static_cast<void*>(&q), &v, sizeof(q));
+  q.battery = 0;
+  q.hero.leftS = 0;
+  q.hero.jobS /= DESK_AGE_STEP_S;
+  if (q.hero.jobFill > 0) q.hero.jobFill = static_cast<int16_t>(q.hero.jobFill / 100);
+  stepAge(q.hero.age, sizeof(q.hero.age));
+  for (SpineView& s : q.spines) stepAge(s.age, sizeof(s.age));
+  for (int w = 0; w < 2; ++w) {
+    memset(q.usageTime[w], 0, sizeof(q.usageTime[w]));
+    q.usage[w].toReset = 0;
+    q.usage[w].toRunOut = 0;
+    if (q.usage[w].pace > 0) q.usage[w].pace = static_cast<int16_t>(q.usage[w].pace / 50);  // 5% steps
+  }
+  return allHash(q);
 }
 
 // ---- Layout

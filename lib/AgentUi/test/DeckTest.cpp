@@ -317,6 +317,51 @@ TEST(Deck, UrgentHashChangesOnlyForWhatIsUrgent) {
 
 // ---- The dock's trust rule.
 
+TEST(Deck, DeskHashMovesInStepsNotWithTheClock) {
+  // Audit P1-2: Desk mode repaints for what changed, at most every 5 minutes, not for every minute.
+  const agentlink::Usage usage = scenes::freshUsage();
+  Model m;
+  fill(m, 3, true);
+  DeckInputs in = liveInputs();  // the usage's pace moves in 5% steps, which a minute may cross
+  DeckView v;
+  buildDeckView(&m, in, v);
+  const uint32_t base = deskHash(v);
+  // A minute on: ages "1m" to "2m", the window's seconds, the reset time: all drawn, none hashed.
+  in.nowUnix = NOW + 60;
+  in.nowMs = scenes::NOW_MS + 60000;
+  in.battery = 2;
+  const uint32_t all = allHash(v);
+  buildDeckView(&m, in, v);
+  EXPECT_NE(allHash(v), all);
+  EXPECT_EQ(deskHash(v), base);
+  // Past the next 5-minute step of the youngest age: hashed.
+  in.nowUnix = NOW + 5 * 60;
+  buildDeckView(&m, in, v);
+  EXPECT_NE(deskHash(v), base);
+  // A state change shows at once whatever the clock.
+  in.nowUnix = NOW;
+  in.nowMs = scenes::NOW_MS;
+  snprintf(m.sessionFor(2, false, 0)->sum, 20, "something else");
+  buildDeckView(&m, in, v);
+  EXPECT_NE(deskHash(v), base);
+  // An hour of minutes, ages over an hour: at most 12 cosmetic changes.
+  Model old;
+  fill(old, 3);
+  for (uint32_t sid = 1; sid <= 3; ++sid) old.sessionFor(sid, false, 0)->tst = NOW - 7200;
+  in.usage = &usage;
+  int changes = 0;
+  uint32_t last = 0;
+  for (int minute = 0; minute < 60; ++minute) {
+    in.nowUnix = NOW + 60 * minute;
+    in.nowMs = scenes::NOW_MS + 60000u * minute;
+    buildDeckView(&old, in, v);
+    const uint32_t h = deskHash(v);
+    if (minute > 0 && h != last) ++changes;
+    last = h;
+  }
+  EXPECT_LE(changes, 12);
+}
+
 TEST(Dock, FreshReadingShowsTheFigureThePaceAndTheReset) {
   const agentlink::Usage u = scenes::freshUsage();
   const UsageRow r = usageRow(u, UsageWindow::FiveHour, NOW);

@@ -67,6 +67,7 @@ void AgentsActivity::build() {
   // Hashed once per build, not on every loop pass.
   nextUrgent = agentui::urgentHash(next);
   nextAll = agentui::allHash(next);
+  nextDesk = agentui::deskHash(next);
   if (live) page = next.page;
   built = true;
   builtLive = live;
@@ -101,7 +102,7 @@ void AgentsActivity::show() {
   LOG_INF("ALINK", "deck repaint: urgent %08x sessions %u waiting %u hero %u", static_cast<unsigned>(urgent),
           static_cast<unsigned>(next.sessionCount), static_cast<unsigned>(next.waitCount),
           static_cast<unsigned>(next.hasHero ? next.hero.sid : 0));
-  gate.show(urgent, nextAll, millis());
+  gate.show(urgent, nextDesk, millis());
   requestUpdate();
 }
 
@@ -113,7 +114,7 @@ void AgentsActivity::returned() {
     agentui::layoutDeck(toUi(agentscreens::screenArea(renderer)), shown, layout);
   }
   shownAll = nextAll;
-  gate.show(nextUrgent, nextAll, millis());
+  gate.show(nextUrgent, nextDesk, millis());
 }
 
 void AgentsActivity::loop() {
@@ -124,8 +125,9 @@ void AgentsActivity::loop() {
        (link->version() != builtVersion || link->usageVersion() != builtUsage || link->graphVersion() != builtGraph))) {
     build();
   }
-  // Desk mode: built again every DESK_BUILD_MS, and cosmetic changes repaint (at most once a
-  // minute). The pin comes and goes with the USB host at once.
+  // Desk mode: built again every DESK_BUILD_MS, and cosmetic changes repaint, at most every
+  // COSMETIC_REPAINT_MS and only for what deskHash() sees (ages in 5-minute steps, no countdowns).
+  // The pin comes and goes with the USB host at once.
   const bool desk = deskLive();
   if (desk != gate.cosmeticOn()) {
     gate.setCosmetic(desk);
@@ -134,7 +136,7 @@ void AgentsActivity::loop() {
   if (desk && millis() - builtAt >= DESK_BUILD_MS) build();
   if (deskPin() != shown.desk) {
     show();
-  } else if (gate.due(nextUrgent, nextAll, millis())) {
+  } else if (gate.due(nextUrgent, nextDesk, millis())) {
     show();
   }
   // Waiting for the PC (never linked, or lost): a PC that lost its bond may pair again while this

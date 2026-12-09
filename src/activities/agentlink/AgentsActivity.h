@@ -55,6 +55,7 @@ class AgentsActivity final : public Activity {
   bool opened = false;      // the first paint is drawn
   uint32_t nextUrgent = 0;  // urgentHash(next), from build()
   uint32_t nextAll = 0;     // allHash(next), from build()
+  uint32_t nextDesk = 0;    // agentui::deskHash(next): what the gate's cosmetic floor compares
   uint32_t shownAll = 0;    // allHash(shown)
   uint32_t graphFor = 0;    // the session whose graph was asked for (the hero's, once per hero)
   uint16_t graphN = 0;      // the hero's call count when its graph was asked for

@@ -40,8 +40,9 @@ class Fnv {
 // daemon restarts) costs one refresh.
 constexpr uint32_t URGENT_REPAINT_MS = 3000;
 // Floor between two repaints for cosmetic changes, for a screen that lets them repaint (the Deck in
-// Desk mode, on a USB host: PLAN 7.11).
-constexpr uint32_t COSMETIC_REPAINT_MS = 60000;
+// Desk mode, on a USB host: PLAN 7.11). Five minutes: at most 12 refreshes an hour on a reader left
+// on the cable all day (audit P1-2), with ages hashed in steps to match (agentui::deskHash).
+constexpr uint32_t COSMETIC_REPAINT_MS = 300000;
 
 // Decides when a screen repaints from two hashes of what it would draw now: `urgent` covers the
 // content that must show at once, `all` everything drawn (urgent included).

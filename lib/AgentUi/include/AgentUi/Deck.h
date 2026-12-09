@@ -210,6 +210,11 @@ DeckHit hitDeck(const DeckLayout& layout, int x, int y, int* spine = nullptr);
 // wait and the hero's session; all is everything drawn.
 uint32_t urgentHash(const DeckView& view);
 uint32_t allHash(const DeckView& view);
+// What Desk mode's cosmetic repaints compare (audit P1-2): everything drawn, but ages under an hour
+// in 5-minute steps, a job's time and bar in 5-minute and 10% steps, the pace tick in 5% steps, and
+// no answer window, battery or usage times. A screen left on the cable repaints for what changed, not for the clock.
+constexpr uint32_t DESK_AGE_STEP_S = 300;
+uint32_t deskHash(const DeckView& view);
 
 // PLAN 11.2: the Deck's object holds two views and a layout within 4 KB.
 static_assert(2 * sizeof(DeckView) + sizeof(DeckLayout) <= 4096, "the Deck's views and layout fit 4 KB");
