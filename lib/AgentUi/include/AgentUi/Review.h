@@ -32,7 +32,7 @@ enum ReviewLine : uint8_t {
   RL_HUNK = 1,      // "@" or "@ 41": a dashed hairline, the line number (the span) in Tiny
   RL_CONTEXT = 2,   // " ": Code
   RL_ADDED = 3,     // "+": a solid bar in the gutter, CodeBold
-  RL_REMOVED = 4,   // "-": a hollow bar, Code struck through
+  RL_REMOVED = 4,   // "-": a hollow bar, Code (not struck: P1-17)
   RL_LEFT_OUT = 5,  // "~ 9": a dotted hairline, the count (the span) in Tiny
   RL_PROSE = 6,     // Body
   RL_CODE = 7,      // a command: Code

@@ -313,3 +313,18 @@ TEST(Review, Hashes) {
   v.cleared = true;
   EXPECT_NE(urgentHash(v), urgentHash(a->view));
 }
+
+// Audit P1-17: removed lines are not struck through; the hollow bar marks them.
+TEST(Review, RemovedLinesAreNotStruck) {
+  auto sc = scenes::makeReviewScene("review-diff-1");
+  RecordCanvas c;
+  ReviewLayout l;
+  scenes::drawReviewScene(*sc, c, &l);
+  const auto& ops = c.ops();
+  for (size_t i = 0; i + 1 < ops.size(); ++i) {
+    if (ops[i].kind != RecordCanvas::Kind::Text) continue;
+    const auto& next = ops[i + 1];
+    EXPECT_FALSE(next.kind == RecordCanvas::Kind::Fill && next.box.h == 1 && next.box.x == ops[i].box.x)
+        << "a line through \"" << ops[i].text << "\"";
+  }
+}

@@ -338,17 +338,13 @@ void drawReviewLine(Canvas& c, const Box& box, const int lineH, const char* sour
   const int x = box.x + (gutter ? REVIEW_GUTTER : 0) + s.indent;
   const Font f = k == RL_PROSE ? Font::Body : (k == RL_ADDED ? Font::CodeBold : Font::Code);
   if (k == RL_ADDED) c.fill(Box{box.x + 4, y + 2, REVIEW_BAR_W, lineH - 4});
-  if (k == RL_REMOVED) c.frame(Box{box.x + 4, y + 2, REVIEW_BAR_W, lineH - 4}, 1);
+  if (k == RL_REMOVED) c.frame(Box{box.x + 4, y + 2, REVIEW_BAR_W, lineH - 4}, 2);
   if (s.len == 0 || x >= box.right()) return;
   const size_t n = fitText(c, f, t, s.len, box.right() - x, Cut::End, buf, sizeof(buf));
   if (n == 0) return;
+  // A removed line is not struck through (audit P1-17): it is what the owner most needs to read.
+  // The hollow bar marks it, and the added line beside it is bold.
   c.text(f, x, y, buf, n);
-  if (k == RL_REMOVED) {
-    // Struck through at the middle of the lower-case letters.
-    const int w = c.textWidth(f, buf, n);
-    const int a = c.ascent(f);
-    c.fill(Box{x, y + a - a / 3 - 1, w, 1});
-  }
 }
 
 void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
