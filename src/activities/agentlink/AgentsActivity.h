@@ -46,8 +46,11 @@ class AgentsActivity final : public Activity {
   uint32_t builtGraph = 0;
   bool builtLive = false;
   bool built = false;
-  bool opened = false;    // the first paint is drawn
-  uint32_t graphFor = 0;  // the session whose graph was asked for (the hero's, once per hero)
+  bool opened = false;      // the first paint is drawn
+  uint32_t nextUrgent = 0;  // urgentHash(next), from build()
+  uint32_t nextAll = 0;     // allHash(next), from build()
+  uint32_t shownAll = 0;    // allHash(shown)
+  uint32_t graphFor = 0;    // the session whose graph was asked for (the hero's, once per hero)
   int page = 0;
 
   agentui::DeckView next;   // loop task

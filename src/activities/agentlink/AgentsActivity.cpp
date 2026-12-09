@@ -43,6 +43,9 @@ void AgentsActivity::build() {
   agentscreens::deckInputs(in);
   in.page = page;
   agentui::buildDeckView(live ? &link->model() : nullptr, in, next);
+  // Hashed once per build, not on every loop pass.
+  nextUrgent = agentui::urgentHash(next);
+  nextAll = agentui::allHash(next);
   if (live) page = next.page;
   built = true;
   builtLive = live;
@@ -63,11 +66,12 @@ void AgentsActivity::show() {
     shown = next;
     agentui::layoutDeck(toUi(agentscreens::screenArea(renderer)), shown, layout);
   }
-  const uint32_t urgent = agentui::urgentHash(next);
+  const uint32_t urgent = nextUrgent;
+  shownAll = nextAll;
   LOG_INF("ALINK", "deck repaint: urgent %08x sessions %u waiting %u hero %u", static_cast<unsigned>(urgent),
           static_cast<unsigned>(next.sessionCount), static_cast<unsigned>(next.waitCount),
           static_cast<unsigned>(next.hasHero ? next.hero.sid : 0));
-  gate.show(urgent, agentui::allHash(next), millis());
+  gate.show(urgent, nextAll, millis());
   requestUpdate();
 }
 
@@ -78,7 +82,8 @@ void AgentsActivity::returned() {
     shown = next;
     agentui::layoutDeck(toUi(agentscreens::screenArea(renderer)), shown, layout);
   }
-  gate.show(agentui::urgentHash(next), agentui::allHash(next), millis());
+  shownAll = nextAll;
+  gate.show(nextUrgent, nextAll, millis());
 }
 
 void AgentsActivity::loop() {
@@ -89,7 +94,7 @@ void AgentsActivity::loop() {
        (link->version() != builtVersion || link->usageVersion() != builtUsage || link->graphVersion() != builtGraph))) {
     build();
   }
-  if (gate.due(agentui::urgentHash(next), agentui::allHash(next), millis())) show();
+  if (gate.due(nextUrgent, nextAll, millis())) show();
   // Waiting for the PC (never linked, or lost): a PC that lost its bond may pair again while this
   // shows, and 2 min after.
   if (!live) agentlinksvc::holdPairWindow();
@@ -149,7 +154,7 @@ void AgentsActivity::loop() {
     case agentui::DeckHit::None:
       // A touch elsewhere brings ages and figures up to date, when they moved.
       build();
-      if (agentui::allHash(next) != agentui::allHash(shown)) show();
+      if (nextAll != shownAll) show();
       return;
   }
 }
