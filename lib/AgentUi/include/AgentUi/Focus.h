@@ -118,7 +118,9 @@ struct FocusView {
   uint8_t agent = AL_AGENT_OTHER;
   Look look = Look::Idle;  // the agent's state: the Now tab and the Now leaf
   int8_t battery = -1;
-  uint8_t waitIndex = 0;  // the count pill "i/n" when waitCount > 1: this request's place (1-based)
+  bool handed = false;           // Open on PC went through: the leaf shows the PC and `pcWord` a moment
+  const char* pcWord = nullptr;  // "Answer on PC", from tr()
+  uint8_t waitIndex = 0;         // the count pill "i/n" when waitCount > 1: this request's place (1-based)
   uint8_t waitCount = 0;
   int8_t selected = -1;  // button boards: the act Confirm works on, drawn with a ring
   uint32_t rid = 0;
@@ -134,8 +136,9 @@ struct FocusView {
   bool hasCounts = false;
   uint32_t addN = 0;
   uint32_t delN = 0;
-  uint8_t qIndex = 0;  // Question and Form: the question shown
+  uint8_t qIndex = 0;  // Question and Form: the question shown; qCount on a Form: the picks before Send
   uint8_t qCount = 0;
+  char qHeads[agentlink::MAX_QUESTIONS][13] = {};  // a Form's questions, by their headers (the summary)
   char title[41] = {};
   char note[121] = {};
   char project[33] = {};
@@ -156,10 +159,15 @@ struct FocusView {
   char reason[48] = {};
 
   // The Now leaf.
-  bool trail = false;      // the Trail tab: the daemon serves graphs and the session is not a job
-  bool working = false;    // the agent works: the summary, stop and the bell
-  bool ntf = false;        // notify when done is armed (the bell filled)
-  bool cardInert = false;  // a message exists but its text is withheld (privacy meta)
+  bool trail = false;       // the Trail tab: the daemon serves graphs and the session is not a job
+  bool working = false;     // the agent works: the summary, stop and the bell
+  bool ntf = false;         // notify when done is armed (the bell filled)
+  bool snoozed = false;     // no banner, pip or glow from this agent for now (the moon framed)
+  bool onPc = false;        // it waits on the PC (a request left the reader): the PC card
+  uint8_t pcWhy = 0;        // why it left: AL_CLEAR_WHY_EXPIRED adds the struck hourglass
+  bool failedTurn = false;  // the last turn failed, until the next starts: the failed card, with its
+                            // error text (session er) in `summary`, which shows only while it works
+  bool cardInert = false;   // a message exists but its text is withheld (privacy meta)
   bool jobRunning = false;
   uint8_t ctx = CTX_NONE;  // context fill, percent
   uint8_t pm = 0;          // permission mode: its mark when not default
@@ -175,7 +183,7 @@ struct FocusView {
   RibbonCall ribbon[FOCUS_RIBBON] = {};  // oldest first
   char age[8] = {};
   char model[17] = {};
-  char summary[81] = {};
+  char summary[81] = {};  // while it works; after a failed turn, its error text
   char preview[161] = {};
   char qd[49] = {};                 // the queued message's start
   char ask[121] = {};               // the agent's closing question (session q)
@@ -184,12 +192,18 @@ struct FocusView {
   // The Trail leaf: the daemon's graph of this session (core GRAPH.md).
   bool graphIn = false;  // a graph of this session is held (else the leaf waits for it)
   uint8_t nodeCount = 0;
+  int8_t trailSel = -1;              // a tapped cell: its call in the foot, and the PC mark (its detail is there)
   uint16_t calls = 0;                // calls in the turn (session n), 0 = unknown
   uint32_t drop = 0;                 // older calls left out
   uint16_t nodes[FOCUS_NODES] = {};  // oldest first; bits 0-3 kind, 4-5 state, 6-8 lane, 9 fork, 10 merge
   uint8_t la[FOCUS_LANES] = {};      // per lane, the sub-agent's kind
   const char* earlier = nullptr;     // the word after "+12" ("earlier"), from tr()
 };
+
+// A Form's last page: every question's picks, with Send (the user test wanted them before sending).
+inline bool focusSummary(const FocusView& v) {
+  return v.variant == FocusVariant::Form && v.qCount > 1 && v.qIndex == v.qCount;
+}
 
 // The parts of the view that come from the model, for request `a` of session `s` (may be null).
 // `detail` is the link's one fetched text: used when it is this request's review body or full text.
@@ -261,7 +275,10 @@ constexpr int FOCUS_CARD_H = 144;   // the message card: three lines of Body
 constexpr int FOCUS_INERT_H = 56;   // the message card without its text (privacy meta)
 constexpr int FOCUS_REPLY_H = 56;   // a suggested reply
 constexpr int FOCUS_ASK_LINES = 2;  // the agent's question, Body
-constexpr int FOCUS_REASON_H = 30;  // a refusal's cross and reason, over the bar
+constexpr int FOCUS_REASON_H = 30;
+constexpr int FOCUS_PC_H = 56;  // the PC card: the monitor and "Answer on PC"
+constexpr int FOCUS_FAILED_H =
+    88;  // the failed card: the cross and two lines of the error  // a refusal's cross and reason, over the bar
 constexpr int FOCUS_SUMMARY_LINES = 2;
 constexpr int FOCUS_CELL = 56;  // a Trail cell
 constexpr int FOCUS_TRAIL_COLS = 8;
@@ -307,7 +324,8 @@ struct FocusLayout {
   int cardLines = 0;
   Box ask;     // the agent's question (its replies are acts)
   Box bar;     // the action bar
-  Box reason;  // a refused command's cross and reason
+  Box reason;  // a refused command's cross and reason; the hold words
+  Box status;  // the PC card (it waits on the PC) or the failed card (the error text)
 
   // The Trail leaf.
   Box trailHead;

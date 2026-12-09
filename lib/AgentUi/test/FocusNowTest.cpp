@@ -566,3 +566,106 @@ TEST(FocusNow, FromTheModel) {
   EXPECT_EQ(ended->view.exitCode, 101);
   EXPECT_EQ(ended->view.jobS, 42u);
 }
+
+// The user test (H12): a request that left for the PC, a failed turn's error, Open on PC's
+// confirmation, the bar's words, a Trail call tapped, the form's summary.
+namespace {
+bool drew(const RecordCanvas& c, const char* text) {
+  for (const std::string& t : c.texts()) {
+    if (t.find(text) != std::string::npos) return true;
+  }
+  return false;
+}
+}  // namespace
+
+TEST(FocusUserTest, AnExpiredRequestShowsThePcCardAndTheStruckHourglass) {
+  auto sc = scenes::makeFocusScene("focus-now-onpc");
+  ASSERT_TRUE(sc);
+  EXPECT_TRUE(sc->view.onPc);
+  EXPECT_EQ(sc->view.pcWhy, AL_CLEAR_WHY_EXPIRED);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  EXPECT_FALSE(l.status.empty());
+  EXPECT_FALSE(l.timer.empty());  // the struck hourglass, where the time left was
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(drew(c, "Answer on PC"));
+  EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
+  // It is urgent: the owner must see the request is the PC's now.
+  FocusView before = sc->view;
+  before.onPc = false;
+  EXPECT_NE(urgentHash(before), urgentHash(sc->view));
+}
+
+TEST(FocusUserTest, AFailedTurnShowsItsErrorUntilTheNextTurn) {
+  auto sc = scenes::makeFocusScene("focus-now-failed");
+  ASSERT_TRUE(sc);
+  EXPECT_EQ(sc->view.look, Look::Failed);  // idle after a failure still reads failed
+  EXPECT_TRUE(sc->view.failedTurn);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  EXPECT_EQ(l.status.h, FOCUS_FAILED_H);
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(drew(c, "API Error"));
+}
+
+TEST(FocusUserTest, OpenOnPcConfirmsWithNothingToPress) {
+  auto sc = scenes::makeFocusScene("focus-handed");
+  ASSERT_TRUE(sc);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  for (const Box& b : l.acts) EXPECT_TRUE(b.empty());
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(drew(c, "Answer on PC"));
+  FocusView v = sc->view;
+  v.handed = false;
+  EXPECT_NE(urgentHash(v), urgentHash(sc->view));
+}
+
+TEST(FocusUserTest, TheBarNamesEachMark) {
+  auto sc = scenes::makeFocusScene("focus-now-working");
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(drew(c, "Stop"));
+  EXPECT_TRUE(drew(c, "Notify"));
+  EXPECT_TRUE(drew(c, "Snooze"));
+  for (int i = 0; i < sc->view.actCount; ++i) {
+    if (l.acts[i].empty()) continue;
+    EXPECT_TRUE(scenes::X4PRO_AREA.encloses(l.acts[i]));
+  }
+}
+
+TEST(FocusUserTest, ATappedTrailCallShowsInTheFooter) {
+  auto sc = scenes::makeFocusScene("focus-trail-picked");
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
+  FocusView v = sc->view;
+  v.trailSel = -1;
+  EXPECT_NE(allHash(v), allHash(sc->view));
+}
+
+TEST(FocusUserTest, TheFormEndsOnASummaryWithSend) {
+  auto sc = scenes::makeFocusScene("focus-form-summary");
+  ASSERT_TRUE(focusSummary(sc->view));
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  int send = -1;
+  for (int i = 0; i < sc->view.actCount; ++i) {
+    if (sc->view.acts[i].act == FocusAct::Send) send = i;
+    if (sc->view.acts[i].act == FocusAct::Toggle) EXPECT_TRUE(l.acts[i].empty());  // no rows on the summary
+  }
+  ASSERT_GE(send, 0);
+  EXPECT_FALSE(l.acts[send].empty());
+  RecordCanvas c;
+  drawFocus(c, l, sc->view);
+  EXPECT_TRUE(drew(c, "Port"));
+  EXPECT_TRUE(drew(c, "Database"));
+  EXPECT_TRUE(drew(c, "3000"));  // question 1's pick
+}

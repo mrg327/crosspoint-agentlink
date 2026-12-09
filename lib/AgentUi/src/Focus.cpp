@@ -130,9 +130,21 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
   out.delN = a.delN;
   out.loading = false;
   out.qCount = a.questionCount;
-  if (out.qIndex >= out.qCount) out.qIndex = 0;
+  // A Form (more than one question) has one more page: the summary.
+  if (out.qIndex >= out.qCount + (out.qCount > 1 ? 1 : 0)) out.qIndex = 0;
 
   if (a.questionCount > 0) {
+    for (uint8_t k = 0; k < a.questionCount && k < agentlink::MAX_QUESTIONS; ++k) {
+      const agentlink::Question& qk = a.questions[k];
+      copy(out.qHeads[k], sizeof(out.qHeads[k]), qk.header[0] ? qk.header : qk.text);
+    }
+    if (out.qIndex == out.qCount) {
+      copy(out.title, sizeof(out.title), a.title);
+      out.question[0] = '\0';
+      out.content = FocusContent::None;
+      setFocusExcerpt(out.excerpt, ReviewKind::Command, "", 0, false);
+      return;
+    }
     const agentlink::Question& q = a.questions[out.qIndex];
     copy(out.title, sizeof(out.title), q.header[0] ? q.header : a.title);
     copy(out.question, sizeof(out.question), q.text);
@@ -178,14 +190,19 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
 void focusNowFrom(const Session& s, const bool waiting, const bool asks, const uint32_t nowUnix, const uint8_t privacy,
                   FocusView& out, const agentlink::Graph* graph) {
   const bool meta = privacy == AL_PRIVACY_META;
-  out.look = sessionLook(s.state, waiting, asks);
+  out.look = sessionLook(agentlink::shownState(s), waiting, asks);
   out.agent = s.agent;
   out.job = s.agent == AL_AGENT_SHELL;
   out.working = s.state == AL_SESS_STATE_WORK || s.state == AL_SESS_STATE_START;
   copy(out.name, sizeof(out.name), s.repo);
   formatAge(out.age, sizeof(out.age), nowUnix, s.tst);
   copy(out.summary, sizeof(out.summary), meta ? "" : s.sum);
+  if (s.failedTurn && !out.working && !out.job) copy(out.summary, sizeof(out.summary), meta ? "" : s.er);
   out.ntf = s.ntf;
+  out.snoozed = s.snz > nowUnix && nowUnix > 0;
+  out.onPc = agentlink::waitsOnPc(s, waiting);
+  out.pcWhy = out.onPc ? s.pcWhy : 0;
+  out.failedTurn = s.failedTurn && !out.working && !out.job;
   out.ctx = s.ctx == agentlink::CTX_UNKNOWN ? CTX_NONE : (s.ctx > 100 ? 100 : s.ctx);
   out.pm = s.pm;
   out.prs = s.prs;
@@ -494,7 +511,7 @@ void layoutRequest(const Box& leaf, const FocusView& v, FocusLayout& out) {
     b.cutTop(GAP);
     // The question takes what the rows leave, up to FOCUS_QUESTION_LINES of Body; the rows follow it.
     const int rowsH = g.nr > 0 ? g.nr * FOCUS_ROW_H + g.nr * GAP : 0;
-    const int maxQ = FOCUS_QUESTION_LINES * lineH(Font::Body);
+    const int maxQ = focusSummary(v) ? b.h : FOCUS_QUESTION_LINES * lineH(Font::Body);
     const int qh = b.h - rowsH < maxQ ? b.h - rowsH : maxQ;
     out.question = b.cutTop(qh > 0 ? qh : 0);
     b.cutTop(GAP);
@@ -577,6 +594,11 @@ void layoutNow(const Box& leaf, const FocusView& v, FocusLayout& out) {
   // The summary while it works; a job's command line always.
   if ((v.working || v.job) && v.summary[0]) out.summary = b.cutTop(FOCUS_SUMMARY_LINES * lineH(Font::Body));
   b.cutTop(GAP);
+  // What needs the owner first: a request that went to the PC, else a turn that failed.
+  if (v.onPc || v.failedTurn) {
+    out.status = b.cutTop(v.onPc || !v.summary[0] ? FOCUS_PC_H : FOCUS_FAILED_H);
+    b.cutTop(GAP);
+  }
   if (v.refused >= 0) {
     out.reason = b.cutBottom(FOCUS_REASON_H);
     b.cutBottom(GAP);
@@ -657,7 +679,8 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
   const bool trail = !request && v.leaf == FocusLeaf::Trail && v.trail;
   const FocusLeaf shown = request ? FocusLeaf::Request : (trail ? FocusLeaf::Trail : FocusLeaf::Now);
   Box title = out.rail.title;
-  if (request || v.lost) out.timer = title.cutRight(FOCUS_TIMER_W);
+  const bool expired = !request && v.onPc && v.pcWhy == AL_CLEAR_WHY_EXPIRED;
+  if (request || v.lost || expired) out.timer = title.cutRight(FOCUS_TIMER_W);
   if (v.waitCount > 1 && !v.lost) out.pill = title.cutRight(FOCUS_PILL_W);
   out.rail.title = title;
 
@@ -676,7 +699,9 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
     }
   }
   out.leaf = rest;
-  if (request) {
+  if (v.handed) {
+    return;  // the PC and its words fill the leaf; nothing to act on
+  } else if (request) {
     layoutRequest(rest, v, out);
   } else if (trail) {
     layoutTrail(rest, out);
@@ -774,9 +799,14 @@ void drawRailPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (!l.timer.empty()) {
     if (v.lost) {
       glyphIn(c, ag::monitor_off28, l.timer);
+    } else if (!v.leftS && v.onPc && v.pcWhy == AL_CLEAR_WHY_EXPIRED) {
+      // The window ran out: the struck hourglass where the time left was (the hourglass is time left).
+      const Box g{l.timer.right() - 20 - PAD, l.timer.y + (l.timer.h - 20) / 2, 20, 20};
+      glyphIn(c, ag::hourglass20, g);
+      drawSmallCross(c, g.right() - 4, g.y - 2);
     } else if (v.leftS) {
       char left[8];
-      formatTimeLeft(left, sizeof(left), v.leftS);
+      formatTimeLeft(left, sizeof(left), countdownShown(v.leftS));
       const int w = chipWidth(c, &ag::hourglass20, left, Font::Label);
       Box chip = l.timer;
       if (w < chip.w) chip.cutLeft(chip.w - w);
@@ -951,10 +981,13 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         onInk = armed;
         break;
       case FocusAct::Bell:
+        // Armed: the filled bell in the heavier frame, and its word says so.
         g = v.ntf ? &ag::bell_on36 : &ag::bell36;
+        if (v.ntf) style = ButtonStyle::Outline;
         onInk = armed;
         break;
       case FocusAct::Snooze:
+        if (v.snoozed) style = ButtonStyle::Outline;
         g = &ag::snooze36;
         onInk = armed;
         break;
@@ -978,7 +1011,18 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         break;
     }
     if (!live || a.off) style = ButtonStyle::Off;
-    drawButton(c, b, style, g, armed);
+    if (a.label[0] && g && barAct(a.act) && v.leaf != FocusLeaf::Request && b.h >= 36 + lineH(Font::Tiny) + 12) {
+      // The Now leaf's bar: each mark with its word under it (the user test could not guess them).
+      drawButton(c, b, style, nullptr, armed);
+      const bool ink = style == ButtonStyle::Primary ? armed : !armed;
+      glyphIn(c, *g, Box{b.x, b.y + 6, b.w, 36}, ink);
+      char word[24];
+      const size_t n = fitText(c, Font::Tiny, a.label, strlen(a.label), b.w - 8, Cut::End, word, sizeof(word));
+      const int w = c.textWidth(Font::Tiny, word, n);
+      c.text(Font::Tiny, b.x + (b.w - w) / 2, b.bottom() - 6 - lineH(Font::Tiny), word, n, ink);
+    } else {
+      drawButton(c, b, style, g, armed);
+    }
     // A refusal keeps the button's glyph (a cross would read as Deny): its warning and a dashed
     // frame. A hold button carries the hold mark (audit P1-8, P1-9).
     const bool ink = style == ButtonStyle::Primary ? !armed : armed;
@@ -1072,7 +1116,33 @@ void drawContext(Canvas& c, const FocusLayout& l, const FocusView& v) {
   }
 }
 
+// The summary: each question's header and what was picked, a line each; a dash where nothing is.
+void drawSummary(Canvas& c, const FocusLayout& l, const FocusView& v) {
+  Box b = l.question;
+  for (uint8_t q = 0; q < v.qCount && q < agentlink::MAX_QUESTIONS; ++q) {
+    if (b.h < lineH(Font::LabelBold) + lineH(Font::Label)) break;
+    textMid(c, Font::LabelBold, b.cutTop(lineH(Font::LabelBold)), v.qHeads[q]);
+    char picked[120] = {};
+    size_t n = 0;
+    for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
+      const FocusActView& a = v.acts[i];
+      if (a.act != FocusAct::Toggle || a.a != q || !a.picked) continue;
+      n += snprintf(picked + n, sizeof(picked) - n, "%s%s", n ? ", " : "", a.label);
+      if (n >= sizeof(picked) - 1) break;
+    }
+    Box row = b.cutTop(lineH(Font::Label));
+    glyphIn(c, n ? ag::check20 : ag::cross20, row.cutLeft(20));
+    row.cutLeft(GAP);
+    if (n) textMid(c, Font::Label, row, picked);
+    b.cutTop(GAP);
+  }
+}
+
 void drawQuestion(Canvas& c, const FocusLayout& l, const FocusView& v) {
+  if (focusSummary(v)) {
+    drawSummary(c, l, v);
+    return;
+  }
   if (l.question.empty() || !v.question[0]) return;
   // Body when the question fits it, else the smaller Label.
   constexpr int CAP = 16;
@@ -1090,7 +1160,12 @@ void drawRequest(Canvas& c, const FocusLayout& l, const FocusView& v) {
   glyphIn(c, g, t.cutLeft(g.size));
   t.cutLeft(GAP);
   textMid(c, Font::LabelBold, t, v.title);
-  if (!l.qpill.empty()) {
+  if (!l.qpill.empty() && focusSummary(v)) {
+    // The summary's pill: the check, all the questions seen.
+    const Box p = l.qpill.centred(l.qpill.w - GAP, 36);
+    c.roundFrame(p, R_CHIP, W_HAIR);
+    glyphIn(c, ag::check20, p);
+  } else if (!l.qpill.empty()) {
     char fig[12];
     snprintf(fig, sizeof(fig), "%u/%u", static_cast<unsigned>(v.qIndex + 1), static_cast<unsigned>(v.qCount));
     drawPill(c, l.qpill.centred(l.qpill.w - GAP, 36), fig, Font::Label);
@@ -1117,7 +1192,7 @@ void drawJob(Canvas& c, const Box& box, const FocusView& v) {
       f.cutLeft(w + PAD);
     }
     formatDuration(fig, sizeof(fig), v.jobS);
-    drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+    drawChip(c, f, &ag::clock20, fig, Font::Label);
     return;
   }
   if (v.exitCode != NO_EXIT) {
@@ -1127,7 +1202,7 @@ void drawJob(Canvas& c, const Box& box, const FocusView& v) {
   }
   if (v.jobS > 0) {
     formatDuration(fig, sizeof(fig), v.jobS);
-    drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+    drawChip(c, f, &ag::clock20, fig, Font::Label);
   }
 }
 
@@ -1154,6 +1229,26 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
                v.ribbonCount);
   }
   if (!l.summary.empty()) drawWrapped(c, Font::Body, l.summary, v.summary, FOCUS_SUMMARY_LINES);
+  if (!l.status.empty()) {
+    drawCard(c, l.status, CardStyle::Plain);
+    Box row = l.status.inset(PAD, 0);
+    if (v.onPc) {
+      // The request is the PC's now: the monitor, the struck hourglass when its window ran out.
+      glyphIn(c, ag::monitor36, row.cutLeft(36));
+      row.cutLeft(GAP);
+      if (v.pcWhy == AL_CLEAR_WHY_EXPIRED) {
+        const Box g = row.cutLeft(20);
+        glyphIn(c, ag::hourglass20, g);
+        drawSmallCross(c, g.right() - 4, g.y + (g.h - 20) / 2 - 2);
+        row.cutLeft(2 * GAP);
+      }
+      textMid(c, Font::BodyBold, row, v.pcWord);
+    } else {
+      glyphIn(c, ag::error36, Box{row.x, row.y, 36, v.summary[0] ? 36 + 2 * PAD : row.h});
+      row.cutLeft(36 + GAP);
+      if (v.summary[0]) drawWrapped(c, Font::Label, row.inset(0, PAD), v.summary, 2);
+    }
+  }
   if (!l.queued.empty()) {
     drawCard(c, l.queued, CardStyle::Plain);
     Box q = l.queued.inset(PAD, 0);
@@ -1258,6 +1353,33 @@ void drawTrail(Canvas& c, const FocusLayout& l, const FocusView& v) {
     drawTrailCell(c, cell, v, v.nodes[i]);
   }
 
+  // A tapped call: a ring round it, and in the footer its kind, how it went, its sub-agent and the PC,
+  // where its detail is (the reader holds only the graph).
+  if (v.trailSel >= 0 && v.trailSel < v.nodeCount) {
+    const Box cell = trailCell(l, v.trailSel);
+    if (!cell.empty()) c.roundFrame(cell.inset(2), R_CHIP, W_RULE);
+    const uint16_t node = v.nodes[v.trailSel];
+    Box f = l.trailFoot;
+    c.fill(Box{f.x, f.y, f.w, W_HAIR});
+    f.cutTop(W_HAIR);
+    const uint8_t k = agentlink::graphKind(node);
+    glyphIn(c, kindGlyph<28>(k < KIND_COUNT ? k : static_cast<uint8_t>(KIND_OTHER)), f.cutLeft(28));
+    f.cutLeft(PAD);
+    const uint8_t state = agentlink::graphState(node);
+    glyphIn(c, state == 0 ? ag::work28 : (state == 2 ? ag::error28 : ag::check20), f.cutLeft(28));
+    f.cutLeft(PAD);
+    if (const uint8_t lane = agentlink::graphLane(node)) {
+      if (const ag::Glyph* lk = lane < FOCUS_LANES ? laneKindGlyph(v.la[lane]) : nullptr) {
+        glyphIn(c, *lk, f.cutLeft(lk->size));
+        f.cutLeft(4);
+      }
+      snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(lane));
+      const int w = textMid(c, Font::Label, f, fig);
+      f.cutLeft(w + PAD);
+    }
+    glyphIn(c, ag::monitor28, f.cutRight(28));
+    return;
+  }
   // The footer: the calls by kind, most frequent first.
   uint8_t count[KIND_COUNT] = {};
   for (int i = 0; i < v.nodeCount; ++i) {
@@ -1304,6 +1426,17 @@ void fitFocusRule(const Canvas& c, const FocusLayout& l, FocusView& v) {
 
 void drawFocus(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawRailPart(c, l, v);
+  if (v.handed) {
+    // Open on PC went through: the PC with its check, and where to answer now.
+    const int h = 120 + GAP + lineH(Font::Title);
+    const Box mid = l.leaf.centred(l.leaf.w, h);
+    glyphIn(c, ag::monitor_ok120, Box{mid.x, mid.y, mid.w, 120});
+    if (v.pcWord && *v.pcWord) {
+      const int w = c.textWidth(Font::Title, v.pcWord, strlen(v.pcWord));
+      c.text(Font::Title, mid.x + (mid.w - w) / 2, mid.y + 120 + GAP, v.pcWord, strlen(v.pcWord));
+    }
+    return;
+  }
   if (v.leaf == FocusLeaf::Request && v.hasRequest) {
     drawRequest(c, l, v);
   } else if (!l.grid.empty() || !l.trailHead.empty()) {
@@ -1373,9 +1506,13 @@ uint32_t urgentHash(const FocusView& v) {
   h.byte(static_cast<uint8_t>(v.armed));
   h.byte(static_cast<uint8_t>(v.refused));
   h.add(v.reason);
+  h.byte(v.handed ? 1 : 0);
   if (now) {
     h.byte(v.cardInert ? 1 : 0);
     h.add(v.lm);
+    // The PC card and the failed card: something the owner must see.
+    h.byte(static_cast<uint8_t>((v.onPc ? 1 : 0) | (v.failedTurn ? 2 : 0) | (v.pcWhy << 2)));
+    if (v.failedTurn) h.add(v.summary);
   }
   return h.value();
 }
@@ -1408,7 +1545,9 @@ uint32_t allHash(const FocusView& v) {
     h.add(a.label);
   }
   // The Now leaf.
-  h.byte(static_cast<uint8_t>((v.working ? 1 : 0) | (v.ntf ? 2 : 0) | (v.jobRunning ? 4 : 0) | (v.job ? 8 : 0)));
+  h.byte(static_cast<uint8_t>((v.working ? 1 : 0) | (v.ntf ? 2 : 0) | (v.jobRunning ? 4 : 0) | (v.job ? 8 : 0) |
+                              (v.snoozed ? 16 : 0)));
+  h.byte(static_cast<uint8_t>(v.trailSel));
   h.byte(v.ctx);
   h.byte(v.pm);
   h.byte(v.prs);

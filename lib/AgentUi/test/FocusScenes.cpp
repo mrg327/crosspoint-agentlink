@@ -155,6 +155,35 @@ void now(FocusScene& sc, const uint32_t sid, const bool canType = true, const bo
   caps.types = types;
   agentui::focusNowActs(sc.view, caps);
   sc.view.trail = !sc.view.job;  // as against a daemon that serves graphs
+  sc.view.pcWord = "Answer on PC";
+  // The bar's words, as the activity sets them.
+  for (int i = 0; i < sc.view.actCount; ++i) {
+    agentui::FocusActView& a = sc.view.acts[i];
+    const char* word = nullptr;
+    switch (a.act) {
+      case FocusAct::Keys:
+        word = "Type";
+        break;
+      case FocusAct::Rerun:
+        word = "Run again";
+        break;
+      case FocusAct::OnPc:
+        word = "On PC";
+        break;
+      case FocusAct::Stop:
+        word = "Stop";
+        break;
+      case FocusAct::Bell:
+        word = sc.view.ntf ? "Notify on" : "Notify";
+        break;
+      case FocusAct::Snooze:
+        word = sc.view.snoozed ? "Snoozed" : "Snooze";
+        break;
+      default:
+        break;
+    }
+    if (word) put(a.label, word);
+  }
 }
 
 // A turn's graph for `sid`: `n` nodes, the last running.
@@ -218,7 +247,9 @@ std::vector<std::string> focusSceneNames() {
           "focus-notice",          "focus-lost",         "focus-refused",         "focus-now-working",
           "focus-now-done-ask",    "focus-now-queued",   "focus-now-job",         "focus-now-job-ended",
           "focus-now-error",       "focus-now-meta",     "focus-now-refused",     "focus-trail-small",
-          "focus-trail-full",      "focus-trail-empty",  "focus-rule-wide",       "focus-rule-locked"};
+          "focus-trail-full",      "focus-trail-empty",  "focus-rule-wide",       "focus-rule-locked",
+          "focus-now-onpc",        "focus-now-failed",   "focus-handed",          "focus-form-summary",
+          "focus-trail-picked"};
 }
 
 std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
@@ -305,7 +336,7 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     for (uint8_t o = 0; o < 3; ++o) addAct(sc->view, FocusAct::Toggle, a.questions[0].opts[o], 0, o, o == 1);
     addAct(sc->view, FocusAct::Send);
     addAct(sc->view, FocusAct::OnPc);
-  } else if (name == "focus-form") {
+  } else if (name == "focus-form" || name == "focus-form-summary") {
     Session& s = addSession(m, 5, "api", AL_SESS_STATE_INPUT, 52);
     put(s.tool, "AskUserQuestion");
     Attention& a = addRequest(m, 105, 5, AL_ATT_KIND_QUESTION);
@@ -316,14 +347,16 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     question(a, 2, "Lint", "Fix lint warnings in files you did not touch?", {"Yes", "No"});
     offer(a, {AL_ACTION_FOCUS});
     window(a, 52);
-    sc->view.qIndex = 1;
+    const bool summary = name == "focus-form-summary";
+    sc->view.qIndex = summary ? 3 : 1;
     build(*sc, 5);
     for (uint8_t q = 0; q < a.questionCount; ++q) {
       for (uint8_t o = 0; o < a.questions[q].optCount; ++o) {
-        addAct(sc->view, FocusAct::Toggle, a.questions[q].opts[o], q, o, q == 0 && o == 1);
+        addAct(sc->view, FocusAct::Toggle, a.questions[q].opts[o], q, o, summary ? o == q % 2 : q == 0 && o == 1);
       }
     }
-    addAct(sc->view, FocusAct::OnPc);  // no Send: not every question is picked
+    if (summary) addAct(sc->view, FocusAct::Send);  // every question picked: the summary and Send
+    addAct(sc->view, FocusAct::OnPc);               // no Send on the form: not every question is picked
   } else if (name == "focus-notice") {
     Session& s = addSession(m, 4, "notes", AL_SESS_STATE_ERROR, 600);
     put(s.tool, "Bash");
@@ -397,6 +430,25 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
             {graphNode(KIND_READ), graphNode(KIND_EDIT), graphNode(KIND_SHELL), graphNode(KIND_READ),
              graphNode(KIND_EDIT), graphNode(KIND_SHELL, 2)});
     now(*sc, 4);
+  } else if (name == "focus-now-onpc" || name == "focus-handed") {
+    // A request that ran out on the reader: the agent waits on the PC.
+    Session& s = addSession(m, 3, "docs", AL_SESS_STATE_INPUT, 40);
+    meta(s, "main");
+    put(s.lp, "Shall I also update the changelog?");
+    s.lm = 5;
+    s.ll = static_cast<uint32_t>(strlen(s.lp));
+    s.pcWhy = AL_CLEAR_WHY_EXPIRED;
+    now(*sc, 3);
+    if (name == "focus-handed") {
+      sc->view.handed = true;
+      sc->view.actCount = 0;
+    }
+  } else if (name == "focus-now-failed") {
+    Session& s = addSession(m, 4, "notes", AL_SESS_STATE_IDLE, 120);
+    meta(s, "main");
+    s.failedTurn = true;
+    put(s.er, "API Error: 529 Overloaded. The model is busy; try again in a moment.");
+    now(*sc, 4);
   } else if (name == "focus-now-meta") {
     Session& s = addSession(m, 5, "api", AL_SESS_STATE_IDLE, 2 * 3600);
     put(s.br, "feature/session-store-on-sqlite-with-migrations");
@@ -409,11 +461,12 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     s.lm = 3;
     s.ll = static_cast<uint32_t>(strlen(s.lp));
     now(*sc, 5, true, false);
-  } else if (name == "focus-trail-small" || name == "focus-trail-full" || name == "focus-trail-empty") {
+  } else if (name == "focus-trail-small" || name == "focus-trail-full" || name == "focus-trail-empty" ||
+             name == "focus-trail-picked") {
     Session& s = addSession(m, 2, "firmware", AL_SESS_STATE_WORK, 14 * 60);
     meta(s, "ota-delta");
     using namespace agentui;
-    if (name == "focus-trail-small") {
+    if (name == "focus-trail-small" || name == "focus-trail-picked") {
       s.n = 7;
       graphOf(*sc, 2,
               {graphNode(KIND_READ), graphNode(KIND_SEARCH), graphNode(KIND_READ), graphNode(KIND_EDIT),
@@ -462,6 +515,7 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     sc->view.leaf = FocusLeaf::Trail;
     sc->view.actCount = 0;  // the Trail has nothing to press
     sc->view.earlier = "earlier";
+    if (name == "focus-trail-picked") sc->view.trailSel = 4;  // the tests, run by a sub-agent
   } else {
     return nullptr;
   }

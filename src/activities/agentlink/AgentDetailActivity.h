@@ -184,6 +184,19 @@ class AgentDetailActivity final : public Activity {
   static bool sameButton(const Button& x, const Button& y);
   // Presses on a hold button let go too early, in a row on the same button (shortPressed).
   uint8_t shortPresses = 0;
+  // Open on PC: the command awaited, then the PC and "Answer on PC" for HANDED_MS (a tap skips it)
+  // before the next request or back; the request's clear waits for it. 0: none.
+  static constexpr uint32_t HANDED_MS = 2000;
+  uint32_t handedCmd = 0;
+  unsigned long handedUntil = 0;
+  int8_t trailSel = -1;  // the Trail's tapped call
+  // A form: a single pick shows for PICK_ECHO_MS, then the next question (0: none due).
+  static constexpr uint32_t PICK_ECHO_MS = 700;
+  unsigned long advanceAt = 0;
+  void keepPicks();
+  void restorePicks();
+  bool goToQuestion(int to);
+  bool prevQuestion();
   Button shortPressed;
 
   // A press on a button, by finger or by Confirm; hold buttons arm after their time.

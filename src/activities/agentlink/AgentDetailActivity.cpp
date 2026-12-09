@@ -53,6 +53,7 @@ void AgentDetailActivity::onEnter() {
   }
   // It opens on the Request leaf when the agent has a waiting request, otherwise on Now.
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
+  restorePicks();
   refresh();
   // Now with the agent at work: its graph for the ribbon, waited for a moment.
   if (leaf == FocusLeaf::Now && view.working && askGraph(true)) return;
@@ -162,6 +163,8 @@ void AgentDetailActivity::rebuild() {
   v.tabs = !requestOnly;
   v.lost = agentscreens::linkLost();
   v.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  v.pcWord = tr(STR_AGENTS_ANSWER_ON_PC);
+  v.handed = handedUntil != 0;
   v.waitCount = static_cast<uint8_t>(std::min<size_t>(m.attentionCount(), 255));
   v.waitIndex = 0;
   if (a) {
@@ -220,7 +223,33 @@ void AgentDetailActivity::rebuild() {
       b.holdMs = agentui::focusCommand(v, i).holdMs;
       b.sid = sid;
       snprintf(b.label, sizeof(b.label), "%s", v.acts[i].label);
+      // The bar's word under each mark (the user test could not guess the marks).
+      const char* word = nullptr;
+      switch (v.acts[i].act) {
+        case FocusAct::Keys:
+          word = tr(STR_AGENTS_TYPE);
+          break;
+        case FocusAct::Rerun:
+          word = tr(STR_AGENTS_RUN_AGAIN);
+          break;
+        case FocusAct::OnPc:
+          word = tr(STR_AGENTS_ON_PC);
+          break;
+        case FocusAct::Stop:
+          word = tr(STR_AGENTS_STOP);
+          break;
+        case FocusAct::Bell:
+          word = v.ntf ? tr(STR_AGENTS_NOTIFY_ON) : tr(STR_AGENTS_NOTIFY);
+          break;
+        case FocusAct::Snooze:
+          word = v.snoozed ? tr(STR_AGENTS_SNOOZED) : tr(STR_AGENTS_SNOOZE);
+          break;
+        default:
+          break;
+      }
+      if (word) agentlink::copyText(v.acts[i].label, sizeof(v.acts[i].label), word, strlen(word));
     }
+    v.trailSel = trailSel < v.nodeCount ? trailSel : -1;
   }
   if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
   if (requestShown) v.actCount = static_cast<uint8_t>(buttonCount);
@@ -494,6 +523,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       break;
     case Kind::Focus:
       id = link->focus(sid, rid);
+      handedCmd = id;
       break;
     case Kind::Review:
       break;  // opened above
@@ -501,6 +531,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       switch (now.cmd) {
         case agentui::FocusCmd::Focus:
           id = link->focus(sid, rid);
+          handedCmd = id;
           break;
         case agentui::FocusCmd::Cancel:
           id = link->cancel(sid, heldMs);
@@ -551,9 +582,11 @@ bool AgentDetailActivity::switchRequest(const int step) {
   if (at >= 0 && next == at) return false;
   const Attention& a = m.attention(next);
   dropHold();
+  keepPicks();
   rid = a.rid;
   sid = a.sid;
   memset(picks, 0, sizeof(picks));
+  advanceAt = 0;
   selected = 0;
   pendingAnswers = false;
   detailRequested = false;
@@ -565,6 +598,10 @@ bool AgentDetailActivity::switchRequest(const int step) {
   {
     RenderLock lock(*this);
     view.qIndex = 0;
+  }
+  restorePicks();
+  {
+    RenderLock lock(*this);
     rebuild();
     layout();
   }
@@ -579,6 +616,7 @@ bool AgentDetailActivity::switchAgent(const int step) {
   uint8_t order[agentlink::MAX_SESSIONS];
   const int n = static_cast<int>(m.ordered(order, agentlink::MAX_SESSIONS));
   if (n < 2) return false;
+  trailSel = -1;
   int at = -1;
   for (int i = 0; i < n; ++i) {
     if (m.session(order[i]).sid == sid) at = i;
@@ -618,6 +656,7 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
     return;
   }
   dropHold();
+  trailSel = -1;
   leaf = to;
   selected = 0;
   feedback = nullptr;
@@ -675,16 +714,50 @@ void AgentDetailActivity::touchedLeaf() {
   if (wantAll != shownAll) repaint();
 }
 
-bool AgentDetailActivity::nextQuestion(const bool wrap) {
-  if (view.qCount < 2) return false;
-  const int next = view.qIndex + 1;
-  if (next >= view.qCount && !wrap) return false;
+namespace {
+// A form's picks outlive its screen: Back, a swipe or another request, and coming back to it finds
+// them (the user test lost its answers). Two forms are kept; a new one takes the older place.
+struct FormMemo {
+  uint32_t rid = 0;
+  uint8_t qIndex = 0;
+  uint8_t picks[agentlink::MAX_QUESTIONS] = {};
+};
+FormMemo formMemo[2];
+uint8_t formMemoNext = 0;
+}  // namespace
+
+void AgentDetailActivity::keepPicks() {
+  if (!rid || view.qCount < 2) return;
+  FormMemo* m = nullptr;
+  for (FormMemo& k : formMemo) {
+    if (k.rid == rid) m = &k;
+  }
+  if (!m) {
+    m = &formMemo[formMemoNext];
+    formMemoNext = static_cast<uint8_t>((formMemoNext + 1) % 2);
+  }
+  m->rid = rid;
+  m->qIndex = view.qIndex;
+  memcpy(m->picks, picks, sizeof(picks));
+}
+
+void AgentDetailActivity::restorePicks() {
+  for (const FormMemo& k : formMemo) {
+    if (k.rid != rid || !rid) continue;
+    memcpy(picks, k.picks, sizeof(picks));
+    RenderLock lock(*this);
+    view.qIndex = k.qIndex;
+  }
+}
+
+bool AgentDetailActivity::goToQuestion(const int to) {
   {
     RenderLock lock(*this);
-    view.qIndex = static_cast<uint8_t>(next % view.qCount);
-    // Confirm moves on with the screen: the new question's first pick.
+    view.qIndex = static_cast<uint8_t>(to);
+    // Confirm moves on with the screen: the new question's first pick; on the summary, Send.
     for (int i = 0; i < buttonCount; ++i) {
-      if (buttons[i].kind == Kind::Toggle && buttons[i].a == view.qIndex) {
+      if ((buttons[i].kind == Kind::Toggle && buttons[i].a == view.qIndex) ||
+          (buttons[i].kind == Kind::Send && view.qIndex == view.qCount)) {
         selected = i;
         break;
       }
@@ -692,15 +765,38 @@ bool AgentDetailActivity::nextQuestion(const bool wrap) {
     rebuild();
     layout();
   }
+  keepPicks();
   repaint();
   return true;
+}
+
+bool AgentDetailActivity::nextQuestion(const bool wrap) {
+  if (view.qCount < 2) return false;
+  // The questions, then the summary with Send.
+  const int pages = view.qCount + 1;
+  const int next = view.qIndex + 1;
+  if (next >= pages && !wrap) return false;
+  return goToQuestion(next % pages);
+}
+
+bool AgentDetailActivity::prevQuestion() {
+  if (view.qCount < 2 || view.qIndex == 0 || leaf != FocusLeaf::Request || !rid) return false;
+  advanceAt = 0;
+  return goToQuestion(view.qIndex - 1);
 }
 
 bool AgentDetailActivity::advanceAfterPick(const Button& pressed) {
   if (pressed.kind != Kind::Toggle) return false;
   const Link* link = agentlinksvc::link();
   const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
-  return a && pressed.a < a->questionCount && !a->questions[pressed.a].multi && nextQuestion(false);
+  keepPicks();
+  // The pick shows first (the user test saw the next question with no sign of its choice), then the
+  // next question, or the summary, PICK_ECHO_MS later.
+  if (a && pressed.a < a->questionCount && !a->questions[pressed.a].multi && view.qCount > 1) {
+    advanceAt = millis() + PICK_ECHO_MS;
+    if (advanceAt == 0) advanceAt = 1;
+  }
+  return false;
 }
 
 void AgentDetailActivity::loop() {
@@ -709,13 +805,33 @@ void AgentDetailActivity::loop() {
     finish();  // USB gone
     return;
   }
-  if (requestOnly && rid == 0) {
+  if (handedUntil) {
+    // Open on PC went through: the PC shows until HANDED_MS is up or a tap or key skips it.
+    int tx = 0, ty = 0;
+    const bool skip = mappedInput.wasScreenTapped(tx, ty) ||
+                      mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+                      mappedInput.wasReleased(MappedInputManager::Button::Back);
+    if (!skip && static_cast<long>(millis() - handedUntil) < 0) return;
+    handedUntil = 0;
+    if (rid && !link->model().attentionFor(rid) && (leaf == FocusLeaf::Request || requestOnly)) {
+      if (!switchRequest(1)) finish();
+      return;
+    }
+    refresh();
+    repaint();
+    return;
+  }
+  if (advanceAt && static_cast<long>(millis() - advanceAt) >= 0) {
+    advanceAt = 0;
+    if (!hold.active() && leaf == FocusLeaf::Request && nextQuestion(false)) return;
+  }
+  if (requestOnly && rid == 0 && !handedCmd) {
     finish();
     return;
   }
   // The request was answered here or on the PC, or it expired: the next one, or back. On the Now
-  // leaf the agent stays in view and its Request tab goes.
-  if (rid && !link->model().attentionFor(rid)) {
+  // leaf the agent stays in view and its Request tab goes. Handed to the PC: after its showing.
+  if (rid && !handedCmd && !link->model().attentionFor(rid)) {
     pendingCmd = 0;
     if (leaf == FocusLeaf::Request || pendingAnswers) {
       if (!switchRequest(1)) finish();
@@ -730,6 +846,17 @@ void AgentDetailActivity::loop() {
   if (pendingCmd && out.id == pendingCmd) {
     pendingCmd = 0;
     LOG_INF("ALINK", "cmd %u %s: %s", static_cast<unsigned>(out.id), out.ok ? "ok" : "refused", out.msg);
+    if (handedCmd == out.id) {
+      handedCmd = 0;
+      if (out.ok) {
+        handedUntil = millis() + HANDED_MS;
+        if (handedUntil == 0) handedUntil = 1;
+        sentNow = agentui::FocusCmd::None;
+        refresh();
+        repaint();
+        return;
+      }
+    }
     feedback = out.ok ? tr(STR_AGENTS_DONE) : tr(STR_AGENTS_REFUSED);
     if (out.ok) {
       feedbackMsg[0] = '\0';
@@ -803,6 +930,10 @@ void AgentDetailActivity::loop() {
   if (!foldUntil && !graphWaitUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
 
   if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.rail.back))) {
+    // In a form, back goes to the question before, the picks kept (the user test's back gesture
+    // closed the request and lost them).
+    if (prevQuestion()) return;
+    keepPicks();
     finish();
     return;
   }
@@ -920,6 +1051,16 @@ bool AgentDetailActivity::handleTouch() {
     int sx = 0, sy = 0;
     const auto swipe = mappedInput.wasSwipe(&sx, &sy);
     if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) {
+      // In a form a sideways swipe moves between its questions and the summary, never off the request.
+      if (leaf == FocusLeaf::Request && rid && view.qCount > 1) {
+        if (swipe == MappedInputManager::SwipeDir::Right) {
+          prevQuestion();
+        } else {
+          advanceAt = 0;
+          nextQuestion(false);
+        }
+        return true;
+      }
       turnLeaf(swipe == MappedInputManager::SwipeDir::Left ? 1 : -1);
       return true;
     }
@@ -958,6 +1099,14 @@ bool AgentDetailActivity::handleTouch() {
           openReview();
           return true;
         case FocusHit::Leaf:
+          if (leaf == FocusLeaf::Trail) {
+            // A call: its kind, how it went and the PC (its detail is there) in the footer; again: off.
+            int8_t hit = -1;
+            for (int i = 0; i < view.nodeCount; ++i) {
+              if (agentui::trailCell(geo, i).contains(tx, ty)) hit = static_cast<int8_t>(i);
+            }
+            trailSel = hit == trailSel ? -1 : hit;
+          }
           touchedLeaf();
           return true;
         default:
@@ -1008,8 +1157,16 @@ void AgentDetailActivity::render(RenderLock&&) {
   renderer.clearScreen();
   GfxCanvas canvas(renderer);
   agentui::drawFocus(canvas, geo, view);
-  // Black tabs at the side keys while they turn leaves.
-  if (geo.tabCount > 1 && !view.lost) agentscreens::drawSideTabs(renderer);
+  // Black tabs at the side keys while they turn leaves, unless they would cover an answer (the user
+  // test saw them over the first option).
+  bool sideClear = geo.tabCount > 1 && !view.lost && !view.handed;
+  const agentscreens::Box area = agentscreens::screenArea(renderer);
+  const agentui::Box left{area.x, area.y + area.h * 380 / 800, 10, 64};
+  const agentui::Box right{area.x + area.w - 10, left.y, 10, 64};
+  for (int i = 0; sideClear && i < view.actCount && i < agentui::FOCUS_ACTS; ++i) {
+    sideClear = !geo.acts[i].overlaps(left) && !geo.acts[i].overlaps(right);
+  }
+  if (sideClear) agentscreens::drawSideTabs(renderer);
   agentscreens::present(renderer, "focus", started, !presented);
   presented = true;
   guard.shown(seq, millis());

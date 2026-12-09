@@ -242,7 +242,9 @@ void AgentMessageActivity::takeFallback() {
   } else if (!denied && link) {
     // What the session holds: the message's start.
     if (const agentlink::Session* s = sessionOf(link->model(), sid)) {
-      take(s->lp, strlen(s->lp), ReviewKind::Message);
+      // A failed turn with no message: its error text (session er, proto 0.31).
+      const char* text = !s->lp[0] && s->failedTurn && s->er[0] ? s->er : s->lp;
+      take(text, strlen(text), ReviewKind::Message);
       return;
     }
   }
