@@ -1992,7 +1992,7 @@ last `pio run`.
 | Stream | State | Commits | Flash (B) | Static RAM (B) | Not built / notes |
 | --- | --- | --- | --- | --- | --- |
 | before Folio | | `4fa968bc` | 5 486 534 | 115 692 | |
-| S1 design system | todo | | | | |
+| S1 design system | done (builds, passes host tests) | see `git log` (S1: glyphs, AgentUi, canvas, Legend, docs) | 5 502 510 (+14 252 from 5 488 258 measured here before S1) | 117 692 (+0) | Legend settings rows left to S8. Glyph masks are `inline constexpr` (one copy per image). Kit has tabs, pips and ribbon (stretch). `agentscreens::present(renderer, screen, startMs, opening)` takes an `opening` flag for `OPEN_CLEAN`. Firmware host suite not configured tonight (its `add_subdirectory` line is in) |
 | S2 protocol 0.30 (core) | todo | | n/a | n/a | |
 | S3 reader data | todo | | | | |
 | S4 Deck | todo | | | | |
