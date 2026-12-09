@@ -276,7 +276,39 @@ void AgentDetailActivity::layout() {
     GfxCanvas canvas(renderer);
     agentui::indexFocusExcerpt(canvas, geo.text.w, view.excerpt);
   }
+  // What a touch would act on, as laid out now.
+  agentlink::Fnv h;
+  const auto box = [&h](const agentui::Box& b) {
+    h.add(static_cast<uint32_t>(b.x) | static_cast<uint32_t>(b.y) << 16);
+    h.add(static_cast<uint32_t>(b.w) | static_cast<uint32_t>(b.h) << 16);
+  };
+  h.byte(static_cast<uint8_t>(view.leaf));
+  h.byte(view.lost ? 1 : 0);
+  h.add(view.rid);
+  h.add(sid);
+  h.byte(geo.tabCount);
+  for (int i = 0; i < geo.tabCount; ++i) box(geo.tabs[i]);
+  box(geo.pill);
+  box(geo.qpill);
+  box(geo.content);
+  h.byte(view.qIndex);
+  h.add(static_cast<uint32_t>(buttonCount));
+  for (int i = 0; i < buttonCount; ++i) {
+    const Button& b = buttons[i];
+    box(geo.acts[i]);
+    h.byte(static_cast<uint8_t>(b.kind));
+    h.byte(b.a);
+    h.byte(b.b);
+    h.byte(b.off ? 1 : 0);
+    h.add(static_cast<uint32_t>(b.holdMs));
+    h.add(b.rid);
+    h.add(b.rule);
+    h.add(b.label);
+  }
+  boardNow = h.value();
 }
+
+bool AgentDetailActivity::touchLive() const { return boardNow == boardShown && guard.live(millis()); }
 
 void AgentDetailActivity::refresh() {
   RenderLock lock(*this);
@@ -309,6 +341,10 @@ void AgentDetailActivity::repaint() {
   hashScreen();
   shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
+  if (boardNow != boardShown) {
+    boardShown = boardNow;
+    guard.arm();  // the answers moved: no touch on them until this paint is on the panel
+  }
   LOG_INF("ALINK", "focus repaint: leaf %s rid %u acts %u",
           view.leaf == FocusLeaf::Request ? "request" : (view.leaf == FocusLeaf::Trail ? "trail" : "now"),
           static_cast<unsigned>(view.rid), static_cast<unsigned>(view.actCount));
@@ -363,6 +399,8 @@ void AgentDetailActivity::returned() {
   hashScreen();
   shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
+  boardShown = boardNow;
+  guard.arm();
 }
 
 bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) {
@@ -484,6 +522,7 @@ bool AgentDetailActivity::switchRequest(const int step) {
   const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
   if (at >= 0 && next == at) return false;
   const Attention& a = m.attention(next);
+  dropHold();
   rid = a.rid;
   sid = a.sid;
   memset(picks, 0, sizeof(picks));
@@ -518,6 +557,7 @@ bool AgentDetailActivity::switchAgent(const int step) {
   }
   const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
   if (next == at) return false;
+  dropHold();
   sid = m.session(order[next]).sid;
   const Attention* a = m.attentionForSession(sid);
   rid = a ? a->rid : 0;
@@ -527,7 +567,6 @@ bool AgentDetailActivity::switchAgent(const int step) {
   memset(picks, 0, sizeof(picks));
   selected = 0;
   pendingAnswers = false;
-  dropHold();
   detailRequested = false;
   reviewRequested = false;
   reviewGone = false;
@@ -550,6 +589,7 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
   if (to == leaf || (to == FocusLeaf::Request && rid == 0) || (to == FocusLeaf::Trail && !view.trail) || requestOnly) {
     return;
   }
+  dropHold();
   leaf = to;
   selected = 0;
   feedback = nullptr;
@@ -562,7 +602,6 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
   }
   repaint();
 }
-  dropHold();
 
 void AgentDetailActivity::turnLeaf(const int step) {
   // The tabs shown, in their order: step from the one shown, wrapping.
@@ -594,7 +633,6 @@ bool AgentDetailActivity::askGraph(const bool opening) {
 
 void AgentDetailActivity::waitForGraph() {
   const Link* link = agentlinksvc::link();
-  dropHold();
   const bool in = link && link->graphVersion() != graphAskedVer;
   if (!in && static_cast<long>(millis() - graphWaitUntil) < 0) return;
   graphWaitUntil = 0;
@@ -655,6 +693,7 @@ void AgentDetailActivity::loop() {
       if (!switchRequest(1)) finish();
       return;
     }
+    dropHold();
     rid = 0;
     refresh();
     hashScreen();
@@ -698,7 +737,6 @@ void AgentDetailActivity::loop() {
   }
   if (foldUntil && static_cast<long>(millis() - foldUntil) >= 0) {
     refresh();
-    dropHold();
     repaint();  // no answer yet: the armed button goes back
   }
   if (link->version() != scannedVersion) {
@@ -824,11 +862,20 @@ bool AgentDetailActivity::effectShown() const {
 
 bool AgentDetailActivity::stillPressed(const Button& now) const {
   return now.kind == pressed.kind && now.a == pressed.a && now.b == pressed.b && now.holdMs == pressed.holdMs &&
+         now.rid == pressed.rid && now.sid == pressed.sid && now.rule == pressed.rule &&
          strcmp(now.label, pressed.label) == 0;
 }
 
+void AgentDetailActivity::dropHold() {
+  if (!hold.active()) return;
+  LOG_INF("ALINK", "focus: hold dropped (rid %u sid %u changed under it)", static_cast<unsigned>(rid),
+          static_cast<unsigned>(sid));
+  hold.cancel();
+  pressed = Button{};
+}
+
 int AgentDetailActivity::buttonAt(const int x, const int y) const {
-  if (view.lost) return -1;
+  if (view.lost || !touchLive()) return -1;
   for (int i = 0; i < buttonCount; ++i) {
     if (geo.acts[i].contains(x, y)) return buttons[i].off ? -1 : i;
   }
@@ -850,6 +897,15 @@ bool AgentDetailActivity::handleTouch() {
       return true;
     }
     int tx = 0, ty = 0;
+    if (!touchLive()) {
+      // The panel does not show what this touch would act on yet: act on nothing, and when the
+      // layout moved since the last paint, show it.
+      const bool touched = mappedInput.wasScreenTouchPressed(tx, ty);
+      if (mappedInput.wasScreenTapped(tx, ty) || touched) {
+        if (boardNow != boardShown && !foldUntil && !graphWaitUntil && !openWaitUntil) repaint();
+        return true;
+      }
+    }
     if (mappedInput.wasScreenTapped(tx, ty)) {
       int index = -1;
       switch (agentui::hitFocus(geo, view, tx, ty, &index)) {
@@ -867,18 +923,9 @@ bool AgentDetailActivity::handleTouch() {
           return true;
         case FocusHit::Leaf:
           touchedLeaf();
-         now.rid == pressed.rid && now.sid == pressed.sid && now.rule == pressed.rule &&
           return true;
         default:
           break;  // the buttons act through the hold below
-void AgentDetailActivity::dropHold() {
-  if (!hold.active()) return;
-  LOG_INF("ALINK", "focus: hold dropped (rid %u sid %u changed under it)", static_cast<unsigned>(rid),
-          static_cast<unsigned>(sid));
-  hold.cancel();
-  pressed = Button{};
-}
-
       }
     }
   }
@@ -921,6 +968,7 @@ void AgentDetailActivity::dropHold() {
 
 void AgentDetailActivity::render(RenderLock&&) {
   const uint32_t started = millis();
+  const uint32_t seq = guard.drawing();
   renderer.clearScreen();
   GfxCanvas canvas(renderer);
   agentui::drawFocus(canvas, geo, view);
@@ -928,5 +976,6 @@ void AgentDetailActivity::render(RenderLock&&) {
   if (geo.tabCount > 1 && !view.lost) agentscreens::drawSideTabs(renderer);
   agentscreens::present(renderer, "focus", started, !presented);
   presented = true;
+  guard.shown(seq, millis());
 }
 #endif

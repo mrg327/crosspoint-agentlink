@@ -184,6 +184,16 @@ class AgentDetailActivity final : public Activity {
 
   agentui::FocusView view;  // what the render task draws (written under the render lock)
   agentui::FocusLayout geo;
+
+  // What a touch acts on is what the panel shows (audit P0-3): `geo` and the board are rebuilt as
+  // the model changes, before the gate lets them be painted. boardNow hashes what a touch would hit
+  // now (leaf, request, tabs, pill, content box, every act's box and meaning), boardShown what the
+  // last paint asked for. While they differ a touch acts on nothing and paints the screen; after a
+  // paint that changed them, the guard keeps touches off until it is on the panel and settled.
+  uint32_t boardNow = 0;
+  uint32_t boardShown = 0;
+  agentlink::TouchGuard guard;
+  bool touchLive() const;
 };
 
 // PLAN 11.2: an activity object within 6 KB.
