@@ -35,7 +35,7 @@ review bodies and shows a request's full text as before.
 | S3 reader data | done (builds, passes its host tests and the USB end-to-end run) | `b5f68957`, `17ea3940`, `8ddf8895`, `4912cf2e` and the docs commit |
 | S4 Deck | done (builds and passes its host tests) | see PLAN §17 |
 | S5 Review | done (builds and passes its host tests) | see PLAN §17 |
-| S6 Focus: Request | | |
+| S6 Focus: Request | done (builds and passes its host tests) | see PLAN §17 |
 | S7 Focus: Now, Trail | | |
 | S8 Pulse, Desk, wrap-up | | |
 
@@ -106,6 +106,24 @@ old request screen now uses too. Until S6, a tap in the old request screen's tex
 when the request has a review body or its text was cut. From the stretch list: a tap on the rail's
 kind glyph goes to the last page. A new glyph size, `diff28`, for the rail.
 
+**S6.** Focus replaces the request and session screen (the class and its name `AgentDetail` are
+unchanged, and so are its three callers: the banner over a book, the Deck, the keyboard's strip).
+`lib/AgentUi` gained `Focus.h`: the shell (rail with the agent's mark, the seconds left and a "1/3"
+pill; leaf tabs), the Request leaf in five variants (approval, options, question, form, notice) and a
+basic Now leaf, as a view, a layout from Tokens only, a draw, a hit test and two hashes. The content
+box draws the review body's first lines exactly as Review does (`indexReviewText` and
+`drawReviewLine`, which Review now exposes), from a 1 KB excerpt with 18 line spans kept in the view;
+the box holds 15 lines of `Code` without a note and a rule, 10 with both, never fewer than 6 (the
+note, then the context row, give way first). The activity keeps its button board as it was
+(`rebuild()` builds the same buttons with the same holds in the same order; `activate()` sends the
+same commands): what changed is the layout, the drawing and the navigation. New on the board: a
+Review button (eye) on the Request leaf when the request has a review body or a cut text; it sends
+nothing, it opens Review. A form shows one question at a time with a "1/3" pill (a tap: the next
+question; a single pick moves on by itself). From the stretch list: the count pill in the rail (a
+tap opens the next waiting request, of any agent) and a swipe up or down to the next or previous
+agent in the Deck's order. The old helpers only the old screen drew with (`formatAge`,
+`stateGlyph`, `stepGlyph`, `isClaude`, `drawPageDots` in `AgentScreens`) are gone.
+
 ## 3. Not built, and known gaps
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
@@ -138,8 +156,7 @@ kind glyph goes to the last page. A new glyph size, `diff28`, for the rail.
   sessions <n> waiting <n> hero <sid>` for each paint it asks for, then `ALINK ui deck draw=<ms>
   mode=fast|half`.
 
-- S5: Review's request screen is the old one until S6: it opens Review only from a tap in its text
-  box (the Request leaf's content box comes with S6).
+- S5 (done in S6): Review opens from the Request leaf's content box and from its Review button.
 - S5: a refused answer keeps its cross and the daemon's reason until the next page turn (PLAN 5 says
   1.5 s; clearing it would cost a second repaint).
 - S5: an Allow let go before 1 s sends nothing and paints nothing (no "hold" hint on the panel).
@@ -147,6 +164,18 @@ kind glyph goes to the last page. A new glyph size, `diff28`, for the rail.
   rule); the hatched lost state in `Review.h` (`lost`) is drawn only while the link object exists
   but is not linked.
 - S5: there is no side-tab component in the Kit, so Review draws no side tabs (the old reader did).
+- S6: a refused answer keeps its cross and the daemon's reason (in the context row) until the next
+  press, as in Review (PLAN 5 says 1.5 s; clearing it would cost a second repaint).
+- S6: the words "Sent", "Done" and "Hold" are no longer painted: an accepted answer paints nothing,
+  a hold let go early paints nothing (no refresh), a refusal is a cross on its button.
+- S6: on the Now leaf, a request answered on the PC takes the Request tab away and the screen
+  stays; on the Request leaf the next waiting request opens, or the screen closes (as before).
+- S6: a review body and a request's full text share the link's one detail buffer: Focus fetches
+  the review first and the full text only when there is no review (an older daemon, or the fetch
+  failed). Back from Review or the keyboard, it fetches again only what the buffer no longer holds.
+- S6: an option row of a permission that grants (a hold of 1.5 s) looks like any other row.
+- S6: the Now leaf is the basic one (state, age, last three calls, summary, message card, keyboard
+  and on PC); S7 completes it and adds Trail.
 
 ## 4. Sizes
 
@@ -159,6 +188,7 @@ kind glyph goes to the last page. A new glyph size, `diff28`, for the rail.
 | after S3 | 117 716 (+24) | 5 506 614 (+4 104) |
 | after S4 | 117 716 (+0) | 5 528 914 (+22 300) |
 | after S5 | 117 716 (+0) | 5 536 466 (+7 552) |
+| after S6 | 117 716 (+0) | 5 541 058 (+4 592) |
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
@@ -173,6 +203,11 @@ The pictures in [`preview/`](preview/), in the order of a first walk (later stre
 | [deck-request](preview/deck-request.png) | The Deck: a request in the hero (heavy frame, tab), five spines, the dock |
 | [deck-question](preview/deck-question.png), [deck-working](preview/deck-working.png), [deck-done-tall](preview/deck-done-tall.png), [deck-error](preview/deck-error.png), [deck-job](preview/deck-job.png) | The tall hero by state; done-tall's week runs out early (hatched tail, warning) |
 | [deck-12](preview/deck-12.png), [deck-12-p2](preview/deck-12-p2.png), [deck-12-p3](preview/deck-12-p3.png) | Twelve sessions over three pages of spines, the hero stays |
+| [focus-request-diff](preview/focus-request-diff.png) | Focus, the Request leaf: an edit with its note, the diff's first lines with "+19 -2", allow, deny, always with its rule, on PC, review; the "1/3" pill |
+| [focus-request-command](preview/focus-request-command.png), [focus-request-norule](preview/focus-request-norule.png), [focus-request-plan](preview/focus-request-plan.png), [focus-request-loading](preview/focus-request-loading.png) | A cut command (the eye at the foot), a whole one in 15 lines, a plan in the book font, a diff still on its way (path and counts) |
+| [focus-options](preview/focus-options.png), [focus-question](preview/focus-question.png), [focus-form](preview/focus-form.png), [focus-notice](preview/focus-notice.png) | Options as rows; a question with a pick and Send; question 2 of 3 of a form (Send hatched until every question is picked); a notice to dismiss |
+| [focus-now-basic](preview/focus-now-basic.png) | The basic Now leaf: state and age, the last calls, the summary, the message card, keyboard and on PC |
+| [focus-refused](preview/focus-refused.png), [focus-lost](preview/focus-lost.png) | A refused allow (cross and reason); link lost (the struck PC, every button hatched) |
 | [deck-lost](preview/deck-lost.png), [deck-empty](preview/deck-empty.png), [deck-never](preview/deck-never.png), [deck-meta](preview/deck-meta.png) | Link lost (hatched, dashes), no sessions, never linked, privacy meta (glyphs only) |
 | [gauges](preview/gauges.png), [gauges-unknown](preview/gauges-unknown.png) | Gauges, and with a stale reading |
 | [review-diff-1](preview/review-diff-1.png), [review-diff-last](preview/review-diff-last.png) | Review: a diff's first page (path, hunks with line numbers, removed lines struck with a hollow bar, added bold with a solid bar, nine lines left out) and its last page with Allow and Deny |
@@ -330,8 +365,8 @@ tappable boxes, the urgent hash, the dock's trust rule, Gauges).
 ### H5. Review (S5)
 
 Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, the serial console open.
-Review is reached, until S6, from the old request screen (the banner over a book, or the Deck's
-hero): **tap its text box** (`CMD:TAP 0.5 0.3`). Every Review paint logs `ALINK ui review draw=<ms>
+Review is reached from Focus's Request leaf (the banner over a book, or the Deck's hero): **tap
+its content box** (`CMD:TAP 0.5 0.44`) or its Review button (`CMD:TAP 0.734 0.956`). Every Review paint logs `ALINK ui review draw=<ms>
 mode=fast|half` (half once every N paints, N the "Refresh frequency" setting, as on every agent
 screen); the fetch logs `ALINK review rid <rid>: in, <bytes> bytes, <lines> lines, <pages> pages`
 (sizes only). Taps: next page `CMD:TAP 0.8 0.5`, previous `CMD:TAP 0.15 0.5`, back `CMD:TAP 0.081
@@ -370,10 +405,9 @@ a message.
    keyboard (black, when the session takes typing) and on PC. Tap the keyboard: the keyboard opens;
    send a reply and you are back on the book. Back from Review returns to the page without the
    banner.
-7. **Back from a diff.** Repeat 1, then Back from Review without answering: the request screen's
-   text box shows the request's own text (its start), **not** the diff, and it repaints nothing by
-   itself. (Review's body and the request's full text share the link's one detail buffer; the
-   request screen now takes it only when it holds no review body.)
+7. **Back from a diff.** Repeat 1, then Back from Review without answering: the Request leaf's
+   content box shows the diff's first lines again (the review Review fetched is still in the link's
+   one detail buffer, so Focus fetches nothing).
 8. **A cut text read twice.** On a request whose text was cut (step 5), wait until its text box
    shows the whole start without the `…`, then tap it: Review opens with **one** fast refresh and
    no `ALINK review rid` fetch line (it takes the text the request screen already fetched).
@@ -386,6 +420,75 @@ Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --bu
 ctest --test-dir build/aui` (67 tests, 12 of them S5's: every mark, malformed bodies, CRLF, a
 4096-byte diff within 700 spans with the rest counted, indentation and wrapping, page counts with
 and without buttons, boxes and taps of every scene, the hashes).
+
+### H6. Focus: the shell and the Request leaf (S6)
+
+Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, the serial console open. Every
+Focus paint it asks for logs `ALINK focus repaint: leaf request|now rid <rid> acts <n>`, then
+`ALINK ui focus draw=<ms> mode=fast|half` (half once every N paints, N the "Refresh frequency"
+setting, as on every agent screen; budget 35 ms at 240 MHz). An answer logs `ALINK cmd <id> sent:
+kind <k> sid <sid> rid <rid>` with k: 0 allow, 1 always, 2 deny, 3 option, 5 send, 6 dismiss, 7 on
+PC; then `ALINK cmd <id> ok: …` or `ALINK cmd <id> refused: <reason>`. Taps (the X4 Pro's bezel
+taken into account; from `preview/focus-request-diff.png`): back `CMD:TAP 0.081 0.046`, the pill
+`CMD:TAP 0.510 0.046`, the Request tab `CMD:TAP 0.257 0.116`, the Now tab `CMD:TAP 0.743 0.116`, the
+content box `CMD:TAP 0.5 0.44`. With a rule: Deny `CMD:TAP 0.734 0.746`, on PC `CMD:TAP 0.266
+0.956`, Review `CMD:TAP 0.734 0.956`. Without a rule: Deny `CMD:TAP 0.734 0.846`, on PC `CMD:TAP
+0.266 0.956` (or `0.5 0.956` alone). Allow and Always need a finger (holds).
+
+1. **Banner to a held Allow.** Reading a book, let an agent ask to run a short command. The banner
+   comes (the book's own refresh). Tap it: Focus opens on the Request leaf with **one fast
+   refresh**: the rail (back, the project, the agent's mark, the hourglass and the seconds), the
+   tabs (the needs-you mark underlined, the working mark beside it), the run mark and the title, the
+   command in `Code`, the folder and branch, Allow (black) and Deny, on PC. Hold Allow: at 1 s the
+   button turns white with a heavy frame (**one refresh**; the X4 Pro has no motor, so this is the
+   cue). Lift: `ALINK cmd <id> sent: kind 0`, `ALINK cmd <id> ok`, Focus closes with no paint of its
+   own and the page comes back (the book's refresh). Count: banner, leaf, armed, page.
+2. **Let go early.** The same, lift before 1 s (or slide off): no `cmd` line, **no refresh**, the
+   terminal still asks. Hold again to answer.
+3. **Deny and on PC.** Tap Deny: `kind 2`, the request clears and Focus closes (or opens the next
+   request) with no repaint of its own. On another request tap on PC: `kind 7`, the terminal shows
+   the prompt and comes to the front; Focus stays (the request still waits).
+4. **Always.** A request that offers a standing rule shows Always under Allow and Deny: the double
+   check, the rule's exact text (e.g. `Bash(npm run build:*)`) and the folder mark. Hold it 1.5 s
+   (inverts at 1.5 s, one refresh), lift: `kind 1`, `ok`; the rule is now in the settings file the
+   daemon names (`.claude/settings.local.json` of the project for Claude Code); a second identical
+   call no longer asks. A hold of 1 s to 1.5 s sends nothing.
+5. **An edit with its diff and note.** Let an agent edit about 30 lines with a description: the
+   leaf shows the edit mark and title, the spark and the agent's note, and the box the diff's first
+   lines with the path and `+N -M` on the first (compare with `preview/focus-request-diff.png`). The
+   first paint waits up to 0.7 s for the body: on USB **one refresh**; on BLE, if the body is
+   slower, the path and counts first and **one more refresh** when the body is in (at least 3 s
+   after the first, the urgent floor). The eye and the open mark at the box's foot say there is
+   more. Tap the box (or Review): Review opens (H5). Back: the box shows the diff again, no fetch.
+6. **A question, a form, a notice.** An AskUserQuestion with one question: its text in the book
+   font, the options as 72 px rows, Send (hatched until a pick) beside on PC. Tap an option: it
+   inverts (**one refresh**); hold Send 1 s: `kind 5`, `ok`, the agent gets the answer. A form of
+   several questions: the "1/3" pill beside the header; a single pick moves on to the next question
+   (**one refresh** each); the pill (`CMD:TAP 0.894 0.186`) moves on too, wrapping; Send stays
+   hatched until every question has a pick. A notice (a failure the daemon asks you to acknowledge):
+   the failed mark, its text in the box, a wide Dismiss: `kind 6`. Compare with
+   `preview/focus-question.png`, `focus-form.png`, `focus-notice.png`.
+7. **Two agents ask at once.** The pill shows `1/2`. Answer the first: the second opens at once,
+   from the other agent (**one refresh**). A tap on the pill instead goes to the second without
+   answering. A swipe up or down moves to the next or previous agent in the Deck's order.
+8. **Leaves and requestOnly.** With a request open, the side keys or a sideways swipe turn to the
+   Now leaf and back (**one refresh** each; the black side tabs show they turn): Now shows the
+   state, its age, the last calls, the summary, the message card (tap: Review of the message), the
+   keyboard (only while nothing waits) and on PC. Answer the request on the PC while on Now: the
+   Request tab goes (one refresh within 3 s) and the screen stays. From the keyboard's strip
+   (a request blocks typing): Focus opens with **no tabs** and closes when the request goes.
+9. **Link lost.** With the leaf open, stop the daemon (or unplug USB with BLE off): within the
+   link's silence timeout the rail shows the struck PC and every button is hatched (one refresh);
+   taps do nothing but back. Restart the daemon: its welcome drops the reader's requests, so Focus
+   opens the request the daemon sends again, or closes when none comes.
+   (With the USB link object gone altogether, Focus closes, as the old screen did.)
+
+Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
+ctest --test-dir build/aui` (81 tests, 14 of them S6's: every scene and every approval, options,
+question and form board laid out inside the area with buttons of at least 56 px that do not overlap
+and a content box of at least 6 lines; 10 lines with a note and a rule, 15 without; the view from
+the model; the review's fallback; hits; the urgent hash moving for what is urgent and not for the
+countdown or the age).
 
 ## 7. If something looks wrong
 
