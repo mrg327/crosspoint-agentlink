@@ -112,7 +112,7 @@ void indexFocusExcerpt(const Canvas& canvas, const int width, FocusExcerpt& ex) 
 // ---- From the model
 
 void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Detail* detail, const uint8_t privacy,
-                      const uint32_t nowMs, const uint32_t nowUnix, FocusView& out) {
+                      const uint32_t nowMs, const uint32_t nowUnix, FocusView& out, const bool reviewGone) {
   const bool meta = privacy == AL_PRIVACY_META;
   const bool options = a.offers(AL_ACTION_REPLY) && a.optCount > 0;
   out.rid = a.rid;
@@ -156,7 +156,7 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
 
   const bool review = detail && detail->isReview(a.rid);
   const bool reviewIn = review && detail->done && !detail->failed;
-  const bool reviewFailed = review && detail->failed;
+  const bool reviewFailed = (review && detail->failed) || reviewGone;
   const bool text = detail && detail->rid == a.rid && detail->rv == 0;
   const bool textIn = text && detail->done && !detail->failed;
   const size_t held = strlen(a.text);

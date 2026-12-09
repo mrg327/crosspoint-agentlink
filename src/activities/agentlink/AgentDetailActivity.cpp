@@ -2,7 +2,9 @@
 #include "AgentDetailActivity.h"
 
 #include <AgentLink/Link.h>
+#include <Arduino.h>
 #include <GfxRenderer.h>
+#include <HalPowerManager.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -11,36 +13,27 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AgentCanvas.h"
 #include "AgentKeysActivity.h"
 #include "AgentMessageActivity.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
-#include "fontIds.h"
 
 using agentlink::Attention;
 using agentlink::Link;
-using agentscreens::Box;
+using agentui::FocusAct;
+using agentui::FocusHit;
+using agentui::FocusLeaf;
 
 namespace {
-constexpr int BODY_FONT = UI_12_FONT_ID;
-constexpr int MARGIN = 24;
-constexpr int BIG_H = 96;
-constexpr int SMALL_H = 72;
-constexpr int ROW_H = 60;
-constexpr int BUTTON_GAP = 12;
-constexpr int FEEDBACK_H = 28;
-constexpr int STEP_TILE = 96;
-constexpr int SMALL_TILE = 72;  // beside the last message
-constexpr int CARD_H = 300;
-constexpr int CARD_PAD = 18;
-constexpr int MAX_LINES = 400;
-
 const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
   for (size_t i = 0; i < m.sessionCount(); ++i) {
     if (m.session(i).sid == sid) return &m.session(i);
   }
   return nullptr;
 }
+
+agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
 }  // namespace
 
 AgentDetailActivity::AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid,
@@ -58,10 +51,14 @@ void AgentDetailActivity::onEnter() {
     finish();  // answered meanwhile: back to the keyboard
     return;
   }
-  {
-    RenderLock lock;
-    rebuild();
-    layout();
+  // It opens on the Request leaf when the agent has a waiting request, otherwise on Now.
+  leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
+  refresh();
+  // A review body on its way: the first paint waits for it a moment (one refresh instead of two).
+  if (view.hasRequest && view.loading) {
+    openWaitUntil = millis() + OPEN_WAIT_MS;
+    if (openWaitUntil == 0) openWaitUntil = 1;
+    return;
   }
   repaint();
 }
@@ -72,232 +69,213 @@ void AgentDetailActivity::rebuild() {
   scannedVersion = link->version();
   const agentlink::Model& m = link->model();
   const Attention* a = rid ? m.attentionFor(rid) : m.attentionForSession(sid);
-  if (a && rid == 0) rid = a->rid;
+  if (a && rid == 0) {
+    rid = a->rid;
+    leaf = FocusLeaf::Request;  // a request came: its leaf opens
+  }
+  if (requestOnly) leaf = FocusLeaf::Request;
   const agentlink::Session* s = sessionOf(m, sid);
-  repo = s && s->repo[0] ? s->repo : (a && a->title[0] ? a->title : tr(STR_AGENTS));
-  claude = agentscreens::isClaude(s);
+  const agentlink::Detail& d = link->detail();
+  const bool meta = link->privacy() == AL_PRIVACY_META;
 
-  // Fetch the whole text once when the request only carries a preview.
-  if (a && !detailRequested && a->textLen > strlen(a->text) && a->textLen <= agentlink::DETAIL_MAX &&
-      link->privacy() != AL_PRIVACY_META) {
+  // The review body once, when the Request leaf shows a request that has one (and the link does not
+  // hold it already, from Review).
+  if (a && a->rv && leaf == FocusLeaf::Request && !reviewRequested && !meta && !d.isReview(a->rid)) {
+    reviewRequested = true;
+    if (link->fetchReview(a->rid) == 0) reviewGone = true;  // an older daemon: the text instead
+  }
+  if (a && d.isReview(a->rid) && d.failed) reviewGone = true;
+  // Fetch the whole text once when the request only carries a preview (with a review body, only
+  // once the body proved unavailable: the two share the link's one detail buffer).
+  if (a && (a->rv == 0 || reviewGone) && !detailRequested && a->textLen > strlen(a->text) &&
+      a->textLen <= agentlink::DETAIL_MAX && !meta && !(d.rid == a->rid && d.rv == 0)) {
     detailRequested = true;
     link->fetchDetail(a->rid);
   }
 
   buttonCount = 0;
-  const auto add = [this](const Kind kind, const Shape shape, const char* label, const uint16_t hold,
-                          const bool filled = false, const uint8_t ba = 0, const uint8_t bb = 0) {
+  const auto add = [this](const Kind kind, const char* label, const uint16_t hold, const uint8_t ba = 0,
+                          const uint8_t bb = 0) {
     if (buttonCount >= static_cast<int>(MAX_BUTTONS)) return;
     Button& b = buttons[buttonCount++];
     b = Button{};
     b.kind = kind;
-    b.shape = shape;
     b.a = ba;
     b.b = bb;
     b.holdMs = hold;
-    b.filled = filled;
     snprintf(b.label, sizeof(b.label), "%s", label);
   };
 
-  requestIndex = 0;
-  requestCount = static_cast<int>(m.attentionCount());
-  if (a) {
-    for (size_t i = 0; i < m.attentionCount(); ++i) {
-      if (m.attention(i).rid == a->rid) requestIndex = static_cast<int>(i + 1);
-    }
-    title = a->title[0] ? a->title : tr(STR_AGENTS);
-    question = a->questionCount > 0;
-    const agentlink::Detail& d = link->detail();
-    if (question) {
-      body.clear();
-      for (uint8_t q = 0; q < a->questionCount; ++q) {
-        if (!body.empty()) body += "\n";
-        body += a->questions[q].text;
-      }
+  if (a && leaf == FocusLeaf::Request) {
+    if (a->questionCount > 0) {
       for (uint8_t q = 0; q < a->questionCount; ++q) {
         const agentlink::Question& qu = a->questions[q];
-        for (uint8_t o = 0; o < qu.optCount; ++o) {
-          char label[56];
-          snprintf(label, sizeof(label), "%s %s", (picks[q] & (1u << o)) ? "\xE2\x97\x8F" : "\xE2\x97\x8B", qu.opts[o]);
-          add(Kind::Toggle, Shape::Row, label, 0, false, q, o);
-        }
+        for (uint8_t o = 0; o < qu.optCount; ++o) add(Kind::Toggle, qu.opts[o], 0, q, o);
       }
       bool complete = true;
       for (uint8_t q = 0; q < a->questionCount; ++q) complete &= picks[q] != 0;
-      if (complete) add(Kind::Send, Shape::Big, tr(STR_AGENTS_SEND), agentlink::APPROVE_HOLD_MS, true);
+      if (complete) add(Kind::Send, tr(STR_AGENTS_SEND), agentlink::APPROVE_HOLD_MS);
     } else {
-      // The link's detail is this request's text only without rv: with it, it is Review's body.
-      const bool mine = d.rid == a->rid && d.rv == 0;
-      body = mine && d.done && !d.failed ? d.text : a->text;
-      if (mine && !d.done && !d.failed) body += " \xE2\x80\xA6";
-      if (a->hasRule) {
-        body += "\n\n";
-        body += a->rule;
-      }
       const bool options = a->offers(AL_ACTION_REPLY) && a->optCount > 0;
       if (options) {
         for (uint8_t i = 0; i < a->optCount; ++i) {
           const bool grant = (a->grantMask & (1u << i)) != 0;
-          add(Kind::Option, Shape::Row, a->opts[i], grant ? agentlink::GRANT_HOLD_MS : 0, false, i);
+          add(Kind::Option, a->opts[i], grant ? agentlink::GRANT_HOLD_MS : 0, i);
         }
       } else if (a->offers(AL_ACTION_APPROVE)) {
-        add(Kind::Approve, Shape::Big, tr(STR_AGENTS_APPROVE), agentlink::APPROVE_HOLD_MS, true);
+        add(Kind::Approve, tr(STR_AGENTS_APPROVE), agentlink::APPROVE_HOLD_MS);
       }
-      if (!options && a->offers(AL_ACTION_DENY)) add(Kind::Deny, Shape::Big, tr(STR_AGENTS_DENY), 0);
+      if (!options && a->offers(AL_ACTION_DENY)) add(Kind::Deny, tr(STR_AGENTS_DENY), 0);
       if (a->offers(AL_ACTION_APPROVE) && a->hasRule) {
-        add(Kind::Always, Shape::Small, tr(STR_AGENTS_ALWAYS), agentlink::GRANT_HOLD_MS);
+        add(Kind::Always, tr(STR_AGENTS_ALWAYS), agentlink::GRANT_HOLD_MS);
       }
     }
-    if (a->offers(AL_ACTION_ACK)) add(Kind::Dismiss, Shape::Small, tr(STR_AGENTS_DISMISS), 0);
-    if (a->offers(AL_ACTION_FOCUS)) add(Kind::Focus, Shape::Small, tr(STR_AGENTS_OPEN_ON_PC), 0);
+    if (a->offers(AL_ACTION_ACK)) add(Kind::Dismiss, tr(STR_AGENTS_DISMISS), 0);
+    if (a->offers(AL_ACTION_FOCUS)) add(Kind::Focus, tr(STR_AGENTS_OPEN_ON_PC), 0);
+    // Review sends nothing: it opens the request's body or whole text.
+    if (reviewable()) add(Kind::Review, tr(STR_AGENTS_REVIEW), 0);
   } else {
-    rid = 0;
-    title.clear();
-    body.clear();
-    const uint32_t now = link->unixNow();
-    stateGlyph = s ? &agentscreens::stateGlyph(*s, false, true) : &agentglyph::idle44;
-    agentscreens::formatAge(stateAge, sizeof(stateAge), now, s ? s->tst : 0);
-    for (size_t i = 0; i < agentlink::MAX_STEPS; ++i) {
-      steps[i] = s ? s->steps[i] : agentlink::Step::None;
-      agentscreens::formatAge(stepAge[i], sizeof(stepAge[i]), now, s ? s->stepAt[i] : 0);
-    }
+    if (!a) rid = 0;
     const uint32_t newLm = s ? s->lm : 0;
-    if (newLm != lm || (s && preview != s->lp)) cardWidth = 0;  // re-wrap the card
     lm = newLm;
-    preview = s ? s->lp : "";
     // Privacy meta: the daemon says a message exists (ll) but sends no text, and refuses the fetch.
-    cardInert = lm != 0 && preview.empty();
-    if (lm && !cardInert) add(Kind::Message, Shape::Card, "", 0);
-    // Glyphs alone when the two share the row; Open on PC keeps its label when alone.
-    const bool keys = agentscreens::canType(*link, sid);
-    if (keys) add(Kind::Keys, Shape::Big, "", 0, true);
-    add(Kind::Focus, Shape::Big, keys ? "" : tr(STR_AGENTS_OPEN_ON_PC), 0);
+    cardInert = lm != 0 && (!s || s->lp[0] == '\0');
+    if (lm && !cardInert) add(Kind::Message, "", 0);
+    if (agentscreens::canType(*link, sid)) add(Kind::Keys, "", 0);
+    add(Kind::Focus, tr(STR_AGENTS_OPEN_ON_PC), 0);
   }
   if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
-  layoutWidth = 0;  // re-wrap
+
+  // The view: the shell, the leaves and the board as acts, at the same indexes.
+  agentui::FocusView& v = view;
+  v.tabs = !requestOnly;
+  v.lost = link->state() != agentlink::LinkState::Linked;
+  v.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  v.waitCount = static_cast<uint8_t>(std::min<size_t>(m.attentionCount(), 255));
+  v.waitIndex = 0;
+  if (a) {
+    for (size_t i = 0; i < m.attentionCount(); ++i) {
+      if (m.attention(i).rid == a->rid) v.waitIndex = static_cast<uint8_t>(i + 1);
+    }
+  }
+  if (s) {
+    agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, link->unixNow(), link->privacy(), v);
+  } else {
+    // A request whose session the reader does not hold: its title names the screen.
+    const char* name = a && a->title[0] ? a->title : tr(STR_AGENTS);
+    agentlink::copyText(v.name, sizeof(v.name), name, strlen(name));
+    v.look = a ? agentui::Look::NeedsYou : agentui::Look::Idle;
+    v.age[0] = '\0';
+    v.summary[0] = '\0';
+    v.preview[0] = '\0';
+    v.stepCount = 0;
+    v.lm = 0;
+    v.cardInert = false;
+  }
+  if (!v.name[0] && a) agentlink::copyText(v.name, sizeof(v.name), a->title, strlen(a->title));
+  if (a) {
+    agentui::focusRequestFrom(*a, s, &d, link->privacy(), millis(), link->unixNow(), v, reviewGone);
+  } else {
+    v.hasRequest = false;
+    v.rid = 0;
+    v.leftS = 0;
+  }
+  v.leaf = a ? leaf : FocusLeaf::Now;
+  v.actCount = static_cast<uint8_t>(buttonCount);
+  for (int i = 0; i < buttonCount; ++i) {
+    const Button& b = buttons[i];
+    agentui::FocusActView& out = v.acts[i];
+    out = agentui::FocusActView{};
+    out.a = b.a;
+    out.b = b.b;
+    switch (b.kind) {
+      case Kind::Approve:
+        out.act = FocusAct::Allow;
+        break;
+      case Kind::Always:
+        out.act = FocusAct::Always;
+        break;
+      case Kind::Deny:
+        out.act = FocusAct::Deny;
+        break;
+      case Kind::Option:
+        out.act = FocusAct::Option;
+        break;
+      case Kind::Toggle:
+        out.act = FocusAct::Toggle;
+        out.picked = b.a < agentlink::MAX_QUESTIONS && (picks[b.a] & (1u << b.b)) != 0;
+        break;
+      case Kind::Send:
+        out.act = FocusAct::Send;
+        break;
+      case Kind::Dismiss:
+        out.act = FocusAct::Dismiss;
+        break;
+      case Kind::Focus:
+        out.act = FocusAct::OnPc;
+        break;
+      case Kind::Keys:
+        out.act = FocusAct::Keys;
+        break;
+      case Kind::Message:
+        out.act = FocusAct::Message;
+        break;
+      case Kind::Review:
+        out.act = FocusAct::Review;
+        break;
+    }
+    if (b.kind == Kind::Option || b.kind == Kind::Toggle) {
+      agentlink::copyText(out.label, sizeof(out.label), b.label, strlen(b.label));
+    }
+  }
+  v.selected = mappedInput.hasTouch() ? -1 : static_cast<int8_t>(selected);
+  v.armed = hold.armed() && selected < buttonCount ? static_cast<int8_t>(selected) : -1;
+  const bool refused = feedback == tr(STR_AGENTS_REFUSED) && feedbackAct >= 0 && feedbackAct < buttonCount;
+  v.refused = refused ? static_cast<int8_t>(feedbackAct) : -1;
+  agentlink::copyText(v.reason, sizeof(v.reason), refused ? feedbackMsg : "", refused ? strlen(feedbackMsg) : 0);
 }
 
-// Places the buttons from the bottom up (rows, then the big pair, then the small ones) and the
-// text box between the title and them; wraps the text.
+// Lays out the view and indexes its content box with the panel's metrics.
 void AgentDetailActivity::layout() {
-  const Box area = agentscreens::screenArea(renderer);
-  const int left = area.x + 16;
-  const int width = area.w - 32;
-  const int half = (width - BUTTON_GAP) / 2;
+  const agentscreens::Box a = agentscreens::screenArea(renderer);
+  agentui::layoutFocus(agentui::Box{a.x, a.y, a.w, a.h}, view, geo);
+  if (!geo.text.empty()) {
+    GfxCanvas canvas(renderer);
+    agentui::indexFocusExcerpt(canvas, geo.text.w, view.excerpt);
+  }
+}
 
-  // Group the buttons into lines: rows alone, big and small two to a line.
-  struct Line {
-    int first;
-    int count;
-    int h;
-  };
-  Line linesOut[MAX_BUTTONS];
-  int nLines = 0;
-  for (int i = 0; i < buttonCount;) {
-    const Shape shape = buttons[i].shape;
-    if (shape == Shape::Card) {  // placed below, under the steps
-      ++i;
-      continue;
-    }
-    int count = 1;
-    if (shape != Shape::Row && i + 1 < buttonCount && buttons[i + 1].shape == shape) count = 2;
-    const int h = shape == Shape::Big ? BIG_H : shape == Shape::Small ? SMALL_H : ROW_H;
-    linesOut[nLines++] = Line{i, count, h};
-    i += count;
-  }
-  int y = area.y + area.h - 20;
-  for (int l = nLines - 1; l >= 0; --l) {
-    y -= linesOut[l].h;
-    for (int k = 0; k < linesOut[l].count; ++k) {
-      Button& b = buttons[linesOut[l].first + k];
-      const int w = linesOut[l].count == 2 ? half : width;
-      b.box = Box{left + k * (half + BUTTON_GAP), y, w, linesOut[l].h};
-    }
-    y -= BUTTON_GAP;
-  }
-  const int buttonsTop = y + BUTTON_GAP;
-
-  if (rid == 0) {
-    // The message card: under the state row (glyph, steps and their ages), above the buttons.
-    if (lm == 0) return;
-    const int top = area.y + agentscreens::HEADER_H + 24 + SMALL_TILE + 6 + renderer.getLineHeight(UI_10_FONT_ID) + 16;
-    const int h = std::min(CARD_H, buttonsTop - 20 - top);
-    cardBox = Box{left, top, width, std::max(h, 80)};
-    for (int i = 0; i < buttonCount; ++i) {
-      if (buttons[i].shape == Shape::Card) buttons[i].box = cardBox;
-    }
-    const int wrapW = cardBox.w - 2 * CARD_PAD;
-    if (wrapW == cardWidth) return;
-    cardWidth = wrapW;
-    const int textTop = cardBox.y + CARD_PAD + 30 + 12;
-    const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
-    const int maxLines = std::max(1, (cardBox.y + cardBox.h - 14 - textTop) / lineH);
-    // The preview is one paragraph; the last line that fits ends in an ellipsis.
-    cardLines = agentscreens::wrapLines(renderer, agentscreens::BODY_FONT_ID, preview, wrapW, maxLines);
-    return;
-  }
-  const int top = area.y + agentscreens::HEADER_H + 22 + 34 + 16;
-  const int bottom = std::max(top + 80, buttonsTop - 16 - FEEDBACK_H);
-  textBox = Box{area.x + MARGIN, top, area.w - 2 * MARGIN, bottom - top};
-  const int lineH = renderer.getLineHeight(BODY_FONT);
-  linesPerPage = std::max(1, (textBox.h - 28) / lineH);
-  const int wrapW = textBox.w - 32;
-  if (wrapW == layoutWidth) return;
-  layoutWidth = wrapW;
-  lines = agentscreens::wrapLines(renderer, BODY_FONT, body, wrapW, MAX_LINES);
-  const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
-  page = std::min(page, pages - 1);
+void AgentDetailActivity::refresh() {
+  RenderLock lock(*this);
+  rebuild();
+  layout();
 }
 
 void AgentDetailActivity::hashScreen() {
-  // Urgent: the request (its title, text and answers) and the reply to a command.
-  agentlink::Fnv urgent;
-  urgent.add(rid);
-  urgent.add(static_cast<uint32_t>(requestCount));
-  urgent.add(feedback);
-  urgent.add(feedbackMsg);
-  for (int i = 0; i < buttonCount; ++i) {
-    urgent.byte(static_cast<uint8_t>(buttons[i].kind));
-    urgent.add(buttons[i].label);
-  }
-  // A message arriving or going moves the buttons and adds the card: what taps act on.
-  urgent.add(lm);
-  urgent.byte(cardInert ? 1 : 0);
-  if (rid) {
-    urgent.add(title.c_str());
-    urgent.add(body.c_str());
-  }
-  agentlink::Fnv all;
-  all.add(urgent.value());
-  all.add(repo.c_str());
-  all.add(stateAge);
-  const uintptr_t glyphId = reinterpret_cast<uintptr_t>(stateGlyph);
-  all.add(&glyphId, sizeof(glyphId));
-  all.add(steps, sizeof(steps));
-  for (const auto& age : stepAge) all.add(age);
-  all.add(preview.c_str());
-  all.add(static_cast<uint32_t>(selected));
-  all.add(static_cast<uint32_t>(page));
-  all.byte(hold.armed() ? 1 : 0);
-  wantUrgent = urgent.value();
-  wantAll = all.value();
+  wantUrgent = agentui::urgentHash(view);
+  wantAll = agentui::allHash(view);
 }
 
-// A command just went out: hold the repaint briefly so its result folds into it. Nothing sent
-// (refused locally, or let go too early) repaints at once.
+// A command just went out: hold the repaint briefly so its result folds into it. Nothing sent, and
+// nothing changed (a tap let go too early), paints nothing.
 void AgentDetailActivity::repaintAfterActivate() {
   if (pendingCmd) {
     foldUntil = millis() + CMD_FOLD_MS;
     if (foldUntil == 0) foldUntil = 1;
     return;
   }
+  hashScreen();
+  if (wantAll == shownAll) return;
   repaint();
 }
 
 void AgentDetailActivity::repaint() {
   foldUntil = 0;
   hashScreen();
+  shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
+  LOG_INF("ALINK", "focus repaint: leaf %s rid %u acts %u", view.leaf == FocusLeaf::Request ? "request" : "now",
+          static_cast<unsigned>(view.rid), static_cast<unsigned>(view.actCount));
   requestUpdate();
 }
 
@@ -320,7 +298,7 @@ bool AgentDetailActivity::reviewable() const {
 void AgentDetailActivity::openReview() {
   const Link* link = agentlinksvc::link();
   const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
-  if (!a) return;
+  if (!a || a->questionCount > 0) return;
   auto screen = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, a->sid, a->rid);
   if (!screen) {
     LOG_ERR("ALINK", "OOM: review screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
@@ -339,15 +317,15 @@ void AgentDetailActivity::openKeys() {
 }
 
 void AgentDetailActivity::returned() {
-  // The activity manager repaints this screen now; mark what it will show.
+  // The activity manager repaints this screen now; mark what it will show. The screen opened may
+  // have fetched into the link's one detail buffer: fetch ours again when it is gone.
   feedback = nullptr;
   feedbackMsg[0] = '\0';
-  {
-    RenderLock lock(*this);
-    rebuild();
-    layout();
-  }
+  reviewRequested = false;
+  detailRequested = false;
+  refresh();
   hashScreen();
+  shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
 }
 
@@ -362,8 +340,12 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     openKeys();
     return true;
   }
+  if (button.kind == Kind::Review) {
+    openReview();
+    return true;
+  }
   if (button.holdMs && heldMs < button.holdMs) {
-    // Let go too early: nothing is sent; say the answer needs a hold.
+    // Let go too early: nothing is sent.
     feedback = tr(STR_AGENTS_HOLD);
     feedbackMsg[0] = '\0';
     return false;
@@ -406,6 +388,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       break;
     case Kind::Keys:
     case Kind::Message:
+    case Kind::Review:
       break;  // opened above
   }
   pendingCmd = id;
@@ -433,13 +416,83 @@ bool AgentDetailActivity::switchRequest(const int step) {
   rid = a.rid;
   sid = a.sid;
   memset(picks, 0, sizeof(picks));
-  page = 0;
   selected = 0;
+  pendingAnswers = false;
   detailRequested = false;
+  reviewRequested = false;
+  reviewGone = false;
+  feedback = nullptr;
+  feedbackMsg[0] = '\0';
+  leaf = FocusLeaf::Request;
+  {
+    RenderLock lock(*this);
+    view.qIndex = 0;
+    rebuild();
+    layout();
+  }
+  repaint();
+  return true;
+}
+
+bool AgentDetailActivity::switchAgent(const int step) {
+  const Link* link = agentlinksvc::link();
+  if (!link || requestOnly) return false;
+  const agentlink::Model& m = link->model();
+  uint8_t order[agentlink::MAX_SESSIONS];
+  const int n = static_cast<int>(m.ordered(order, agentlink::MAX_SESSIONS));
+  if (n < 2) return false;
+  int at = -1;
+  for (int i = 0; i < n; ++i) {
+    if (m.session(order[i]).sid == sid) at = i;
+  }
+  const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
+  if (next == at) return false;
+  sid = m.session(order[next]).sid;
+  const Attention* a = m.attentionForSession(sid);
+  rid = a ? a->rid : 0;
+  leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
+  memset(picks, 0, sizeof(picks));
+  selected = 0;
+  pendingAnswers = false;
+  detailRequested = false;
+  reviewRequested = false;
+  reviewGone = false;
   feedback = nullptr;
   feedbackMsg[0] = '\0';
   {
     RenderLock lock(*this);
+    view.qIndex = 0;
+    rebuild();
+    layout();
+  }
+  repaint();
+  return true;
+}
+
+void AgentDetailActivity::showLeaf(const FocusLeaf to) {
+  if (to == leaf || (to == FocusLeaf::Request && rid == 0) || requestOnly) return;
+  leaf = to;
+  selected = 0;
+  feedback = nullptr;
+  feedbackMsg[0] = '\0';
+  refresh();
+  repaint();
+}
+
+void AgentDetailActivity::turnLeaf(const int step) {
+  // Two leaves today (Request and Now): either step turns to the other one.
+  (void)step;
+  if (rid == 0) return;
+  showLeaf(leaf == FocusLeaf::Request ? FocusLeaf::Now : FocusLeaf::Request);
+}
+
+bool AgentDetailActivity::nextQuestion(const bool wrap) {
+  if (view.qCount < 2) return false;
+  const int next = view.qIndex + 1;
+  if (next >= view.qCount && !wrap) return false;
+  {
+    RenderLock lock(*this);
+    view.qIndex = static_cast<uint8_t>(next % view.qCount);
     rebuild();
     layout();
   }
@@ -457,11 +510,17 @@ void AgentDetailActivity::loop() {
     finish();
     return;
   }
-  // The request was answered here or on the PC, or it expired: the next one, or back.
+  // The request was answered here or on the PC, or it expired: the next one, or back. On the Now
+  // leaf the agent stays in view and its Request tab goes.
   if (rid && !link->model().attentionFor(rid)) {
     pendingCmd = 0;
-    if (!switchRequest(1)) finish();
-    return;
+    if (leaf == FocusLeaf::Request || pendingAnswers) {
+      if (!switchRequest(1)) finish();
+      return;
+    }
+    rid = 0;
+    refresh();
+    hashScreen();
   }
   const agentlink::CmdOutcome& out = link->lastOutcome();
   if (pendingCmd && out.id == pendingCmd) {
@@ -479,88 +538,84 @@ void AgentDetailActivity::loop() {
       foldUntil = millis() + ANSWER_CLEAR_MS;
       if (foldUntil == 0) foldUntil = 1;
     } else if (foldUntil) {
-      {
-        RenderLock lock(*this);
-        rebuild();
-        layout();
-      }
+      refresh();
       repaint();  // the held repaint, now showing how the command ended
     }
   }
   if (foldUntil && static_cast<long>(millis() - foldUntil) >= 0) {
-    {
-      RenderLock lock(*this);
-      rebuild();
-      layout();
-    }
-    repaint();  // no answer yet: show "Sent"
+    refresh();
+    repaint();  // no answer yet: the armed button goes back
   }
   if (link->version() != scannedVersion) {
-    {
-      RenderLock lock(*this);
-      rebuild();
-      layout();
-    }
+    refresh();
     hashScreen();
+  }
+  if (openWaitUntil) {
+    // The first paint: once the review body is in, or after OPEN_WAIT_MS with the path and counts.
+    if (view.loading && static_cast<long>(millis() - openWaitUntil) < 0) return;
+    openWaitUntil = 0;
+    repaint();
   }
   // While a command's result or the request's clear is awaited, its repaint is held (foldUntil).
   if (!foldUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
 
-  if (!hold.active() && agentscreens::wentBack(mappedInput, backBox)) {
+  if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.rail.back))) {
     finish();
     return;
   }
 
   if (handleTouch()) return;
 
-  const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
+  const Button* button = selected < buttonCount && !view.lost ? &buttons[selected] : nullptr;
   const AgentHold::Event key = hold.pollKey(mappedInput, button ? selected : -1, button ? button->holdMs : 0, millis());
+  if (key == AgentHold::Event::Down) {
+    feedback = nullptr;  // a refusal shows until the next press
+    return;
+  }
   if (key == AgentHold::Event::Armed) {
     // A buzz says let go to send; without one the button inverts (one repaint).
-    if (!AgentHold::armedCue()) repaint();
+    if (!AgentHold::armedCue()) {
+      refresh();
+      repaint();
+    }
     return;
   }
   if (key == AgentHold::Event::Up) {
+    const int acted = selected;
     if (button && activate(*button, hold.heldMs())) return;
-    {
-      RenderLock lock(*this);
-      rebuild();
-      layout();
-    }
+    feedbackAct = acted;
+    refresh();
     repaintAfterActivate();
     return;
   }
   if (hold.active()) return;  // no navigation mid-hold
 
-  // Side keys: the previous / next waiting request; with one, they page its text.
+  // Side keys: the previous / next leaf.
   const bool next = mappedInput.wasReleased(MappedInputManager::Button::Down);
   const bool prev = mappedInput.wasReleased(MappedInputManager::Button::Up);
   if (next || prev) {
-    if (rid && requestCount > 1) {
-      switchRequest(next ? 1 : -1);
-      return;
-    }
-    const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
-    const int to = std::clamp(page + (next ? 1 : -1), 0, pages - 1);
-    if (to != page) {
-      page = to;
-      repaint();
-    }
+    turnLeaf(next ? 1 : -1);
     return;
   }
-  // Front buttons (button boards): move between the answers.
-  if (mappedInput.wasReleased(MappedInputManager::Button::Right) && buttonCount > 0) {
-    selected = (selected + 1) % buttonCount;
-    repaint();
-  } else if (mappedInput.wasReleased(MappedInputManager::Button::Left) && buttonCount > 0) {
-    selected = (selected + buttonCount - 1) % buttonCount;
+  // Front buttons (button boards): move between the answers shown.
+  const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
+  const bool left = mappedInput.wasReleased(MappedInputManager::Button::Left);
+  if ((right || left) && buttonCount > 0) {
+    int to = selected;
+    for (int k = 0; k < buttonCount; ++k) {
+      to = (to + (right ? 1 : buttonCount - 1)) % buttonCount;
+      if (!geo.acts[to].empty()) break;
+    }
+    selected = to;
+    refresh();
     repaint();
   }
 }
 
 int AgentDetailActivity::buttonAt(const int x, const int y) const {
+  if (view.lost) return -1;
   for (int i = 0; i < buttonCount; ++i) {
-    if (buttons[i].box.contains(x, y)) return i;
+    if (geo.acts[i].contains(x, y)) return i;
   }
   return -1;
 }
@@ -569,24 +624,35 @@ int AgentDetailActivity::buttonAt(const int x, const int y) const {
 bool AgentDetailActivity::handleTouch() {
   if (!mappedInput.hasTouch() || hold.byConfirm()) return false;
   if (!hold.active()) {
-    // A swipe up/down in the text box pages it.
-    int sx = 0, sy = 0;
-    const auto swipe = mappedInput.wasSwipe(&sx, &sy);
-    if (rid && (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) &&
-        textBox.contains(sx, sy)) {
-      const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
-      const int to = std::clamp(page + (swipe == MappedInputManager::SwipeDir::Up ? 1 : -1), 0, pages - 1);
-      if (to != page) {
-        page = to;
-        repaint();
-      }
+    // A sideways swipe turns the leaf; up or down, the agent.
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) {
+      turnLeaf(swipe == MappedInputManager::SwipeDir::Left ? 1 : -1);
       return true;
     }
-    // A tap in the text box opens Review when there is more to read than the box shows.
-    int tx = 0, ty = 0;
-    if (rid && mappedInput.wasScreenTapped(tx, ty) && textBox.contains(tx, ty) && reviewable()) {
-      openReview();
+    if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+      if (!view.lost) switchAgent(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
       return true;
+    }
+    int tx = 0, ty = 0;
+    if (mappedInput.wasScreenTapped(tx, ty)) {
+      int index = -1;
+      switch (agentui::hitFocus(geo, view, tx, ty, &index)) {
+        case FocusHit::Tab:
+          if (index >= 0 && index < geo.tabCount) showLeaf(geo.tabLeaf[index]);
+          return true;
+        case FocusHit::Pill:
+          switchRequest(1);
+          return true;
+        case FocusHit::QuestionPill:
+          nextQuestion(true);
+          return true;
+        case FocusHit::Content:
+          openReview();
+          return true;
+        default:
+          break;  // the buttons act through the hold below
+      }
     }
   }
   const AgentHold::Event ev = hold.pollTouch(
@@ -597,20 +663,28 @@ bool AgentDetailActivity::handleTouch() {
       return hold.active();
     case AgentHold::Event::Down:
       selected = hold.target();  // no repaint yet: a tap repaints once, when it acts
+      feedback = nullptr;        // a refusal shows until the next press
       return true;
     case AgentHold::Event::Armed:
       // Held long enough: a buzz says let go to send, saving the panel a refresh; without one the
       // button inverts instead (one repaint).
-      if (!AgentHold::armedCue()) repaint();
+      if (!AgentHold::armedCue()) {
+        refresh();
+        repaint();
+      }
       return true;
     case AgentHold::Event::Up: {
       // A finger that slid off the button (or swiped) sends nothing.
       const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
+      const Button pressed = button ? *button : Button{};
       if (button && hold.onTarget() && activate(*button, hold.heldMs())) return true;
-      {
-        RenderLock lock(*this);
-        rebuild();
-        layout();
+      feedbackAct = selected;
+      refresh();
+      // A pick in a form moves on to the next question.
+      if (button && hold.onTarget() && pressed.kind == Kind::Toggle) {
+        const Link* link = agentlinksvc::link();
+        const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
+        if (a && pressed.a < a->questionCount && !a->questions[pressed.a].multi && nextQuestion(false)) return true;
       }
       repaintAfterActivate();
       return true;
@@ -620,192 +694,13 @@ bool AgentDetailActivity::handleTouch() {
 }
 
 void AgentDetailActivity::render(RenderLock&&) {
-  layout();  // orientation may have changed
-  const Box area = agentscreens::screenArea(renderer);
+  const uint32_t started = millis();
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, repo.c_str(), claude ? &agentglyph::spark28 : nullptr);
-
-  if (rid) {
-    // What is asked: the kind glyph and the title, "1 / 2" when more wait.
-    const int ky = area.y + agentscreens::HEADER_H + 22;
-    agentscreens::drawGlyph(renderer, question ? agentglyph::question34 : agentglyph::run34, area.x + MARGIN, ky);
-    int titleRight = area.x + area.w - MARGIN;
-    if (requestCount > 1 && requestIndex > 0) {
-      char chip[12];
-      snprintf(chip, sizeof(chip), "%d / %d", requestIndex, requestCount);
-      const int cw = renderer.getTextWidth(UI_10_FONT_ID, chip) + 20;
-      const int ch = renderer.getLineHeight(UI_10_FONT_ID) + 10;
-      const int cx = titleRight - cw;
-      renderer.drawRoundedRect(cx, ky + (34 - ch) / 2, cw, ch, 2, ch / 2, true);
-      renderer.drawText(UI_10_FONT_ID, cx + 10, ky + (34 - ch) / 2 + 5, chip);
-      titleRight = cx - 10;
-    }
-    const int tx = area.x + MARGIN + 34 + 12;
-    const int th = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-    const std::string t =
-        renderer.truncatedText(NOTOSANS_18_FONT_ID, title.c_str(), titleRight - tx, EpdFontFamily::BOLD);
-    renderer.drawText(NOTOSANS_18_FONT_ID, tx, ky + (34 - th) / 2, t.c_str(), true, EpdFontFamily::BOLD);
-
-    // The text, paged in its box.
-    renderer.drawRoundedRect(textBox.x, textBox.y, textBox.w, textBox.h, 2, 8, true);
-    const int lineH = renderer.getLineHeight(BODY_FONT);
-    int y = textBox.y + 14;
-    const int first = page * linesPerPage;
-    for (int i = first; i < first + linesPerPage && i < static_cast<int>(lines.size()); ++i) {
-      renderer.drawText(BODY_FONT, textBox.x + 16, y, lines[i].c_str());
-      y += lineH;
-    }
-    const int pages = std::max(1, (static_cast<int>(lines.size()) + linesPerPage - 1) / linesPerPage);
-    if (pages > 1) {
-      char pageText[16];
-      snprintf(pageText, sizeof(pageText), "%d/%d", page + 1, pages);
-      const int w = renderer.getTextWidth(SMALL_FONT_ID, pageText);
-      renderer.drawText(SMALL_FONT_ID, textBox.x + textBox.w - w - 10,
-                        textBox.y + textBox.h - renderer.getLineHeight(SMALL_FONT_ID) - 6, pageText);
-    }
-  } else if (lm) {
-    // Frame 9: the state and its age, the steps as one row of small tiles on the right, then the
-    // message card.
-    const int sy = area.y + agentscreens::HEADER_H + 24;
-    const int gy = sy + (SMALL_TILE - 44) / 2;
-    if (stateGlyph) agentscreens::drawGlyph(renderer, *stateGlyph, area.x + MARGIN, gy);
-    const int ah = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-    renderer.drawText(NOTOSANS_18_FONT_ID, area.x + MARGIN + 44 + 14, gy + (44 - ah) / 2, stateAge, true,
-                      EpdFontFamily::BOLD);
-    constexpr int tileGap = 14;
-    const int right = area.x + area.w - MARGIN;
-    for (size_t i = 0; i < agentlink::MAX_STEPS; ++i) {
-      if (steps[i] == agentlink::Step::None) break;
-      const int x = right - static_cast<int>(agentlink::MAX_STEPS - i) * SMALL_TILE -
-                    static_cast<int>(agentlink::MAX_STEPS - 1 - i) * tileGap;
-      const bool newest = i == 0;
-      if (newest) {
-        renderer.fillRoundedRect(x, sy, SMALL_TILE, SMALL_TILE, 10, Color::Black);
-      } else {
-        renderer.drawRoundedRect(x, sy, SMALL_TILE, SMALL_TILE, 2, 10, true);
-      }
-      agentscreens::drawGlyph(renderer, agentscreens::stepGlyph(steps[i], true), x + (SMALL_TILE - 36) / 2,
-                              sy + (SMALL_TILE - 36) / 2, !newest);
-      const int w = renderer.getTextWidth(UI_10_FONT_ID, stepAge[i]);
-      renderer.drawText(UI_10_FONT_ID, x + (SMALL_TILE - w) / 2, sy + SMALL_TILE + 6, stepAge[i]);
-    }
-    // The card: the bubble and a chevron, then the start of the message (no page count: the
-    // reader's pages are known only once the text is fetched). Under privacy meta only the bubble:
-    // there is no text to show or fetch.
-    const Box& c = cardBox;
-    renderer.drawRoundedRect(c.x, c.y, c.w, c.h, 3, 12, true);
-    agentscreens::drawGlyph(renderer, agentglyph::bubble30, c.x + CARD_PAD, c.y + CARD_PAD);
-    if (!cardInert) {
-      agentscreens::drawGlyph(renderer, agentglyph::next24, c.x + c.w - CARD_PAD - 24, c.y + CARD_PAD + 3);
-      const int lineH = renderer.getLineHeight(agentscreens::BODY_FONT_ID);
-      int y = c.y + CARD_PAD + 30 + 12;
-      for (const auto& line : cardLines) {
-        renderer.drawText(agentscreens::BODY_FONT_ID, c.x + CARD_PAD, y, line.c_str());
-        y += lineH;
-      }
-    }
-    if (!mappedInput.hasTouch() && selected < buttonCount && buttons[selected].shape == Shape::Card) {
-      renderer.drawRoundedRect(c.x + 6, c.y + 6, c.w - 12, c.h - 12, 2, 8, true);
-    }
-  } else {
-    // The state and how long since it changed.
-    const int sy = area.y + agentscreens::HEADER_H + 28;
-    if (stateGlyph) agentscreens::drawGlyph(renderer, *stateGlyph, area.x + MARGIN, sy);
-    const int ah = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-    renderer.drawText(NOTOSANS_18_FONT_ID, area.x + MARGIN + 44 + 14, sy + (44 - ah) / 2, stateAge, true,
-                      EpdFontFamily::BOLD);
-    // The last three steps, newest first and black.
-    const int dy = sy + 44 + 24;
-    renderer.fillRect(area.x + MARGIN, dy, area.w - 2 * MARGIN, 2, true);
-    const int ty = dy + 22;
-    const int span = area.w - 2 * MARGIN - STEP_TILE;
-    const int ageH = renderer.getLineHeight(UI_10_FONT_ID);
-    for (size_t i = 0; i < agentlink::MAX_STEPS; ++i) {
-      if (steps[i] == agentlink::Step::None) break;
-      const int x = area.x + MARGIN + span * static_cast<int>(i) / static_cast<int>(agentlink::MAX_STEPS - 1);
-      const bool newest = i == 0;
-      if (newest) {
-        renderer.fillRoundedRect(x, ty, STEP_TILE, STEP_TILE, 12, Color::Black);
-      } else {
-        renderer.drawRoundedRect(x, ty, STEP_TILE, STEP_TILE, 2, 12, true);
-      }
-      agentscreens::drawGlyph(renderer, agentscreens::stepGlyph(steps[i]), x + (STEP_TILE - 48) / 2,
-                              ty + (STEP_TILE - 48) / 2, !newest);
-      const int w = renderer.getTextWidth(UI_10_FONT_ID, stepAge[i]);
-      renderer.drawText(UI_10_FONT_ID, x + (STEP_TILE - w) / 2, ty + STEP_TILE + 8, stepAge[i]);
-    }
-    (void)ageH;
-  }
-
-  // How the last answer went, just above the buttons.
-  if (feedback && buttonCount > 0) {
-    char text[80];
-    snprintf(text, sizeof(text), "%s%s%s", feedback, feedbackMsg[0] ? ": " : "", feedbackMsg);
-    const Button& first = buttons[0].shape == Shape::Card && buttonCount > 1 ? buttons[1] : buttons[0];
-    const int fy = first.box.y - 12 - renderer.getLineHeight(UI_10_FONT_ID);
-    renderer.drawCenteredText(UI_10_FONT_ID, fy, text);
-  }
-
-  const bool showSelection = !mappedInput.hasTouch();
-  for (int i = 0; i < buttonCount; ++i) {
-    const Button& b = buttons[i];
-    if (b.shape == Shape::Card) continue;  // drawn above
-    const Box& r = b.box;
-    const bool inverted = hold.armed() && i == selected;
-    const bool black = b.filled != inverted;
-    const int border = b.shape == Shape::Big ? 3 : 2;
-    if (black) {
-      renderer.fillRoundedRect(r.x, r.y, r.w, r.h, 12, Color::Black);
-    } else {
-      renderer.drawRoundedRect(r.x, r.y, r.w, r.h, border, 12, true);
-    }
-    if (showSelection && i == selected) renderer.drawRoundedRect(r.x + 6, r.y + 6, r.w - 12, r.h - 12, 2, 8, !black);
-    const agentglyph::Glyph* g = nullptr;
-    switch (b.kind) {
-      case Kind::Approve:
-      case Kind::Send:
-        g = &agentglyph::check36;
-        break;
-      case Kind::Deny:
-        g = &agentglyph::cross36;
-        break;
-      case Kind::Always:
-        g = &agentglyph::always28;
-        break;
-      case Kind::Focus:
-        g = b.shape == Shape::Big ? &agentglyph::monitor34 : &agentglyph::monitor28;
-        break;
-      case Kind::Keys:
-        g = &agentglyph::keyboard44;
-        break;
-      default:
-        break;
-    }
-    const int lh = renderer.getLineHeight(UI_12_FONT_ID);
-    if (g && b.label[0] == '\0') {
-      // A glyph alone.
-      agentscreens::drawGlyph(renderer, *g, r.x + (r.w - g->size) / 2, r.y + (r.h - g->size) / 2, !black);
-    } else if (b.shape == Shape::Big && g && rid) {
-      // Glyph over a small label.
-      const int lw = renderer.getTextWidth(UI_12_FONT_ID, b.label, EpdFontFamily::BOLD);
-      const int top = r.y + (r.h - (g->size + 6 + lh)) / 2;
-      agentscreens::drawGlyph(renderer, *g, r.x + (r.w - g->size) / 2, top, !black);
-      renderer.drawText(UI_12_FONT_ID, r.x + (r.w - lw) / 2, top + g->size + 6, b.label, !black, EpdFontFamily::BOLD);
-    } else if (g) {
-      // Glyph beside the label.
-      const int lw = renderer.getTextWidth(UI_12_FONT_ID, b.label, EpdFontFamily::BOLD);
-      const int x = r.x + (r.w - (g->size + 12 + lw)) / 2;
-      agentscreens::drawGlyph(renderer, *g, x, r.y + (r.h - g->size) / 2, !black);
-      renderer.drawText(UI_12_FONT_ID, x + g->size + 12, r.y + (r.h - lh) / 2, b.label, !black, EpdFontFamily::BOLD);
-    } else {
-      const std::string label = renderer.truncatedText(UI_12_FONT_ID, b.label, r.w - 32);
-      const int x =
-          b.shape == Shape::Row ? r.x + 16 : r.x + (r.w - renderer.getTextWidth(UI_12_FONT_ID, label.c_str())) / 2;
-      renderer.drawText(UI_12_FONT_ID, x, r.y + (r.h - lh) / 2, label.c_str(), !black);
-    }
-  }
-
-  if (rid && requestCount > 1) agentscreens::drawSideTabs(renderer);
-  renderer.displayBuffer(agentscreens::nextRefresh(paintsUntilHalf));
+  GfxCanvas canvas(renderer);
+  agentui::drawFocus(canvas, geo, view);
+  // Black tabs at the side keys while they turn leaves.
+  if (geo.tabCount > 1 && !view.lost) agentscreens::drawSideTabs(renderer);
+  agentscreens::present(renderer, "focus", started, !presented);
+  presented = true;
 }
 #endif

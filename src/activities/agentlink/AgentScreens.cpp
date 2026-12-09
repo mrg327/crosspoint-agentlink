@@ -18,7 +18,6 @@
 namespace agentscreens {
 
 using agentlink::Session;
-using agentlink::Step;
 
 namespace {
 // Paints since the last half refresh, shared by every agent screen.
@@ -124,56 +123,6 @@ bool wentBack(const MappedInputManager& input, const Box& backBox) {
   return input.wasScreenTapped(x, y) && backBox.contains(x, y);
 }
 
-void formatAge(char* out, const size_t cap, const uint32_t nowUnix, const uint32_t thenUnix) {
-  if (cap == 0) return;
-  out[0] = '\0';
-  if (nowUnix == 0 || thenUnix == 0) return;
-  const uint32_t s = nowUnix > thenUnix ? nowUnix - thenUnix : 0;
-  if (s < 60) {
-    snprintf(out, cap, "now");
-  } else if (s < 3600) {
-    snprintf(out, cap, "%um", static_cast<unsigned>(s / 60));
-  } else if (s < 86400) {
-    snprintf(out, cap, "%uh", static_cast<unsigned>(s / 3600));
-  } else {
-    snprintf(out, cap, "%ud", static_cast<unsigned>(s / 86400));
-  }
-}
-
-const agentglyph::Glyph& stateGlyph(const Session& s, const bool waiting, const bool large) {
-  using namespace agentglyph;
-  if (waiting || s.state == AL_SESS_STATE_INPUT) return large ? wait44 : wait52;
-  switch (s.state) {
-    case AL_SESS_STATE_ERROR:
-      return large ? error44 : error52;
-    case AL_SESS_STATE_WORK:
-    case AL_SESS_STATE_START:
-      return large ? work44 : work52;
-    case AL_SESS_STATE_DONE:
-      return large ? done44 : done52;
-    default:
-      return large ? idle44 : idle52;
-  }
-}
-
-const agentglyph::Glyph& stepGlyph(const Step step, const bool small) {
-  using namespace agentglyph;
-  switch (step) {
-    case Step::Edit:
-      return small ? edit36 : edit48;
-    case Step::Run:
-      return small ? run36 : run48;
-    case Step::Read:
-      return small ? read36 : read48;
-    case Step::Search:
-      return small ? search36 : search48;
-    case Step::Web:
-      return small ? web36 : web48;
-    default:
-      return small ? other36 : other48;
-  }
-}
-
 std::vector<std::string> wrapLines(const GfxRenderer& renderer, const int fontId, const std::string& text,
                                    const int width, const int maxLines) {
   std::vector<std::string> lines;
@@ -205,27 +154,6 @@ bool canType(const agentlink::Link& link, const uint32_t sid) {
   return false;
 }
 
-void drawPageDots(const GfxRenderer& renderer, const int page, const int pages, const int y) {
-  if (pages <= 1) return;
-  const Box area = screenArea(renderer);
-  if (pages > MAX_DOTS) {
-    char text[16];
-    snprintf(text, sizeof(text), "%d / %d", page + 1, pages);
-    renderer.drawCenteredText(UI_12_FONT_ID, y - renderer.getLineHeight(UI_12_FONT_ID) / 2, text);
-    return;
-  }
-  constexpr int d = 12, gap = 10;
-  const int w = pages * d + (pages - 1) * gap;
-  int x = area.x + (area.w - w) / 2;
-  for (int i = 0; i < pages; ++i, x += d + gap) {
-    if (i == page) {
-      renderer.fillRoundedRect(x, y - d / 2, d, d, d / 2, Color::Black);
-    } else {
-      renderer.drawRoundedRect(x, y - d / 2, d, d, 2, d / 2, true);
-    }
-  }
-}
-
 std::string middleCut(const GfxRenderer& renderer, const int fontId, const char* text, const int maxWidth,
                       const bool bold, const bool keepEnd) {
   const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
@@ -245,8 +173,6 @@ std::string middleCut(const GfxRenderer& renderer, const int fontId, const char*
   }
   return "\xE2\x80\xA6";
 }
-
-bool isClaude(const Session* s) { return s && s->agent == AL_AGENT_CLAUDE; }
 
 void drawHatch(const GfxRenderer& renderer, const Box& box) {
   // 45° lines every 8 px, one pixel wide.

@@ -85,16 +85,6 @@ Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph:
 // Back: the Back key, a tap on the header's chevron, or the left-edge swipe.
 bool wentBack(const MappedInputManager& input, const Box& backBox);
 
-// "now", "14m", "3h", "2d"; "" when either time is unknown.
-void formatAge(char* out, size_t cap, uint32_t nowUnix, uint32_t thenUnix);
-
-// The session's state glyph at 52 px (tiles) or 44 px (session screen).
-const agentglyph::Glyph& stateGlyph(const agentlink::Session& s, bool waiting, bool large);
-// A step at 48 px (session screen), or 36 px (the smaller tiles beside the last message).
-const agentglyph::Glyph& stepGlyph(agentlink::Step step, bool small = false);
-// Whether the agent is Claude (the spark in the header).
-bool isClaude(const agentlink::Session* s);
-
 // `text` cut in the middle to fit `maxWidth` ("crossp…agentlink"), so names sharing a prefix stay
 // apart. `keepEnd` keeps about two thirds of the letters from the end ("in…ational"), for words
 // that share their start.
@@ -112,10 +102,6 @@ std::vector<std::string> wrapLines(const GfxRenderer& renderer, int fontId, cons
 // The keyboard can type into session `sid` now: the daemon offers keys, the session is there and
 // nothing is waiting on it (the daemon refuses typing while a request is open or the agent asks).
 bool canType(const agentlink::Link& link, uint32_t sid);
-
-// Page dots centred on `y` (their middle); more than MAX_DOTS pages read "3 / 9" instead.
-constexpr int MAX_DOTS = 7;
-void drawPageDots(const GfxRenderer& renderer, int page, int pages, int y);
 
 // Diagonal lines over a box: content that is no longer live (link lost).
 void drawHatch(const GfxRenderer& renderer, const Box& box);

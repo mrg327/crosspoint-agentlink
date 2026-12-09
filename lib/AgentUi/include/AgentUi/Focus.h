@@ -150,9 +150,10 @@ struct FocusView {
 
 // The parts of the view that come from the model, for request `a` of session `s` (may be null).
 // `detail` is the link's one fetched text: used when it is this request's review body or full text.
-// Leaves the shell, the acts and the Now leaf as they are.
+// `reviewGone`: its review body cannot be fetched (the text is shown instead). Leaves the shell, the
+// acts and the Now leaf as they are.
 void focusRequestFrom(const agentlink::Attention& a, const agentlink::Session* s, const agentlink::Detail* detail,
-                      uint8_t privacy, uint32_t nowMs, uint32_t nowUnix, FocusView& out);
+                      uint8_t privacy, uint32_t nowMs, uint32_t nowUnix, FocusView& out, bool reviewGone = false);
 // The Now leaf and the state for session `s`.
 void focusNowFrom(const agentlink::Session& s, bool waiting, bool asks, uint32_t nowUnix, uint8_t privacy,
                   FocusView& out);
