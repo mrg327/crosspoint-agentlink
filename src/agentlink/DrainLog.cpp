@@ -62,16 +62,24 @@ class PartitionRegion final : public FlashRegion {
   }
   uint32_t size() const override { return part ? REGION_BYTES : 0; }
   bool read(const uint32_t offset, void* buf, const size_t len) override {
-    return esp_partition_read(part, base + offset, buf, len) == ESP_OK;
+    return ok("read", offset, esp_partition_read(part, base + offset, buf, len));
   }
   bool write(const uint32_t offset, const void* buf, const size_t len) override {
-    return esp_partition_write(part, base + offset, buf, len) == ESP_OK;
+    return ok("write", offset, esp_partition_write(part, base + offset, buf, len));
   }
   bool erase(const uint32_t sectorOffset) override {
-    return esp_partition_erase_range(part, base + sectorOffset, SECTOR) == ESP_OK;
+    return ok("erase", sectorOffset, esp_partition_erase_range(part, base + sectorOffset, SECTOR));
   }
 
  private:
+  // A flash call that fails says why (the A' run lost spans to failed writes with no cause logged).
+  static bool ok(const char* op, const uint32_t offset, const esp_err_t e) {
+    if (e != ESP_OK) {
+      LOG_ERR("DRAIN", "flash %s at %u: %s (cpu %u MHz)", op, static_cast<unsigned>(offset), esp_err_to_name(e),
+              static_cast<unsigned>(getCpuFrequencyMhz()));
+    }
+    return e == ESP_OK;
+  }
   const esp_partition_t* part = nullptr;
   uint32_t base = 0;
 };
