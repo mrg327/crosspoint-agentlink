@@ -266,6 +266,8 @@ and the Colophon, the default): `CMD:ALINK FUN 0|1|2`, a third row on the Legend
 | final, clean build (`d5386aee`) | 117 796 (+0) | 5 556 234 (+8) |
 
 | the fun (FUN.md) | 117 940 (+144) | 5 567 738 (+11 504) |
+| the audit fixes (AUDIT.md) | 117 964 (+24) | 5 573 094 (+5 356) |
+| Home (HOME.md) | 117 964 (+0) | 5 585 354 (+12 260) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -853,8 +855,64 @@ Without a device: `ctest --test-dir build/aui` and `build/al` (the guard, the ru
 hash, the link debounce, the shared cadence, the dock, the hold marks, the refusals and the open
 gate (`Pulse.ABookOpensWithOneRender`) each have a test).
 
+### H11. Home
+
+Folio's Home ([HOME.md](HOME.md)): the agents' card above the book's, a dock of marks below. Watch
+`ALINK ui home draw=<ms> mode=fast|half` (one line per paint) and `ALINK home repaint: urgent …`
+(one per paint Home asked for itself). Taps below are for the open card unless said.
+
+1. **It is Home.** Boot, or back out of any screen: Home shows the rail (link mark, the PC's name,
+   battery, no back mark), the agents' card, the book with its cover, title, author and progress,
+   and four or five marks at the foot. `CMD:ALINK STATUS` ends `fun 2 home 1`. One fast refresh on
+   entry; after a wake, one half.
+2. **The reader is still one tap.** Tap the book `0.5 0.714` (folded card: `0.5 0.424`): the book
+   opens at its page, as from the classic Home. Side key down does the same. Back in Home, the
+   progress figure matches.
+3. **The dock.** With four marks: library `0.129 0.946`, files `0.375 0.946`, transfer
+   `0.621 0.946`, settings `0.867 0.946`. With five (plugins on, or a catalog server set):
+   `0.104`, `0.3`, `0.496`, `0.692`, `0.89`. Each opens its screen; back returns to Home.
+4. **The agents' card.** Head `0.5 0.169` opens the Deck (side key up and a swipe up from the foot
+   too). With an agent shown and the link live, the hero `0.5 0.381` opens Focus on that agent; back
+   returns to Home. The tallies match the Deck's agents by state; the two small bars match the
+   Deck's dock.
+5. **Idle costs nothing.** Leave Home up for 10 minutes with agents working and nothing waiting:
+   **no** `ALINK ui home` line. Agents finishing, failing, starting: none. The reader sleeps on its
+   usual timeout.
+6. **A request.** Start one: within 3 s one fast paint; the frame is heavy, Blot shows "!", the hero
+   holds the request. Answer it on the PC: one more paint. Three requests inside 3 s: one paint,
+   then at most one per 3 s. Count: never more than 20 paints in a minute.
+7. **The fold.** End every agent: one paint, the card folds to its head, Blot sleeps, up to three
+   books read before show under the book; a row `0.5 0.636` opens that book. Start an agent: one
+   paint, the card opens.
+8. **No PC, no radio.** Forget the PC (or a fresh reader): the folded card shows a PC and a plug; a
+   tap opens the Deck, which leads to pairing. Bluetooth off with no cable: the Bluetooth-off mark.
+   Neither repaints on its own.
+9. **Link lost.** With agents shown, pull the cable with no BLE: nothing for 10 s, then one paint,
+   a hatched band at the rail's foot, the agents still as they were; the hero now opens the Deck.
+   Flap it every 3 s for a minute: at most two lost paints. Put it back: no paint of its own; the
+   next one is a half. With the card folded, losing the link paints nothing.
+10. **No book, no cover.** A card with no book opened yet: an open-book mark, and a tap opens the
+    library. A book with no cover: a drawn blank with the title. A new book's cover: one "Loading"
+    popup the first time, none after.
+11. **Wake.** Sleep and wake on Home with agents live: one half refresh, then at most one fast when
+    the link's state arrives. No ghost of the sleep screen. From Home (not a book) the sleep screen
+    is still the Colophon.
+12. **Panel.** No area of Home is solid black wider than a frame line. After an hour on Home with
+    requests coming and going: no ghosting; half refreshes arrive every few fast ones.
+13. **Back to classic.** `CMD:ALINK HOME 0`: the classic Home shows at once, with its Agents line.
+    `HOME 1`: Folio's again. The same from the Legend's last page, fourth row `0.5 0.851`; the
+    three rows above still answer at `0.616`, `0.706`, `0.796`. The choice survives a reboot.
+14. **Keys** (a board with front keys, if one is at hand): left and right move an outline along the
+    dock, one paint each; confirm opens the mark; with none chosen, confirm opens the waiting
+    request, else the book.
+
+Without a device: `ctest --test-dir build/aui -R Home` (geometry, tap sizes, the fold, the link
+states, the hits, the urgent set and the gate each have a test).
+
 ## 7. If something looks wrong
 
+- `CMD:ALINK HOME 0`: the classic Home, with Agents as one of its lines (`HOME 1` returns; kept in
+  NVS as `home`). The Legend's last page has the same switch.
 - `CMD:ALINK FUN 0`: no Blot and no Colophon; the sleep screen and the quiet Deck are as before
   (`FUN 1` keeps Blot only). Kept in NVS (`fun`); the day's ledger (`day`) stays and is ignored.
 
