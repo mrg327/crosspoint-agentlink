@@ -842,10 +842,16 @@ commit. Watch `ALINK ui <screen> draw=<ms> mode=fast|half` throughout and count 
     from the rail or tabs it changes the agent (P1-12); a cut request text ends in a dotted rule
     and the count of hidden lines (P1-14). Deck: the hero's options are words parted by dots, no
     frames (P1-21).
+13. **A book opens with one render.** End an agent's turn away from its terminal (a done banner
+    waits), leave Home idle over 10 minutes, then open a book: the log shows `ALINK banner: kind 2
+    … , with the page` before **one** `Page render` line, and the banner and pips are on that
+    page. Again with no banner (pips only), right after the Deck, and on a wake from sleep into a
+    book: one `Page render` each. A banner that comes after the page is up still paints once
+    (on this panel a whole-page one-pass refresh, as no strip-only refresh exists for it yet).
 
 Without a device: `ctest --test-dir build/aui` and `build/al` (the guard, the rule fit, the desk
-hash, the link debounce, the shared cadence, the dock, the hold marks and the refusals each have a
-test).
+hash, the link debounce, the shared cadence, the dock, the hold marks, the refusals and the open
+gate (`Pulse.ABookOpensWithOneRender`) each have a test).
 
 ## 7. If something looks wrong
 

@@ -178,6 +178,68 @@ TEST(Pulse, AnotherRequestBehindTheBannerCostsNoRepaint) {
   EXPECT_LE(pipsCorner(area, MAX_PIPS).bottom(), BANNER_STRIP_H);
 }
 
+// ---- When the page paints for the Pulse (PulseGate)
+
+TEST(Pulse, ABookOpensWithOneRender) {
+  // H10: the view taken as a book opens comes with its first page; the loop's polls after that render
+  // find nothing new, so they ask for no second paint.
+  Model m;
+  PulseMemory mem;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  scenes::addSession(m, 2, "firmware", AL_SESS_STATE_WORK, 5);
+  request(m, 101, 1, 3000);
+  const PulseView v = build(m, mem);
+  ASSERT_EQ(v.kind, BannerKind::Request);
+  PulseGate gate;
+  const PulseStep opened = gate.offer(bannerHash(v), pipsHash(v), 1000, false, true);
+  EXPECT_TRUE(opened.take);
+  EXPECT_TRUE(opened.banner);
+  EXPECT_FALSE(opened.paint);
+  for (const uint32_t now : {1010u, 3400u, 9000u}) {
+    const PulseStep later = gate.offer(bannerHash(v), pipsHash(v), now, true, false);
+    EXPECT_FALSE(later.take);
+    EXPECT_FALSE(later.paint);
+  }
+  // Without it, the first poll finds a banner that is new to the page and paints it again.
+  PulseGate unopened;
+  EXPECT_TRUE(unopened.offer(bannerHash(v), pipsHash(v), 3400, true, false).paint);
+  // Nothing to show at all: the first poll still takes the empty view and paints its strip.
+  PulseGate empty;
+  const PulseView none;
+  EXPECT_TRUE(empty.offer(bannerHash(none), pipsHash(none), 3400, true, false).paint);
+}
+
+TEST(Pulse, PipsRideAlongAndBannersSettle) {
+  PulseView quiet;
+  PulseView pips = quiet;
+  pips.pips[0] = Pip::Working;
+  pips.pipCount = 1;
+  PulseView banner;
+  banner.kind = BannerKind::Request;
+  banner.rid = 101;
+  banner.sid = 1;
+  PulseGate gate;
+  gate.offer(bannerHash(quiet), pipsHash(quiet), 1000, false, true);
+  // A pip changes: taken for the next paint, no paint of its own.
+  const PulseStep p = gate.offer(bannerHash(pips), pipsHash(pips), 2000, true, false);
+  EXPECT_TRUE(p.take);
+  EXPECT_TRUE(p.pips);
+  EXPECT_FALSE(p.paint);
+  // A banner comes: one strip paint.
+  EXPECT_TRUE(gate.offer(bannerHash(banner), pipsHash(banner), 5000, true, false).paint);
+  // It goes within 3 s: held, then painted once the floor has passed.
+  EXPECT_FALSE(gate.offer(bannerHash(quiet), pipsHash(quiet), 6000, true, false).take);
+  EXPECT_TRUE(gate.offer(bannerHash(quiet), pipsHash(quiet), 8000, true, false).paint);
+  // Unsettled (a swipe, a screen closing over the page): at once.
+  EXPECT_TRUE(gate.offer(bannerHash(banner), pipsHash(banner), 8100, false, false).paint);
+  // A book opening over a change takes it without a paint and without holding the next one back
+  // longer than the floor.
+  const PulseStep o = gate.offer(bannerHash(quiet), pipsHash(quiet), 8200, true, true);
+  EXPECT_TRUE(o.take);
+  EXPECT_FALSE(o.paint);
+  EXPECT_TRUE(gate.offer(bannerHash(banner), pipsHash(banner), 11200, true, false).paint);
+}
+
 // ---- When a request is due
 
 TEST(Pulse, RequestDueAfterTwoSeconds) {

@@ -352,6 +352,11 @@ bool EpubReaderActivity::loadBook() {
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
   }
+#if defined(CROSSPOINT_AGENTLINK)
+  // The first page draws the banner and pips current now. Otherwise the loop's first poll, which
+  // waits out that render on its lock, finds them new and paints the page a second time.
+  agentbanner::open();
+#endif
   return true;
 }
 

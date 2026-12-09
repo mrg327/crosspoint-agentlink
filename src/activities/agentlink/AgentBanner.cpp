@@ -27,10 +27,7 @@ constexpr int SWIPE_SLOP = 56;
 // What the page shows (agentui::PulseView): written on the main loop under the render lock, read by
 // draw() on the render task.
 agentui::PulseView shown;
-uint32_t shownBanner = 0;  // agentui::bannerHash(shown)
-uint32_t shownPips = 0;    // agentui::pipsHash(shown)
-bool polled = false;
-uint32_t bannerAt = 0;  // millis() when the banner last changed on the page
+agentui::PulseGate gate;  // main loop only
 // Requests swiped away and finishes hidden here (main loop only).
 agentui::PulseMemory memory;
 
@@ -45,7 +42,9 @@ Strip stripBox(const GfxRenderer& renderer) {
   return Strip{0, 0, renderer.getScreenWidth(), std::min(area.y + agentui::BANNER_STRIP_H, renderer.getScreenHeight())};
 }
 
-bool poll(const bool settle) {
+namespace {
+
+bool offer(const bool settle, const bool opening) {
   const agentlink::Link* link = agentlinksvc::link();
   agentui::PulseInputs in;
   in.linked = link && !agentscreens::linkLost();
@@ -57,31 +56,30 @@ bool poll(const bool settle) {
   }
   agentui::PulseView next;
   agentui::buildPulseView(in.linked ? &link->model() : nullptr, in, memory, next);
-  const uint32_t banner = agentui::bannerHash(next);
-  const uint32_t pips = agentui::pipsHash(next);
-  if (polled && banner == shownBanner && pips == shownPips) return false;
-  // A banner that came or went moments ago keeps its page a little: a burst of requests, or a link
-  // that flaps, costs one refresh (the next poll takes it up).
-  if (settle && polled && banner != shownBanner && in.nowMs - bannerAt < agentlink::URGENT_REPAINT_MS) return false;
+  const agentui::PulseStep step =
+      gate.offer(agentui::bannerHash(next), agentui::pipsHash(next), in.nowMs, settle, opening);
+  if (!step.take) return false;
   {
     RenderLock lock;
     shown = next;
   }
-  const bool bannerMoved = !polled || banner != shownBanner;
-  polled = true;
-  shownBanner = banner;
-  // The pips ride along with the next page turn: no repaint of their own.
-  if (pips != shownPips) {
-    shownPips = pips;
+  if (step.pips) {
     LOG_INF("ALINK", "pips: %u marks, needs you rid %u", static_cast<unsigned>(next.pipCount),
             static_cast<unsigned>(next.pipRid));
   }
-  if (!bannerMoved) return false;
-  bannerAt = in.nowMs;
-  LOG_INF("ALINK", "banner: kind %u rid %u sid %u more %u", static_cast<unsigned>(next.kind),
-          static_cast<unsigned>(next.rid), static_cast<unsigned>(next.sid), static_cast<unsigned>(next.more));
-  return true;
+  if (step.banner) {
+    LOG_INF("ALINK", "banner: kind %u rid %u sid %u more %u%s", static_cast<unsigned>(next.kind),
+            static_cast<unsigned>(next.rid), static_cast<unsigned>(next.sid), static_cast<unsigned>(next.more),
+            opening ? ", with the page" : "");
+  }
+  return step.paint;
 }
+
+}  // namespace
+
+bool poll(const bool settle) { return offer(settle, false); }
+
+void open() { offer(false, true); }
 
 void draw(const GfxRenderer& renderer) {
   if (shown.kind == agentui::BannerKind::None && shown.pipCount == 0) return;

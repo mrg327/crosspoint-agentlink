@@ -205,6 +205,24 @@ uint32_t pipsHash(const PulseView& v) {
   return h.value();
 }
 
+PulseStep PulseGate::offer(const uint32_t banner, const uint32_t pips, const uint32_t nowMs, const bool settle,
+                           const bool opening) {
+  PulseStep s;
+  s.banner = !taken || banner != shownBanner;
+  s.pips = !taken || pips != shownPips;
+  if (!s.banner && !s.pips) return s;
+  // A banner that came or went moments ago keeps its page a little: a burst of requests, or a link
+  // that flaps, costs one refresh (a later offer takes it up).
+  if (settle && !opening && taken && s.banner && nowMs - bannerAt < agentlink::URGENT_REPAINT_MS) return PulseStep{};
+  s.take = true;
+  s.paint = s.banner && !opening;
+  if (s.banner) bannerAt = nowMs;
+  taken = true;
+  shownBanner = banner;
+  shownPips = pips;
+  return s;
+}
+
 // ---- Layout
 
 Box bannerBox(const Box& area) {

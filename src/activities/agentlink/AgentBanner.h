@@ -36,6 +36,10 @@ namespace agentbanner {
 // reader repaints anyway (a swipe, a screen closing over the page) and wants what is current now.
 bool poll(bool settle = false);
 
+// A book opens: takes what is current now for its first page, which draws it with that one render
+// (no strip paint of its own, H10). Before the reader asks for that render; takes the render lock.
+void open();
+
 // The band the banner and the pips draw in (the full width, from the top to below the banner).
 struct Strip {
   int x = 0;

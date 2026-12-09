@@ -90,6 +90,28 @@ void buildPulseView(const agentlink::Model* model, const PulseInputs& in, PulseM
 uint32_t bannerHash(const PulseView& v);
 uint32_t pipsHash(const PulseView& v);
 
+// Whether the page takes a new view, and paints its banner strip for it, from the view's two hashes.
+// The pips ride along with the page's next paint; a banner change paints, at most every
+// URGENT_REPAINT_MS with `settle`. `opening`: the page is about to be drawn in full (a book
+// opening), so it takes the view and asks for no paint of its own: the banner and the pips come with
+// that one render.
+struct PulseStep {
+  bool take = false;    // store the view as the page's
+  bool banner = false;  // the banner differs from the page's
+  bool pips = false;    // the pips differ from the page's
+  bool paint = false;   // ask for a strip paint
+};
+class PulseGate {
+ public:
+  PulseStep offer(uint32_t banner, uint32_t pips, uint32_t nowMs, bool settle, bool opening);
+
+ private:
+  bool taken = false;
+  uint32_t shownBanner = 0;
+  uint32_t shownPips = 0;
+  uint32_t bannerAt = 0;  // nowMs when the banner last changed on the page
+};
+
 // ---- Layout and drawing.
 
 // The banner's box in the screen area.
