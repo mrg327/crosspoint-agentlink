@@ -1,8 +1,10 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentScreens.h"
 
+#include <Arduino.h>
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
+#include <Logging.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -15,6 +17,35 @@ namespace agentscreens {
 
 using agentlink::Session;
 using agentlink::Step;
+
+namespace {
+// Paints since the last half refresh, shared by every agent screen.
+int paintsSinceHalf = 0;
+}  // namespace
+
+HalDisplay::RefreshMode nextRefresh() {
+  if (++paintsSinceHalf >= SETTINGS.getRefreshFrequency()) {
+    paintsSinceHalf = 0;
+    return HalDisplay::HALF_REFRESH;
+  }
+  return HalDisplay::FAST_REFRESH;
+}
+
+void present(const GfxRenderer& renderer, const char* screen, const uint32_t drawStartedMs, const bool opening) {
+  HalDisplay::RefreshMode mode = nextRefresh();
+  if constexpr (OPEN_CLEAN) {
+    if (opening && mode != HalDisplay::HALF_REFRESH) {
+      paintsSinceHalf = 0;
+      mode = HalDisplay::HALF_REFRESH;
+    }
+  } else {
+    (void)opening;
+  }
+  const uint32_t drawMs = millis() - drawStartedMs;
+  LOG_INF("ALINK", "ui %s draw=%u mode=%s", screen, static_cast<unsigned>(drawMs),
+          mode == HalDisplay::HALF_REFRESH ? "half" : "fast");
+  renderer.displayBuffer(mode);
+}
 
 Box screenArea(const GfxRenderer& renderer) {
   int top = 0, right = 0, bottom = 0, left = 0;

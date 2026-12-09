@@ -34,6 +34,20 @@ inline HalDisplay::RefreshMode nextRefresh(int& paintsUntilHalf) {
   return HalDisplay::FAST_REFRESH;
 }
 
+// Folio's one ghost-clearing cadence (docs/agentlink/overhaul/PLAN.md 6.5): every agent screen
+// counts on one counter, a half refresh every N paints, N being the "Refresh frequency" setting.
+// A screen's first paint is a fast one like any other.
+HalDisplay::RefreshMode nextRefresh();
+
+// True puts a half refresh back on each screen's first paint (present() with `opening`), in case
+// fast opens leave ghosts on a panel.
+constexpr bool OPEN_CLEAN = false;
+
+// Shows the buffer with nextRefresh() (a half refresh for an opening paint when OPEN_CLEAN) and
+// logs `ALINK ui <screen> draw=<ms> mode=fast|half`, the draw time counted from `drawStartedMs`
+// (millis() when render() began) to the refresh.
+void present(const GfxRenderer& renderer, const char* screen, uint32_t drawStartedMs, bool opening = false);
+
 // The Agents screens keep the reader awake only while a request waits; otherwise the normal
 // auto-sleep applies (a button press restarts its timer in the main loop).
 inline bool requestWaiting() {
