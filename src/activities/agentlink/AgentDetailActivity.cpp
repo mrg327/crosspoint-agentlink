@@ -206,8 +206,10 @@ void AgentDetailActivity::rebuild() {
       b = Button{};
       b.kind = Kind::Now;
       b.a = static_cast<uint8_t>(i);
+      b.b = static_cast<uint8_t>(v.acts[i].act);
       b.off = v.acts[i].off;
       b.holdMs = agentui::focusCommand(v, i).holdMs;
+      snprintf(b.label, sizeof(b.label), "%s", v.acts[i].label);
     }
   }
   if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
@@ -297,11 +299,13 @@ void AgentDetailActivity::repaintAfterActivate() {
 
 void AgentDetailActivity::repaint() {
   foldUntil = 0;
+  effectCmd = agentui::FocusCmd::None;
   openWaitUntil = 0;  // whatever painted first, the open wait is over
   hashScreen();
   shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
-  LOG_INF("ALINK", "focus repaint: leaf %s rid %u acts %u", view.leaf == FocusLeaf::Request ? "request" : "now",
+  LOG_INF("ALINK", "focus repaint: leaf %s rid %u acts %u",
+          view.leaf == FocusLeaf::Request ? "request" : (view.leaf == FocusLeaf::Trail ? "trail" : "now"),
           static_cast<unsigned>(view.rid), static_cast<unsigned>(view.actCount));
   requestUpdate();
 }
@@ -452,6 +456,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       break;
   }
   pendingCmd = id;
+  sentNow = button.kind == Kind::Now && id ? now.cmd : agentui::FocusCmd::None;
   // An answer to the request: once accepted its clear closes the screen. Not the agent's own commands.
   pendingAnswers = button.kind != Kind::Focus && button.kind != Kind::Now;
   LOG_INF("ALINK", "cmd %u sent: kind %d sid %u rid %u", static_cast<unsigned>(id), static_cast<int>(button.kind),
@@ -659,10 +664,25 @@ void AgentDetailActivity::loop() {
       if (refusedUntil == 0) refusedUntil = 1;
     }
     scannedVersion = 0;  // rebuild below
+    const agentui::FocusCmd sent = sentNow;
+    sentNow = agentui::FocusCmd::None;
     if (out.ok && pendingAnswers && rid) {
       // Accepted: the clear follows at once and closes the screen; paint only if it is late.
       foldUntil = millis() + ANSWER_CLEAR_MS;
       if (foldUntil == 0) foldUntil = 1;
+    } else if (out.ok && sent != agentui::FocusCmd::None) {
+      // A Now command accepted: its effect may come with the next session update. The repaint waits
+      // for it (or EFFECT_MS), so the result and the effect show in one refresh.
+      refresh();
+      effectCmd = sent;
+      if (!effectShown()) {
+        foldUntil = millis() + EFFECT_MS;
+        if (foldUntil == 0) foldUntil = 1;
+      } else if (foldUntil) {
+        repaint();
+      } else {
+        effectCmd = agentui::FocusCmd::None;
+      }
     } else if (foldUntil) {
       refresh();
       repaint();  // the held repaint, now showing how the command ended
@@ -676,6 +696,8 @@ void AgentDetailActivity::loop() {
     refresh();
     hashScreen();
   }
+  // An accepted Now command's effect came: the held repaint shows it.
+  if (effectCmd != agentui::FocusCmd::None && foldUntil && effectShown()) repaint();
   // A graph that came: into the view, painted with the next repaint (never by itself).
   if (link->graphVersion() != scannedGraph) {
     scannedGraph = link->graphVersion();
@@ -717,6 +739,7 @@ void AgentDetailActivity::loop() {
   if (key == AgentHold::Event::Down) {
     feedback = nullptr;  // a new press ends a refusal's showing
     refusedUntil = 0;
+    pressed = button ? *button : Button{};
     return;
   }
   if (key == AgentHold::Event::Armed) {
@@ -729,12 +752,13 @@ void AgentDetailActivity::loop() {
   }
   if (key == AgentHold::Event::Up) {
     const int acted = selected;
-    const Button pressed = button ? *button : Button{};
+    if (button && !stillPressed(*button)) button = nullptr;  // the board moved under the hold
+    const Button was = button ? *button : Button{};
     if (button && activate(*button, hold.heldMs())) return;
     feedbackAct = acted;
     refresh();
     // A pick in a form moves on to the next question, as by touch.
-    if (button && advanceAfterPick(pressed)) return;
+    if (button && advanceAfterPick(was)) return;
     repaintAfterActivate();
     return;
   }
@@ -761,7 +785,7 @@ void AgentDetailActivity::loop() {
     for (int k = 0; k < buttonCount; ++k) {
       to = (to + (right ? 1 : buttonCount - 1)) % buttonCount;
       // A form shows one question: another question's picks are reached by turning to it.
-      if (!geo.acts[to].empty() || buttons[to].kind == Kind::Toggle) break;
+      if ((!geo.acts[to].empty() && !buttons[to].off) || buttons[to].kind == Kind::Toggle) break;
     }
     selected = to;
     {
@@ -772,6 +796,26 @@ void AgentDetailActivity::loop() {
     }
     repaint();
   }
+}
+
+bool AgentDetailActivity::effectShown() const {
+  switch (effectCmd) {
+    case agentui::FocusCmd::NotifyOn:
+      return view.ntf;
+    case agentui::FocusCmd::NotifyOff:
+      return !view.ntf;
+    case agentui::FocusCmd::Unqueue:
+      return view.qd[0] == '\0';
+    case agentui::FocusCmd::Rerun:
+      return view.working;
+    default:
+      return true;  // nothing on the leaf follows from it
+  }
+}
+
+bool AgentDetailActivity::stillPressed(const Button& now) const {
+  return now.kind == pressed.kind && now.a == pressed.a && now.b == pressed.b && now.holdMs == pressed.holdMs &&
+         strcmp(now.label, pressed.label) == 0;
 }
 
 int AgentDetailActivity::buttonAt(const int x, const int y) const {
@@ -830,6 +874,7 @@ bool AgentDetailActivity::handleTouch() {
       selected = hold.target();  // no repaint yet: a tap repaints once, when it acts
       feedback = nullptr;        // a new press ends a refusal's showing
       refusedUntil = 0;
+      pressed = selected < buttonCount ? buttons[selected] : Button{};
       return true;
     case AgentHold::Event::Armed:
       // Held long enough: a buzz says let go to send, saving the panel a refresh; without one the
@@ -842,12 +887,13 @@ bool AgentDetailActivity::handleTouch() {
     case AgentHold::Event::Up: {
       // A finger that slid off the button (or swiped) sends nothing.
       const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
-      const Button pressed = button ? *button : Button{};
+      if (button && !stillPressed(*button)) button = nullptr;  // the board moved under the finger
+      const Button was = button ? *button : Button{};
       if (button && hold.onTarget() && activate(*button, hold.heldMs())) return true;
       feedbackAct = selected;
       refresh();
       // A pick in a form moves on to the next question.
-      if (button && hold.onTarget() && advanceAfterPick(pressed)) return true;
+      if (button && hold.onTarget() && advanceAfterPick(was)) return true;
       repaintAfterActivate();
       return true;
     }

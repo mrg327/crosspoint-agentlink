@@ -160,6 +160,17 @@ class AgentDetailActivity final : public Activity {
   const char* feedback = nullptr;  // a tr() string, or nullptr; a refusal is drawn on its button
   char feedbackMsg[48] = {};
   int feedbackAct = -1;  // the button the feedback is about
+  // A Now command the daemon accepted whose effect comes with the next session update (the bell
+  // filled, the queued card gone, a job at work again): the repaint is held for it, up to EFFECT_MS,
+  // so the result and its effect show in one refresh. None: not waiting.
+  static constexpr unsigned long EFFECT_MS = 600;
+  agentui::FocusCmd sentNow = agentui::FocusCmd::None;
+  agentui::FocusCmd effectCmd = agentui::FocusCmd::None;
+  bool effectShown() const;
+  // The button pressed, as it was on the press: a board rebuilt under a held finger (a card came or
+  // went and the acts moved) sends nothing on release.
+  Button pressed;
+  bool stillPressed(const Button& now) const;
 
   // A press on a button, by finger or by Confirm; hold buttons arm after their time.
   AgentHold hold;
