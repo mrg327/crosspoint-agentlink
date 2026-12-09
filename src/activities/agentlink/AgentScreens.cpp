@@ -1,9 +1,11 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentScreens.h"
 
+#include <AgentUi/Deck.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
+#include <I18n.h>
 #include <Logging.h>
 
 #include <algorithm>
@@ -45,6 +47,29 @@ void present(const GfxRenderer& renderer, const char* screen, const uint32_t dra
   LOG_INF("ALINK", "ui %s draw=%u mode=%s", screen, static_cast<unsigned>(drawMs),
           mode == HalDisplay::HALF_REFRESH ? "half" : "fast");
   renderer.displayBuffer(mode);
+}
+
+void deckInputs(agentui::DeckInputs& in) {
+  const agentlink::Link* link = agentlinksvc::link();
+  in.linked = link && link->state() == agentlink::LinkState::Linked;
+  if (link) {
+    in.host = link->hostName();
+    in.privacy = link->privacy();
+    in.nowUnix = link->unixNow();
+    in.tzOffsetMin = link->tzOffsetMin();
+    in.usage = &link->usage();
+    in.graph = &link->graph();
+  }
+  const agentlink::Transport t = agentlinksvc::transport();
+  in.linkMark = t == agentlink::Transport::Usb   ? agentui::LinkMark::Usb
+                : t == agentlink::Transport::Ble ? agentui::LinkMark::Ble
+                                                 : agentui::LinkMark::None;
+  in.nowMs = millis();
+  // Quarters, as the rail draws them.
+  in.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  in.searching = tr(STR_AGENTS_SEARCHING);
+  in.windowLabel[0] = tr(STR_AGENTS_WINDOW_5H);
+  in.windowLabel[1] = tr(STR_AGENTS_WINDOW_WEEK);
 }
 
 Box screenArea(const GfxRenderer& renderer) {

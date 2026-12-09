@@ -16,6 +16,9 @@
 
 class GfxRenderer;
 class MappedInputManager;
+namespace agentui {
+struct DeckInputs;
+}
 
 // Shared by the Agents screens and the reader's request banner. The screens follow the design
 // canvas (docs/agentlink/MVP.md, "Reader UI"): glyphs over words, black and white only, touch for
@@ -54,6 +57,10 @@ inline bool requestWaiting() {
   const agentlink::Link* link = agentlinksvc::link();
   return link && link->model().waitingCount() > 0;
 }
+
+// The inputs the Deck and Gauges views take from the link, the transport, the battery and tr():
+// everything but the page. Loop task.
+void deckInputs(agentui::DeckInputs& in);
 
 struct Box {
   int x = 0;

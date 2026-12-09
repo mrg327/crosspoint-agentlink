@@ -1,23 +1,23 @@
 #pragma once
 
 #if defined(CROSSPOINT_AGENTLINK)
-#include <AgentLink/Model.h>
 #include <AgentLink/Repaint.h>
+#include <AgentUi/Deck.h>
 
-#include "AgentGlyphs.h"
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
-// Agents at a glance (design canvas frames 5, 7, 8): one tile per live session, two across, sorted
-// needs you, error, working, done, idle; ended sessions drop off. The needs-you tile is the only
-// black one and opens its request; any other opens the session screen. More than six: the side keys
-// or a swipe up/down page. Link lost: the last tiles stay, hatched and inert, under a crossed-out PC.
-// No sessions: one glyph; never linked: the PC crossed out and "Waiting for the PC". One or
-// two sessions get full-width tiles.
+// The Deck (docs/agentlink/overhaul/PLAN.md 7.2): the session that most needs a look drawn large
+// with its content (the hero), the others as one-line spines, plan usage as two bars at the foot
+// (the dock). Drawn by lib/AgentUi (Deck.h). A tap on the hero or a spine opens that session
+// (AgentDetailActivity), on the dock Gauges, on the legend mark the Legend. The side keys or a
+// vertical swipe page the spines; the hero stays. Link lost: the last view under hatching, nothing
+// opens but back and the legend. Never linked: the struck PC and "Waiting for the PC", with the pair
+// window held open.
 //
-// Repaints on its own only when what is urgent changes (the link, which sessions exist, which wait),
-// with the 3 s floor (agentlink::RepaintGate); ages and states ride along with those repaints or a
-// touch.
+// Repaints by itself only for what is urgent (the link, the set of sessions, which requests wait,
+// the hero's session), at most every 3 s (agentlink::RepaintGate); ages, states, figures and usage
+// ride along with those repaints or a touch. Paints through the agent screens' one refresh cadence.
 class AgentsActivity final : public Activity {
  public:
   AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -29,44 +29,32 @@ class AgentsActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  static constexpr int PER_PAGE = 6;
-  static constexpr int TILE_H = 168;
-  static constexpr int WIDE_H1 = 240;  // one session
-  static constexpr int WIDE_H2 = 200;  // two
-  static constexpr int GAP = 14;
-  static constexpr int PAD = 16;
-
-  struct Tile {
-    uint32_t sid = 0;
-    const agentglyph::Glyph* glyph = nullptr;
-    bool waiting = false;
-    char name[33] = {};
-    char age[8] = {};
-  };
-
-  // Formats the tiles from the link's model and hashes them into wantUrgent/wantAll. With `store`
-  // it also writes what the render task draws (call under the render lock). With the link down the
-  // stored tiles stay, as the last known.
-  void scan(bool store);
-  // Stores the current content and asks for a repaint; call outside the render lock.
+  // Builds `next` from the link (or marks it lost). Loop task; no renderer.
+  void build();
+  // Builds afresh, stores it as what the render task draws with its layout, and asks for a repaint.
+  // Call outside the render lock.
   void show();
-  void open(int index);
+  // Back from a child: what it shows is current; the activity manager repaints.
+  void returned();
+  void openSession(uint32_t sid);
   void openLegend();
-  agentscreens::Box tileBox(int slot) const;
-  int pages() const { return tileCount > 0 ? (tileCount + PER_PAGE - 1) / PER_PAGE : 1; }
+  void openGauges();
 
   agentlink::RepaintGate gate;
-  uint32_t scannedVersion = 0;
-  bool scannedLive = false;
-  uint32_t wantUrgent = 0;
-  uint32_t wantAll = 0;
-  int paintsUntilHalf = 1;  // the first paint is a half refresh
-
-  Tile tiles[agentlink::MAX_SESSIONS];
-  int tileCount = 0;
-  bool live = false;
+  uint32_t builtVersion = 0;
+  uint32_t builtUsage = 0;
+  uint32_t builtGraph = 0;
+  bool builtLive = false;
+  bool built = false;
+  bool opened = false;    // the first paint is drawn
+  uint32_t graphFor = 0;  // the session whose graph was asked for (the hero's, once per hero)
   int page = 0;
-  agentscreens::Box backBox;
-  agentscreens::Box legendBox;
+
+  agentui::DeckView next;   // loop task
+  agentui::DeckView shown;  // what the render task draws (written under the render lock)
+  agentui::DeckLayout layout;
 };
+
+// PLAN 11.2: an activity object within 6 KB.
+static_assert(sizeof(agentui::DeckView) * 2 + sizeof(agentui::DeckLayout) + 128 <= 6144, "the Deck fits 6 KB");
 #endif
