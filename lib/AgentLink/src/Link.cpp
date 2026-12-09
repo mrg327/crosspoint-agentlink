@@ -1413,6 +1413,9 @@ bool Link::decodeAttention(const uint8_t* body, const size_t len) {
       case 11:
         ok = readSmall(r, a->textLen);
         break;
+      case 12:
+        ok = r.readBool(a->hush);
+        break;
       case 13:
         ok = readTextInto(r, a->rule, sizeof(a->rule));
         a->hasRule = ok && a->rule[0] != '\0';

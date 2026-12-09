@@ -38,6 +38,9 @@ class Fnv {
 // Floor between two repaints even for urgent content, so a burst (or a link that flaps while the
 // daemon restarts) costs one refresh.
 constexpr uint32_t URGENT_REPAINT_MS = 3000;
+// Floor between two repaints for cosmetic changes, for a screen that lets them repaint (the Deck in
+// Desk mode, on a USB host: PLAN 7.11).
+constexpr uint32_t COSMETIC_REPAINT_MS = 60000;
 
 // Decides when a screen repaints from two hashes of what it would draw now: `urgent` covers the
 // content that must show at once, `all` everything drawn (urgent included).
@@ -46,9 +49,14 @@ class RepaintGate {
   bool due(const uint32_t urgent, const uint32_t all, const uint32_t nowMs) const {
     if (!shown) return true;
     const uint32_t since = nowMs - shownAt;
-    (void)all;  // cosmetic-only changes wait for the next urgent or button repaint
-    return urgent != shownUrgent && since >= URGENT_REPAINT_MS;
+    if (urgent != shownUrgent && since >= URGENT_REPAINT_MS) return true;
+    // Cosmetic-only changes wait for the next urgent or button repaint, unless the screen lets
+    // them repaint on their own floor.
+    return cosmetic && all != shownAll && since >= COSMETIC_REPAINT_MS;
   }
+  // Cosmetic changes repaint by themselves too, at most every COSMETIC_REPAINT_MS (off by default).
+  void setCosmetic(const bool on) { cosmetic = on; }
+  bool cosmeticOn() const { return cosmetic; }
   // The screen now draws this content (a repaint was requested for it).
   void show(const uint32_t urgent, const uint32_t all, const uint32_t nowMs) {
     shown = true;
@@ -59,6 +67,7 @@ class RepaintGate {
 
  private:
   bool shown = false;
+  bool cosmetic = false;
   uint32_t shownUrgent = 0;
   uint32_t shownAll = 0;
   uint32_t shownAt = 0;

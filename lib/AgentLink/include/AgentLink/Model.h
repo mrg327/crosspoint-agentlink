@@ -130,6 +130,7 @@ struct Attention {
   uint8_t ruleScope = 0;
   bool hasRule = false;
   bool ruleWide = false;
+  bool hush = false;    // key 12: the user is at its terminal: no banner, no glow (PRESENCE.md)
   uint8_t rv = 0;       // a review body to read (key 17): AL_REVIEW_KIND_*; 0 = none
   uint32_t rl = 0;      // its length in bytes (key 18)
   uint32_t addN = 0;    // lines the edit adds (key 20, with a diff)

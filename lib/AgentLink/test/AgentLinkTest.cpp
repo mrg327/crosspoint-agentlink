@@ -952,6 +952,28 @@ TEST(Repaint, OnlyUrgentContentRepaintsOnItsOwn) {
   EXPECT_FALSE(w.due(2, 2, 0x100u));
 }
 
+// Desk mode (PLAN 7.11): cosmetic changes repaint too, at most once a minute; urgent ones keep their
+// 3 s floor.
+TEST(Repaint, CosmeticFloorInDeskMode) {
+  RepaintGate g;
+  g.setCosmetic(true);
+  g.show(1, 10, 0);
+  EXPECT_FALSE(g.due(1, 10, 3600000));  // nothing changed: never
+  EXPECT_FALSE(g.due(1, 11, COSMETIC_REPAINT_MS - 1));
+  EXPECT_TRUE(g.due(1, 11, COSMETIC_REPAINT_MS));
+  g.show(1, 11, COSMETIC_REPAINT_MS);
+  // An urgent change does not wait for the minute.
+  EXPECT_TRUE(g.due(2, 12, COSMETIC_REPAINT_MS + URGENT_REPAINT_MS));
+  g.show(2, 12, COSMETIC_REPAINT_MS + URGENT_REPAINT_MS);
+  // The floor counts from the last repaint of any kind.
+  EXPECT_FALSE(g.due(2, 13, 2 * COSMETIC_REPAINT_MS));
+  EXPECT_TRUE(g.due(2, 13, 2 * COSMETIC_REPAINT_MS + URGENT_REPAINT_MS));
+  // Off again: cosmetic changes wait.
+  g.setCosmetic(false);
+  EXPECT_FALSE(g.cosmeticOn());
+  EXPECT_FALSE(g.due(2, 13, 10 * COSMETIC_REPAINT_MS));
+}
+
 // ---- the last message (proto 0.18) -----------------------------------------------------------------
 
 TEST(LastMessage, SessionKeysDecode) {
@@ -2199,4 +2221,32 @@ TEST(Folio, AResetForgetsUsageAndGraph) {
   EXPECT_EQ(fx.link->usage().at, 0u);
   EXPECT_EQ(fx.link->graph().sid, 0u);
   EXPECT_FALSE(fx.link->repliesOffered());
+}
+
+// Presence (proto 0.12): a request sent with hush (key 12) keeps it, for the banner and the glow.
+TEST(Folio, AttentionKeepsHush) {
+  Fixture fx;
+  fx.linkUp();
+  uint8_t b[48];
+  CborWriter w(b, sizeof(b));
+  w.map(5);
+  w.uint(0);
+  w.uint(31);
+  w.uint(1);
+  w.uint(2);
+  w.uint(2);
+  w.uint(AL_ATT_KIND_APPROVAL);
+  w.uint(6);
+  w.array(1);
+  w.uint(AL_ACTION_APPROVE);
+  w.uint(12);
+  w.boolean(true);
+  ASSERT_TRUE(w.ok());
+  fx.envelope(AL_MT_ATTENTION, {b, b + w.size()});
+  const Attention* a = fx.link->model().attentionFor(31);
+  ASSERT_NE(a, nullptr);
+  EXPECT_TRUE(a->hush);
+  fx.approval(32, 2);  // without the key
+  ASSERT_NE(fx.link->model().attentionFor(32), nullptr);
+  EXPECT_FALSE(fx.link->model().attentionFor(32)->hush);
 }
