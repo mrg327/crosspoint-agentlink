@@ -335,7 +335,7 @@ void AgentDetailActivity::hashScreen() {
 // nothing changed (a tap let go too early), paints nothing.
 void AgentDetailActivity::repaintAfterActivate() {
   if (pendingCmd) {
-    foldUntil = millis() + CMD_FOLD_MS;
+    foldUntil = millis() + (agentlinksvc::transport() == agentlink::Transport::Ble ? CMD_FOLD_BLE_MS : CMD_FOLD_MS);
     if (foldUntil == 0) foldUntil = 1;
     return;
   }
@@ -401,6 +401,14 @@ void AgentDetailActivity::openKeys() {
 void AgentDetailActivity::returned() {
   // The activity manager repaints this screen now; mark what it will show. The screen opened may
   // have fetched into the link's one detail buffer: fetch ours again when it is gone.
+  // Answered from Review (or on the PC meanwhile): the next request, or back, without first painting
+  // the answered one (audit P1-5).
+  const Link* link = agentlinksvc::link();
+  if (link && rid && !link->model().attentionFor(rid) && (leaf == FocusLeaf::Request || requestOnly)) {
+    pendingCmd = 0;
+    if (!switchRequest(1)) finish();
+    return;
+  }
   feedback = nullptr;
   feedbackMsg[0] = '\0';
   reviewRequested = false;

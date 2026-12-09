@@ -429,8 +429,14 @@ void AgentMessageActivity::loop() {
     LOG_INF("ALINK", "cmd %u %s: %s", static_cast<unsigned>(out.id), out.ok ? "ok" : "refused", out.msg);
     if (sent != ReviewButton::None) {
       if (out.ok) {
+        // Accepted: the request's clear follows and closes this screen, so Focus under it never
+        // paints the answered request (audit P1-5). A clear that is late closes it all the same.
         answered = true;
-        finish();
+        if (!rid || !link->model().attentionFor(rid)) {
+          finish();
+          return;
+        }
+        foldUntil = now + ANSWER_FOLD_MS;
         return;
       }
       RenderLock lock(*this);
@@ -439,6 +445,10 @@ void AgentMessageActivity::loop() {
     }
     sent = ReviewButton::None;
     if (painted) show();
+  }
+  if (answered && foldUntil && static_cast<long>(now - foldUntil) >= 0) {
+    finish();  // accepted, and the clear is late: close all the same
+    return;
   }
   if (foldUntil && static_cast<long>(now - foldUntil) >= 0) {
     // No result yet: repaint (the inverted button goes), but keep `sent`, so a late accept or the

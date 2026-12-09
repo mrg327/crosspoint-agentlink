@@ -163,6 +163,8 @@ class AgentDetailActivity final : public Activity {
   // After a command is sent the screen waits up to CMD_FOLD_MS for its result, so a quick answer
   // costs one refresh instead of two. 0: not waiting.
   static constexpr unsigned long CMD_FOLD_MS = 300;
+  // Over BLE a result takes longer: waiting for it saves the refresh that un-arms the button (audit P1-5).
+  static constexpr unsigned long CMD_FOLD_BLE_MS = 800;
   unsigned long foldUntil = 0;
   const char* feedback = nullptr;  // a tr() string, or nullptr; a refusal is drawn on its button
   char feedbackMsg[48] = {};
