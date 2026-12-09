@@ -54,6 +54,8 @@ void AgentDetailActivity::onEnter() {
   // It opens on the Request leaf when the agent has a waiting request, otherwise on Now.
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
   refresh();
+  // Now with the agent at work: its graph for the ribbon, waited for a moment.
+  if (leaf == FocusLeaf::Now && view.working && askGraph(true)) return;
   // A review body on its way: the first paint waits for it a moment (one refresh instead of two).
   if (view.hasRequest && view.loading) {
     openWaitUntil = millis() + OPEN_WAIT_MS;
@@ -136,15 +138,15 @@ void AgentDetailActivity::rebuild() {
     if (reviewable()) add(Kind::Review, tr(STR_AGENTS_REVIEW), 0);
   } else {
     if (!a) rid = 0;
-    const uint32_t newLm = s ? s->lm : 0;
-    lm = newLm;
+    lm = s ? s->lm : 0;
     // Privacy meta: the daemon says a message exists (ll) but sends no text, and refuses the fetch.
     cardInert = lm != 0 && (!s || s->lp[0] == '\0');
-    if (lm && !cardInert) add(Kind::Message, "", 0);
-    if (agentscreens::canType(*link, sid)) add(Kind::Keys, "", 0);
-    add(Kind::Focus, tr(STR_AGENTS_OPEN_ON_PC), 0);
   }
-  if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
+  // The Trail: a daemon that serves graphs, an agent that is not a job.
+  const bool trail = !requestOnly && s && s->agent != AL_AGENT_SHELL && link->peerMinor() >= agentlink::GRAPH_MINOR;
+  if (leaf == FocusLeaf::Trail && !trail) leaf = FocusLeaf::Now;
+  const bool requestShown = a && leaf == FocusLeaf::Request;
+  const agentlink::Graph* graph = link->graph().sid == sid ? &link->graph() : nullptr;
 
   // The view: the shell, the leaves and the board as acts, at the same indexes.
   agentui::FocusView& v = view;
@@ -159,7 +161,7 @@ void AgentDetailActivity::rebuild() {
     }
   }
   if (s) {
-    agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, link->unixNow(), link->privacy(), v);
+    agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, link->unixNow(), link->privacy(), v, graph);
   } else {
     // A request whose session the reader does not hold: its title names the screen.
     const char* name = a && a->title[0] ? a->title : tr(STR_AGENTS);
@@ -168,10 +170,17 @@ void AgentDetailActivity::rebuild() {
     v.age[0] = '\0';
     v.summary[0] = '\0';
     v.preview[0] = '\0';
-    v.stepCount = 0;
     v.lm = 0;
     v.cardInert = false;
+    v.working = false;
+    v.ribbonCount = 0;
+    v.qd[0] = '\0';
+    v.rpCount = 0;
+    v.graphIn = false;
+    v.nodeCount = 0;
   }
+  v.trail = trail;
+  v.earlier = tr(STR_AGENTS_EARLIER);
   if (!v.name[0] && a) agentlink::copyText(v.name, sizeof(v.name), a->title, strlen(a->title));
   if (a) {
     agentui::focusRequestFrom(*a, s, &d, link->privacy(), millis(), link->unixNow(), v, reviewGone);
@@ -180,9 +189,30 @@ void AgentDetailActivity::rebuild() {
     v.rid = 0;
     v.leftS = 0;
   }
-  v.leaf = a ? leaf : FocusLeaf::Now;
-  v.actCount = static_cast<uint8_t>(buttonCount);
-  for (int i = 0; i < buttonCount; ++i) {
+  v.leaf = a || leaf != FocusLeaf::Request ? leaf : FocusLeaf::Now;
+  if (!requestShown) {
+    // The Now leaf's acts make its board, one button each; the Trail has none.
+    agentui::FocusNowCaps caps;
+    caps.canType = agentscreens::canType(*link, sid);
+    caps.types = link->repliesOffered();
+    if (v.leaf == FocusLeaf::Trail || !s) {
+      v.actCount = 0;
+    } else {
+      agentui::focusNowActs(v, caps);
+    }
+    buttonCount = 0;
+    for (int i = 0; i < v.actCount && buttonCount < static_cast<int>(MAX_BUTTONS); ++i) {
+      Button& b = buttons[buttonCount++];
+      b = Button{};
+      b.kind = Kind::Now;
+      b.a = static_cast<uint8_t>(i);
+      b.off = v.acts[i].off;
+      b.holdMs = agentui::focusCommand(v, i).holdMs;
+    }
+  }
+  if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
+  if (requestShown) v.actCount = static_cast<uint8_t>(buttonCount);
+  for (int i = 0; requestShown && i < buttonCount; ++i) {
     const Button& b = buttons[i];
     agentui::FocusActView& out = v.acts[i];
     out = agentui::FocusActView{};
@@ -214,15 +244,11 @@ void AgentDetailActivity::rebuild() {
       case Kind::Focus:
         out.act = FocusAct::OnPc;
         break;
-      case Kind::Keys:
-        out.act = FocusAct::Keys;
-        break;
-      case Kind::Message:
-        out.act = FocusAct::Message;
-        break;
       case Kind::Review:
         out.act = FocusAct::Review;
         break;
+      case Kind::Now:
+        break;  // the Now leaf's own acts
     }
     if (b.kind == Kind::Option || b.kind == Kind::Toggle) {
       agentlink::copyText(out.label, sizeof(out.label), b.label, strlen(b.label));
@@ -333,13 +359,20 @@ void AgentDetailActivity::returned() {
 bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) {
   Link* link = agentlinksvc::link();
   if (!link) return false;
-  if (button.kind == Kind::Message) {
-    openMessage();
-    return true;
-  }
-  if (button.kind == Kind::Keys) {
-    openKeys();
-    return true;
+  if (button.off) return false;
+  // The Now leaf: what the act sends (one command each), or the screen it opens.
+  const agentui::FocusCommand now =
+      button.kind == Kind::Now ? agentui::focusCommand(view, button.a) : agentui::FocusCommand{};
+  if (button.kind == Kind::Now) {
+    if (now.cmd == agentui::FocusCmd::None) return false;
+    if (now.cmd == agentui::FocusCmd::OpenMessage) {
+      openMessage();
+      return true;
+    }
+    if (now.cmd == agentui::FocusCmd::OpenKeys) {
+      openKeys();
+      return true;
+    }
   }
   if (button.kind == Kind::Review) {
     openReview();
@@ -387,13 +420,40 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     case Kind::Focus:
       id = link->focus(sid, rid);
       break;
-    case Kind::Keys:
-    case Kind::Message:
     case Kind::Review:
       break;  // opened above
+    case Kind::Now:
+      switch (now.cmd) {
+        case agentui::FocusCmd::Focus:
+          id = link->focus(sid, rid);
+          break;
+        case agentui::FocusCmd::Cancel:
+          id = link->cancel(sid, heldMs);
+          break;
+        case agentui::FocusCmd::NotifyOn:
+        case agentui::FocusCmd::NotifyOff:
+          id = link->notifyDone(sid, now.cmd == agentui::FocusCmd::NotifyOn);
+          break;
+        case agentui::FocusCmd::Snooze:
+          id = link->snooze(sid, now.arg);
+          break;
+        case agentui::FocusCmd::Unqueue:
+          id = link->unqueue(sid);
+          break;
+        case agentui::FocusCmd::TypeReply:
+          id = link->typeReply(sid, now.arg);
+          break;
+        case agentui::FocusCmd::Rerun:
+          id = link->rerun(sid, heldMs);
+          break;
+        default:
+          break;  // opened above
+      }
+      break;
   }
   pendingCmd = id;
-  pendingAnswers = button.kind != Kind::Focus;
+  // An answer to the request: once accepted its clear closes the screen. Not the agent's own commands.
+  pendingAnswers = button.kind != Kind::Focus && button.kind != Kind::Now;
   LOG_INF("ALINK", "cmd %u sent: kind %d sid %u rid %u", static_cast<unsigned>(id), static_cast<int>(button.kind),
           static_cast<unsigned>(sid), static_cast<unsigned>(rid));
   feedback = id ? tr(STR_AGENTS_SENT) : tr(STR_AGENTS_REFUSED);
@@ -452,6 +512,8 @@ bool AgentDetailActivity::switchAgent(const int step) {
   const Attention* a = m.attentionForSession(sid);
   rid = a ? a->rid : 0;
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
+  graphAskedAt = 0;
+  refusedUntil = 0;
   memset(picks, 0, sizeof(picks));
   selected = 0;
   pendingAnswers = false;
@@ -466,25 +528,72 @@ bool AgentDetailActivity::switchAgent(const int step) {
     rebuild();
     layout();
   }
+  if (leaf == FocusLeaf::Now && view.working && askGraph(true)) {
+    return true;
+  }
   repaint();
   return true;
 }
 
 void AgentDetailActivity::showLeaf(const FocusLeaf to) {
-  if (to == leaf || (to == FocusLeaf::Request && rid == 0) || requestOnly) return;
+  if (to == leaf || (to == FocusLeaf::Request && rid == 0) || (to == FocusLeaf::Trail && !view.trail) || requestOnly) {
+    return;
+  }
   leaf = to;
   selected = 0;
   feedback = nullptr;
   feedbackMsg[0] = '\0';
+  refusedUntil = 0;
   refresh();
+  // The Trail asks for its graph as it opens, and Now for the ribbon of an agent at work.
+  if ((to == FocusLeaf::Trail || (to == FocusLeaf::Now && view.working)) && askGraph(true)) {
+    return;
+  }
   repaint();
 }
 
 void AgentDetailActivity::turnLeaf(const int step) {
-  // Two leaves today (Request and Now): either step turns to the other one.
-  (void)step;
-  if (rid == 0) return;
-  showLeaf(leaf == FocusLeaf::Request ? FocusLeaf::Now : FocusLeaf::Request);
+  // The tabs shown, in their order: step from the one shown, wrapping.
+  const int n = geo.tabCount;
+  if (n < 2 || geo.activeTab < 0) return;
+  const int next = ((geo.activeTab + step) % n + n) % n;
+  showLeaf(geo.tabLeaf[next]);
+}
+
+bool AgentDetailActivity::askGraph(const bool opening) {
+  Link* link = agentlinksvc::link();
+  if (!link || link->peerMinor() < agentlink::GRAPH_MINOR) return false;
+  const agentlink::Session* s = sessionOf(link->model(), sid);
+  if (!s || s->agent == AL_AGENT_SHELL) return false;
+  const unsigned long now = millis();
+  if (!opening) {
+    if (graphAskedAt && s->n == graphAskedN && link->graph().sid == sid) return false;
+    if (graphAskedAt && now - graphAskedAt < GRAPH_EVERY_MS) return false;
+  }
+  graphAskedVer = link->graphVersion();
+  if (link->fetchGraph(sid) == 0) return false;
+  LOG_INF("ALINK", "focus graph: sid %u n %u", static_cast<unsigned>(sid), static_cast<unsigned>(s->n));
+  graphAskedAt = now ? now : 1;
+  graphAskedN = s->n;
+  graphWaitUntil = now + GRAPH_WAIT_MS;
+  if (graphWaitUntil == 0) graphWaitUntil = 1;
+  return true;
+}
+
+void AgentDetailActivity::waitForGraph() {
+  const Link* link = agentlinksvc::link();
+  const bool in = link && link->graphVersion() != graphAskedVer;
+  if (!in && static_cast<long>(millis() - graphWaitUntil) < 0) return;
+  graphWaitUntil = 0;
+  refresh();
+  repaint();
+}
+
+void AgentDetailActivity::touchedLeaf() {
+  if (askGraph(false)) return;  // painted once the graph is in
+  refresh();
+  hashScreen();
+  if (wantAll != shownAll) repaint();
 }
 
 bool AgentDetailActivity::nextQuestion(const bool wrap) {
@@ -546,6 +655,8 @@ void AgentDetailActivity::loop() {
       feedbackMsg[0] = '\0';
     } else {
       snprintf(feedbackMsg, sizeof(feedbackMsg), "%s", out.msg);
+      refusedUntil = millis() + REFUSED_MS;
+      if (refusedUntil == 0) refusedUntil = 1;
     }
     scannedVersion = 0;  // rebuild below
     if (out.ok && pendingAnswers && rid) {
@@ -565,6 +676,25 @@ void AgentDetailActivity::loop() {
     refresh();
     hashScreen();
   }
+  // A graph that came: into the view, painted with the next repaint (never by itself).
+  if (link->graphVersion() != scannedGraph) {
+    scannedGraph = link->graphVersion();
+    if (!graphWaitUntil) {
+      refresh();
+      hashScreen();
+    }
+  }
+  if (graphWaitUntil) waitForGraph();
+  // A refusal has shown long enough: its cross and reason go.
+  if (refusedUntil && !foldUntil && static_cast<long>(millis() - refusedUntil) >= 0) {
+    refusedUntil = 0;
+    if (feedback == tr(STR_AGENTS_REFUSED)) {
+      feedback = nullptr;
+      feedbackMsg[0] = '\0';
+      refresh();
+      repaint();
+    }
+  }
   if (openWaitUntil) {
     // The first paint: once the review body is in, or after OPEN_WAIT_MS with the path and counts.
     if (view.loading && static_cast<long>(millis() - openWaitUntil) < 0) return;
@@ -572,7 +702,8 @@ void AgentDetailActivity::loop() {
     repaint();
   }
   // While a command's result or the request's clear is awaited, its repaint is held (foldUntil).
-  if (!foldUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
+  // While the graph asked for is awaited, its repaint is held too (graphWaitUntil).
+  if (!foldUntil && !graphWaitUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
 
   if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.rail.back))) {
     finish();
@@ -584,7 +715,8 @@ void AgentDetailActivity::loop() {
   const Button* button = selected < buttonCount && !view.lost ? &buttons[selected] : nullptr;
   const AgentHold::Event key = hold.pollKey(mappedInput, button ? selected : -1, button ? button->holdMs : 0, millis());
   if (key == AgentHold::Event::Down) {
-    feedback = nullptr;  // a refusal shows until the next press
+    feedback = nullptr;  // a new press ends a refusal's showing
+    refusedUntil = 0;
     return;
   }
   if (key == AgentHold::Event::Armed) {
@@ -645,7 +777,7 @@ void AgentDetailActivity::loop() {
 int AgentDetailActivity::buttonAt(const int x, const int y) const {
   if (view.lost) return -1;
   for (int i = 0; i < buttonCount; ++i) {
-    if (geo.acts[i].contains(x, y)) return i;
+    if (geo.acts[i].contains(x, y)) return buttons[i].off ? -1 : i;
   }
   return -1;
 }
@@ -680,6 +812,9 @@ bool AgentDetailActivity::handleTouch() {
         case FocusHit::Content:
           openReview();
           return true;
+        case FocusHit::Leaf:
+          touchedLeaf();
+          return true;
         default:
           break;  // the buttons act through the hold below
       }
@@ -693,7 +828,8 @@ bool AgentDetailActivity::handleTouch() {
       return hold.active();
     case AgentHold::Event::Down:
       selected = hold.target();  // no repaint yet: a tap repaints once, when it acts
-      feedback = nullptr;        // a refusal shows until the next press
+      feedback = nullptr;        // a new press ends a refusal's showing
+      refusedUntil = 0;
       return true;
     case AgentHold::Event::Armed:
       // Held long enough: a buzz says let go to send, saving the panel a refresh; without one the

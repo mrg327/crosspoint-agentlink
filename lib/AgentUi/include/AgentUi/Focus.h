@@ -14,15 +14,17 @@
 #include "Text.h"
 #include "Tokens.h"
 
-// Focus (PLAN 7.5 to 7.7): one agent as leaves you turn. The shell is a rail, a row of leaf tabs
+// Focus (PLAN 7.5 to 7.8): one agent as leaves you turn. The shell is a rail, a row of leaf tabs
 // and the leaf under them. The Request leaf shows what a waiting request asks (an approval with its
 // content box, a choice of options, a question, a form of questions, a notice) and its answers; the
-// Now leaf what the agent is doing. Which answers there are, and what each sends, is the activity's
-// (AgentDetailActivity's button board): the view takes them in its order as `acts`, the layout gives
-// each its box at the same index. Built in loop(), laid out from Tokens only, drawn through a Canvas.
+// Now leaf what the agent is doing and what you can do to it; the Trail leaf the turn's calls as a
+// map. The Request leaf's answers are the activity's (AgentDetailActivity's button board): the view
+// takes them in its order as `acts`. The Now leaf's acts come from focusNowActs() and what each
+// sends from focusCommand(). The layout gives each act its box at the same index. Built in loop(),
+// laid out from Tokens only, drawn through a Canvas.
 namespace agentui {
 
-enum class FocusLeaf : uint8_t { Request, Now };
+enum class FocusLeaf : uint8_t { Request, Now, Trail };
 
 // What the Request leaf asks.
 enum class FocusVariant : uint8_t {
@@ -54,6 +56,12 @@ enum class FocusAct : uint8_t {
   Dismiss,  // outline, check, tap: acknowledges a notice
   Keys,     // the Now leaf: the keyboard
   Message,  // the Now leaf: the message card, opens Review
+  Unqueue,  // the Now leaf: the queued message's cross, tap: drops it
+  Reply,    // the Now leaf: suggested reply `a` as a row, hold 1 s: types it
+  Rerun,    // the Now leaf: a job that ended, hold 1 s: runs it again (in the keyboard's place)
+  Stop,     // the Now leaf: hold 1 s: interrupts the turn
+  Bell,     // the Now leaf: tap: notify when done, on or off
+  Snooze,   // the Now leaf: tap: no banner, pip or glow from this agent for 30 minutes
 };
 
 constexpr int FOCUS_ACTS = 20;
@@ -62,7 +70,8 @@ struct FocusActView {
   uint8_t a = 0;
   uint8_t b = 0;
   bool picked = false;
-  char label[49] = {};  // an option's text
+  bool off = false;     // drawn hatched; does nothing (the Now leaf's buttons that do not apply now)
+  char label[49] = {};  // an option's or a reply's text
 };
 
 // ---- The content box's text: the start of a review body or a request's text, and its line index.
@@ -92,7 +101,10 @@ void indexFocusExcerpt(const Canvas& canvas, int width, FocusExcerpt& ex);
 
 // ---- The view.
 
-constexpr int FOCUS_STEPS = 3;
+constexpr int FOCUS_RIBBON = 12;  // the ribbon's calls: 12 of 36 px fit the leaf
+constexpr int FOCUS_NODES = static_cast<int>(agentlink::GRAPH_MAX_NODES);
+constexpr int FOCUS_LANES = static_cast<int>(agentlink::GRAPH_MAX_LANES);
+constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
 
 struct FocusView {
   // The shell.
@@ -139,13 +151,39 @@ struct FocusView {
   char reason[48] = {};
 
   // The Now leaf.
-  uint8_t stepCount = 0;
-  uint8_t steps[FOCUS_STEPS] = {};  // call kinds, newest first
-  bool cardInert = false;           // a message exists but its text is withheld (privacy meta)
-  uint32_t lm = 0;                  // the last message's id; 0 = none
+  bool trail = false;      // the Trail tab: the daemon serves graphs and the session is not a job
+  bool working = false;    // the agent works: the summary, stop and the bell
+  bool ntf = false;        // notify when done is armed (the bell filled)
+  bool cardInert = false;  // a message exists but its text is withheld (privacy meta)
+  bool jobRunning = false;
+  uint8_t ctx = CTX_NONE;  // context fill, percent
+  uint8_t pm = 0;          // permission mode: its mark when not default
+  uint8_t prs = 0;         // the pull request's review state
+  uint8_t ribbonCount = 0;
+  uint8_t rpCount = 0;                   // suggested replies held in rp
+  uint8_t exitCode = NO_EXIT;            // a job's exit status
+  int16_t jobFill = -1;                  // a running job's elapsed time against its estimate, per mille
+  uint32_t jobS = 0;                     // a job's elapsed (running) or whole (ended) time, s
+  uint32_t pr = 0;                       // the branch's pull request; 0 = none
+  uint32_t lm = 0;                       // the last message's id; 0 = none
+  TurnChips turn;                        // a finished turn's figures
+  RibbonCall ribbon[FOCUS_RIBBON] = {};  // oldest first
   char age[8] = {};
+  char model[17] = {};
   char summary[81] = {};
   char preview[161] = {};
+  char qd[49] = {};                 // the queued message's start
+  char ask[121] = {};               // the agent's closing question (session q)
+  char rp[FOCUS_REPLIES][25] = {};  // its suggested replies
+
+  // The Trail leaf: the daemon's graph of this session (core GRAPH.md).
+  bool graphIn = false;  // a graph of this session is held (else the leaf waits for it)
+  uint8_t nodeCount = 0;
+  uint16_t calls = 0;                // calls in the turn (session n), 0 = unknown
+  uint32_t drop = 0;                 // older calls left out
+  uint16_t nodes[FOCUS_NODES] = {};  // oldest first; bits 0-3 kind, 4-5 state, 6-8 lane, 9 fork, 10 merge
+  uint8_t la[FOCUS_LANES] = {};      // per lane, the sub-agent's kind
+  const char* earlier = nullptr;     // the word after "+12" ("earlier"), from tr()
 };
 
 // The parts of the view that come from the model, for request `a` of session `s` (may be null).
@@ -154,9 +192,46 @@ struct FocusView {
 // acts and the Now leaf as they are.
 void focusRequestFrom(const agentlink::Attention& a, const agentlink::Session* s, const agentlink::Detail* detail,
                       uint8_t privacy, uint32_t nowMs, uint32_t nowUnix, FocusView& out, bool reviewGone = false);
-// The Now leaf and the state for session `s`.
+// The Now and Trail leaves and the state for session `s`. `graph` (may be null) is the link's one
+// graph: used when it is this session's.
 void focusNowFrom(const agentlink::Session& s, bool waiting, bool asks, uint32_t nowUnix, uint8_t privacy,
-                  FocusView& out);
+                  FocusView& out, const agentlink::Graph* graph = nullptr);
+
+// ---- The Now leaf's acts and what each sends.
+
+// What the activity knows that the view does not.
+struct FocusNowCaps {
+  bool canType = false;  // agentscreens::canType(): the keyboard opens for this agent
+  bool types = false;    // the daemon types into terminals (welcome replies): stop and replies work
+};
+// Replaces the view's acts with the Now leaf's, in this order: the message card, the queued message's
+// cross, the suggested replies, then the bar's five: the keyboard (Run again for a job that ended),
+// on PC, stop, the bell, snooze. A button that does not apply now is kept, `off`.
+void focusNowActs(FocusView& v, const FocusNowCaps& caps);
+
+// The command behind a Now leaf act. `holdMs` is the hold it needs (the daemon's floor), `arg` the
+// reply's index or the snooze's minutes. None for an act that is off, out of range or not the Now
+// leaf's (the Request leaf's answers are the activity's board).
+enum class FocusCmd : uint8_t {
+  None,
+  OpenKeys,     // AgentKeysActivity
+  OpenMessage,  // Review of the last message
+  Focus,        // Link::focus
+  Cancel,       // Link::cancel, hold
+  NotifyOn,     // Link::notifyDone(sid, true)
+  NotifyOff,    // Link::notifyDone(sid, false)
+  Snooze,       // Link::snooze(sid, arg)
+  Unqueue,      // Link::unqueue
+  TypeReply,    // Link::typeReply(sid, arg), hold
+  Rerun,        // Link::rerun, hold
+};
+constexpr uint8_t FOCUS_SNOOZE_MIN = 30;
+struct FocusCommand {
+  FocusCmd cmd = FocusCmd::None;
+  uint16_t holdMs = 0;
+  uint8_t arg = 0;
+};
+FocusCommand focusCommand(const FocusView& v, int act);
 
 // ---- The layout: every zone and everything you can tap. From Tokens only.
 
@@ -169,7 +244,20 @@ constexpr int FOCUS_NOTE_H = 30;
 constexpr int FOCUS_CONTEXT_H = 30;
 constexpr int FOCUS_FOOT_H = 24;   // the eye and the open mark at the box's foot
 constexpr int FOCUS_STATE_H = 72;  // the Now leaf's state row
+constexpr int FOCUS_META_H = 44;
+constexpr int FOCUS_RIBBON_H = 56;
+constexpr int FOCUS_QUEUED_H = 56;  // the queued message's card
+constexpr int FOCUS_CHIPS_H = 40;   // the turn's figures; a job's bar or exit
+constexpr int FOCUS_CARD_H = 144;   // the message card: three lines of Body
+constexpr int FOCUS_INERT_H = 56;   // the message card without its text (privacy meta)
+constexpr int FOCUS_REPLY_H = 56;   // a suggested reply
+constexpr int FOCUS_ASK_LINES = 2;  // the agent's question, Body
+constexpr int FOCUS_REASON_H = 30;  // a refusal's cross and reason, over the bar
 constexpr int FOCUS_SUMMARY_LINES = 2;
+constexpr int FOCUS_CELL = 56;  // a Trail cell
+constexpr int FOCUS_TRAIL_COLS = 8;
+constexpr int FOCUS_TRAIL_HEAD_H = 44;
+constexpr int FOCUS_TRAIL_FOOT_H = 44;
 constexpr int FOCUS_QUESTION_LINES = 5;  // Body lines a question takes at most
 
 struct FocusLayout {
@@ -197,24 +285,57 @@ struct FocusLayout {
   Box context;   // the project and the branch; a refused answer's reason in their place
   Box sendSlot;  // Question and Form: where Send is, drawn off until every question is picked
 
-  // The Now leaf.
+  // The Now leaf. Each card is empty when it does not apply or did not fit.
   Box state;
+  Box meta;
+  Box ribbon;
   Box summary;
-  Box card;
+  Box queued;   // the queued message's card (its cross is an act)
+  Box figures;  // the turn's figures
+  Box job;      // a job's bar, or its exit status
+  Box card;     // the message card
   Box cardText;
   int cardLines = 0;
+  Box ask;     // the agent's question (its replies are acts)
+  Box bar;     // the action bar
+  Box reason;  // a refused command's cross and reason
+
+  // The Trail leaf.
+  Box trailHead;
+  Box grid;  // FOCUS_TRAIL_COLS cells of FOCUS_CELL a row, as many rows as fit
+  Box trailFoot;
 
   Box acts[FOCUS_ACTS];  // at the index of FocusView::acts; empty: not shown
 };
 
 void layoutFocus(const Box& area, const FocusView& view, FocusLayout& out);
+// The Now leaf's cards in the order they are left out when the leaf is short of room.
+enum class NowCard : uint8_t { Queued, Figures, Question, Job, Message };
+// Trail cell `i` (oldest first, eight to a row) of a layout; empty past the grid.
+Box trailCell(const FocusLayout& layout, int i);
+
+// How a graph node is drawn in a Trail cell.
+struct TrailMark {
+  const agentglyph::Glyph* glyph = nullptr;  // the kind's glyph: 28 px for the agent's own call, 20 for a sub-agent's
+  bool ring = false;                         // a sub-agent's call: a 36 px ring
+  bool dotted = false;                       // running: the ring dotted
+  bool cross = false;                        // failed
+  bool open = false;                         // fork: an opening bracket on the cell's right edge
+  bool close = false;                        // merge: a closing bracket
+  uint8_t lane = 0;                          // 1-7 under the ring; 0 for the agent's own
+};
+TrailMark trailMark(uint16_t node);
+// The lane kind's mark at a fork (graph la): explore, task, general, code review, research, plan;
+// null for unknown or other.
+const agentglyph::Glyph* laneKindGlyph(uint8_t laneKind);
 void drawFocus(Canvas& canvas, const FocusLayout& layout, const FocusView& view);
 
 // More to read than the content box shows (its foot shows the eye and the open mark).
 bool focusMore(const FocusLayout& layout, const FocusView& view);
 
-// What a tap at (x, y) does. `index`: the act (Act) or the tab (Tab).
-enum class FocusHit : uint8_t { None, Back, Pill, Tab, QuestionPill, Content, Act };
+// What a tap at (x, y) does. `index`: the act (Act) or the tab (Tab). An act that is off is None.
+// Leaf: anywhere else on the Now or Trail leaf (the activity looks again: a touch repaints).
+enum class FocusHit : uint8_t { None, Back, Pill, Tab, QuestionPill, Content, Act, Leaf };
 FocusHit hitFocus(const FocusLayout& layout, const FocusView& view, int x, int y, int* index = nullptr);
 
 // What the repaint gate compares: urgent is the request appearing or clearing, its content arriving,

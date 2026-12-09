@@ -64,7 +64,7 @@ void build(FocusScene& sc, const uint32_t sid, const uint8_t privacy = AL_PRIVAC
       if (m.attention(i).rid == a->rid) v.waitIndex = static_cast<uint8_t>(i + 1);
     }
   }
-  if (s) agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, NOW, privacy, v);
+  if (s) agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, NOW, privacy, v, &sc.graph);
   if (a) {
     agentui::focusRequestFrom(*a, s, sc.detail.get(), privacy, NOW_MS + 2000, NOW, v);
     v.leaf = FocusLeaf::Request;
@@ -147,7 +147,58 @@ void question(Attention& a, const uint8_t q, const char* header, const char* tex
   if (a.questionCount <= q) a.questionCount = static_cast<uint8_t>(q + 1);
 }
 
+// The Now leaf for `sid`, its acts as the activity lists them.
+void now(FocusScene& sc, const uint32_t sid, const bool canType = true, const bool types = true) {
+  build(sc, sid);
+  agentui::FocusNowCaps caps;
+  caps.canType = canType;
+  caps.types = types;
+  agentui::focusNowActs(sc.view, caps);
+  sc.view.trail = !sc.view.job;  // as against a daemon that serves graphs
+}
+
+// A turn's graph for `sid`: `n` nodes, the last running.
+void graphOf(FocusScene& sc, const uint32_t sid, std::initializer_list<uint16_t> nodes, const uint32_t drop = 0) {
+  agentlink::Graph& g = sc.graph;
+  g = agentlink::Graph{};
+  g.sid = sid;
+  g.drop = drop;
+  g.hasGen = true;
+  g.gen = 7;
+  for (const uint16_t n : nodes) {
+    if (g.count < agentlink::GRAPH_MAX_NODES) g.nodes[g.count++] = n;
+  }
+}
+
+// A working agent: model, branch, context, a pull request, a graph with a sub-agent, a summary, a
+// last message.
+Session& working(FocusScene& sc) {
+  Session& s = addSession(sc.model, 2, "firmware", AL_SESS_STATE_WORK, 14 * 60);
+  meta(s, "ota-delta");
+  s.ctx = 71;
+  s.pm = AL_PERM_MODE_ACCEPT_EDITS;
+  s.pr = 77;
+  s.n = 13;
+  put(s.tool, "Bash");
+  put(s.sum, "Applying the patch to the second slot and checking its hash");
+  s.lm = 7;
+  s.ll = static_cast<uint32_t>(strlen(REVIEW_MESSAGE));
+  put(s.lp, REVIEW_MESSAGE);
+  using namespace agentui;
+  graphOf(sc, 2,
+          {graphNode(KIND_READ), graphNode(KIND_SEARCH), graphNode(KIND_EDIT), graphNode(KIND_SHELL),
+           graphNode(KIND_AGENT, 1, 0, false, false), graphNode(KIND_READ, 1, 1, true), graphNode(KIND_SEARCH, 1, 1),
+           graphNode(KIND_READ, 1, 1, false, true), graphNode(KIND_EDIT), graphNode(KIND_TEST, 2),
+           graphNode(KIND_SHELL), graphNode(KIND_EDIT), graphNode(KIND_SHELL, 0)});
+  return s;
+}
+
 }  // namespace
+
+uint16_t graphNode(const uint8_t kind, const uint8_t state, const uint8_t lane, const bool fork, const bool merge) {
+  return static_cast<uint16_t>((kind & 0x0F) | ((state & 3) << 4) | ((lane & 7) << 6) | (fork ? 1 << 9 : 0) |
+                               (merge ? 1 << 10 : 0));
+}
 
 void addAct(agentui::FocusView& v, const FocusAct act, const char* label, const uint8_t a, const uint8_t b,
             const bool picked) {
@@ -162,18 +213,12 @@ void addAct(agentui::FocusView& v, const FocusAct act, const char* label, const 
 }
 
 std::vector<std::string> focusSceneNames() {
-  return {"focus-request-diff",
-          "focus-request-plan",
-          "focus-request-command",
-          "focus-request-norule",
-          "focus-request-loading",
-          "focus-options",
-          "focus-question",
-          "focus-form",
-          "focus-notice",
-          "focus-now-basic",
-          "focus-lost",
-          "focus-refused"};
+  return {"focus-request-diff",    "focus-request-plan", "focus-request-command", "focus-request-norule",
+          "focus-request-loading", "focus-options",      "focus-question",        "focus-form",
+          "focus-notice",          "focus-lost",         "focus-refused",         "focus-now-working",
+          "focus-now-done-ask",    "focus-now-queued",   "focus-now-job",         "focus-now-job-ended",
+          "focus-now-error",       "focus-now-meta",     "focus-now-refused",     "focus-trail-small",
+          "focus-trail-full",      "focus-trail-empty"};
 }
 
 std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
@@ -272,20 +317,134 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     build(*sc, 4);
     addAct(sc->view, FocusAct::Dismiss);
     addAct(sc->view, FocusAct::OnPc);
-  } else if (name == "focus-now-basic") {
+  } else if (name == "focus-now-working" || name == "focus-now-refused") {
+    working(*sc);
+    now(*sc, 2);
+    if (name == "focus-now-refused") {
+      for (int i = 0; i < sc->view.actCount; ++i) {
+        if (sc->view.acts[i].act == FocusAct::Stop) sc->view.refused = static_cast<int8_t>(i);
+      }
+      put(sc->view.reason, "hold too short");
+    }
+  } else if (name == "focus-now-queued") {
+    Session& s = working(*sc);
+    put(s.qd, "also bump the version in the manifest before you tag it");
+    s.ntf = true;
+    now(*sc, 2);
+  } else if (name == "focus-now-done-ask") {
+    Session& s = addSession(m, 3, "infra", AL_SESS_STATE_DONE, 3600);
+    meta(s, "fix/retry");
+    s.ctx = 31;
+    s.pr = 131;
+    s.prs = AL_PR_STATE_APPROVED;
+    s.turn.has =
+        agentlink::TURN_FC | agentlink::TURN_LA | agentlink::TURN_LR | agentlink::TURN_TP | agentlink::TURN_DUR;
+    s.turn.fc = 3;
+    s.turn.la = 40;
+    s.turn.lr = 12;
+    s.turn.tp = true;
+    s.turn.dur = 12 * 60;
+    put(s.lp,
+        "The retry now backs off from 1 s to 30 s and gives up after five tries. The tests pass, and the "
+        "old constant is no longer used anywhere.");
+    s.lm = 9;
+    s.ll = 400;
+    put(s.q, "Shall I remove the old constant too?");
+    put(s.rp[0], "Yes, remove it");
+    put(s.rp[1], "Keep it");
+    s.rpCount = 2;
+    now(*sc, 3);
+  } else if (name == "focus-now-job" || name == "focus-now-job-ended") {
+    const bool ended = name == "focus-now-job-ended";
+    Session& s =
+        addSession(m, 6, "webapp", ended ? AL_SESS_STATE_DONE : AL_SESS_STATE_WORK, ended ? 20 : 25, AL_AGENT_SHELL);
+    put(s.sum, "cargo test --release --workspace");
+    s.t0 = ended ? NOW - 62 : NOW - 25;
+    s.eta = 40;
+    if (ended) s.exit = 101;
+    now(*sc, 6, !ended, true);
+  } else if (name == "focus-now-error") {
+    Session& s = addSession(m, 4, "notes", AL_SESS_STATE_ERROR, 300, AL_AGENT_COPILOT);
+    meta(s, "main");
+    s.ctx = 54;
+    s.n = 6;
+    s.turn.has = agentlink::TURN_FC | agentlink::TURN_TP | agentlink::TURN_DUR;
+    s.turn.fc = 1;
+    s.turn.tp = false;
+    s.turn.dur = 95;
+    put(s.lp, "The build fails: the linker cannot find the new symbol in the notes index.");
+    s.lm = 11;
+    s.ll = static_cast<uint32_t>(strlen(s.lp));
+    using namespace agentui;
+    graphOf(*sc, 4,
+            {graphNode(KIND_READ), graphNode(KIND_EDIT), graphNode(KIND_SHELL), graphNode(KIND_READ),
+             graphNode(KIND_EDIT), graphNode(KIND_SHELL, 2)});
+    now(*sc, 4);
+  } else if (name == "focus-now-meta") {
+    Session& s = addSession(m, 5, "api", AL_SESS_STATE_IDLE, 2 * 3600);
+    put(s.br, "feature/session-store-on-sqlite-with-migrations");
+    put(s.mdl, "<model>");
+    s.pm = AL_PERM_MODE_BYPASS;
+    s.ctx = 93;
+    s.pr = 2048;
+    s.prs = AL_PR_STATE_CHANGES;
+    put(s.lp, "Moved the session store to SQLite.");
+    s.lm = 3;
+    s.ll = static_cast<uint32_t>(strlen(s.lp));
+    now(*sc, 5, true, false);
+  } else if (name == "focus-trail-small" || name == "focus-trail-full" || name == "focus-trail-empty") {
     Session& s = addSession(m, 2, "firmware", AL_SESS_STATE_WORK, 14 * 60);
     meta(s, "ota-delta");
-    agentlink::pushStep(s, Step::Read, NOW - 90);
-    agentlink::pushStep(s, Step::Run, NOW - 40);
-    agentlink::pushStep(s, Step::Edit, NOW - 5);
-    put(s.sum, "Porting the display driver to the new panel");
-    s.lm = 7;
-    s.ll = static_cast<uint32_t>(strlen(REVIEW_MESSAGE));
-    put(s.lp, REVIEW_MESSAGE);
-    build(*sc, 2);
-    addAct(sc->view, FocusAct::Message);
-    addAct(sc->view, FocusAct::Keys);
-    addAct(sc->view, FocusAct::OnPc);
+    using namespace agentui;
+    if (name == "focus-trail-small") {
+      s.n = 7;
+      graphOf(*sc, 2,
+              {graphNode(KIND_READ), graphNode(KIND_SEARCH), graphNode(KIND_READ), graphNode(KIND_EDIT),
+               graphNode(KIND_TEST, 2), graphNode(KIND_EDIT), graphNode(KIND_SHELL, 0)});
+    } else if (name == "focus-trail-full") {
+      // 76 calls in the turn, the newest 64 held; three sub-agents (explore, task, code review).
+      s.n = 76;
+      agentlink::Graph& g = sc->graph;
+      g = agentlink::Graph{};
+      g.sid = 2;
+      g.drop = 12;
+      g.hasGen = true;
+      const uint8_t mainKinds[] = {KIND_READ, KIND_EDIT, KIND_SHELL, KIND_SEARCH, KIND_EDIT, KIND_GIT, KIND_READ};
+      const uint8_t subKinds[] = {KIND_READ, KIND_SEARCH, KIND_READ, KIND_WEB, KIND_READ};
+      int k = 0;
+      const auto push = [&g](const uint16_t node) {
+        if (g.count < agentlink::GRAPH_MAX_NODES) g.nodes[g.count++] = node;
+      };
+      for (int i = 0; i < 6; ++i) push(graphNode(mainKinds[k++ % 7]));
+      push(graphNode(KIND_AGENT));
+      push(graphNode(KIND_AGENT));
+      push(graphNode(KIND_AGENT));
+      // Three lanes interleaved, each forking and merging.
+      for (int i = 0; i < 9; ++i) {
+        for (uint8_t lane = 1; lane <= 3; ++lane) {
+          const bool fork = i == 0;
+          const bool merge = i == 8 - lane;  // they stop one after another
+          if (i > 8 - lane) continue;
+          push(graphNode(subKinds[(i + lane) % 5], lane == 2 && i == 3 ? 2 : 1, lane, fork, merge));
+        }
+      }
+      while (g.count < 62) push(graphNode(mainKinds[k++ % 7], g.count == 50 ? 2 : 1));
+      push(graphNode(KIND_TEST));
+      push(graphNode(KIND_SHELL, 0));
+      g.la[1] = 1;
+      g.la[2] = 2;
+      g.la[3] = 4;
+      g.lanes = 4;
+    } else {
+      s.n = 0;
+      sc->graph = agentlink::Graph{};
+      sc->graph.sid = 2;
+    }
+    now(*sc, 2);
+    sc->view.trail = true;
+    sc->view.leaf = FocusLeaf::Trail;
+    sc->view.actCount = 0;  // the Trail has nothing to press
+    sc->view.earlier = "earlier";
   } else {
     return nullptr;
   }

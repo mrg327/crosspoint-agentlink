@@ -44,23 +44,6 @@ uint32_t secondsLeft(const Attention& a, const uint32_t nowMs, const uint32_t no
   return 0;
 }
 
-uint8_t stepKind(const agentlink::Step step) {
-  switch (step) {
-    case agentlink::Step::Edit:
-      return KIND_EDIT;
-    case agentlink::Step::Run:
-      return KIND_SHELL;
-    case agentlink::Step::Read:
-      return KIND_READ;
-    case agentlink::Step::Search:
-      return KIND_SEARCH;
-    case agentlink::Step::Web:
-      return KIND_WEB;
-    default:
-      return KIND_OTHER;
-  }
-}
-
 size_t firstLine(const char* t) {
   size_t n = 0;
   while (t[n] && t[n] != '\n') ++n;
@@ -187,18 +170,43 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
 }
 
 void focusNowFrom(const Session& s, const bool waiting, const bool asks, const uint32_t nowUnix, const uint8_t privacy,
-                  FocusView& out) {
+                  FocusView& out, const agentlink::Graph* graph) {
   const bool meta = privacy == AL_PRIVACY_META;
   out.look = sessionLook(s.state, waiting, asks);
   out.agent = s.agent;
   out.job = s.agent == AL_AGENT_SHELL;
+  out.working = s.state == AL_SESS_STATE_WORK || s.state == AL_SESS_STATE_START;
   copy(out.name, sizeof(out.name), s.repo);
   formatAge(out.age, sizeof(out.age), nowUnix, s.tst);
   copy(out.summary, sizeof(out.summary), meta ? "" : s.sum);
-  out.stepCount = 0;
-  for (size_t i = 0; i < agentlink::MAX_STEPS && out.stepCount < FOCUS_STEPS; ++i) {
-    if (s.steps[i] == agentlink::Step::None) break;
-    out.steps[out.stepCount++] = stepKind(s.steps[i]);
+  out.ntf = s.ntf;
+  out.ctx = s.ctx == agentlink::CTX_UNKNOWN ? CTX_NONE : (s.ctx > 100 ? 100 : s.ctx);
+  out.pm = s.pm;
+  out.prs = s.prs;
+  out.pr = s.pr;
+  copy(out.model, sizeof(out.model), s.mdl);
+  copy(out.branch, sizeof(out.branch), s.br);
+  // The ribbon while it works or has calls in this turn.
+  const int calls = ribbonFrom(s, graph, out.ribbon, FOCUS_RIBBON);
+  out.ribbonCount = static_cast<uint8_t>(out.working || s.n > 0 ? calls : 0);
+  out.turn = turnChipsOf(s.turn);
+  // A job: its time against its estimate while it runs, its exit status and length once it ended.
+  out.jobRunning = out.job && out.working;
+  out.exitCode = exitCodeOf(s);
+  out.jobFill = -1;
+  if (out.jobRunning) {
+    out.jobS = (nowUnix > s.t0 && s.t0 > 0) ? nowUnix - s.t0 : 0;
+    if (s.eta > 0 && s.t0 > 0 && nowUnix > 0) {
+      out.jobFill = static_cast<int16_t>(out.jobS >= s.eta ? 1000 : out.jobS * 1000 / s.eta);
+    }
+  } else {
+    out.jobS = (s.tst > s.t0 && s.t0 > 0) ? s.tst - s.t0 : 0;
+  }
+  copy(out.qd, sizeof(out.qd), s.qd);  // the owner's own words: shown under every privacy level
+  copy(out.ask, sizeof(out.ask), meta ? "" : s.q);
+  out.rpCount = 0;
+  for (size_t i = 0; !meta && i < s.rpCount && i < agentlink::MAX_REPLIES; ++i) {
+    copy(out.rp[out.rpCount++], sizeof(out.rp[0]), s.rp[i]);
   }
   copy(out.preview, sizeof(out.preview), meta ? "" : s.lp);
   // The start of a longer message ends in an ellipsis.
@@ -214,6 +222,125 @@ void focusNowFrom(const Session& s, const bool waiting, const bool asks, const u
   }
   out.cardInert = s.lm != 0 && out.preview[0] == '\0';
   out.lm = s.lm;
+
+  // The Trail: the graph when it is this session's.
+  out.calls = s.n;
+  out.graphIn = graph && graph->sid == s.sid;
+  out.nodeCount = 0;
+  out.drop = 0;
+  if (out.graphIn) {
+    out.nodeCount = graph->count < FOCUS_NODES ? graph->count : static_cast<uint8_t>(FOCUS_NODES);
+    memcpy(out.nodes, graph->nodes, out.nodeCount * sizeof(out.nodes[0]));
+    memcpy(out.la, graph->la, sizeof(out.la));
+    out.drop = graph->drop;
+  }
+}
+
+// ---- The Now leaf's acts
+
+void focusNowActs(FocusView& v, const FocusNowCaps& caps) {
+  v.actCount = 0;
+  const auto add = [&v](const FocusAct act, const bool off, const uint8_t a = 0, const char* label = "") {
+    if (v.actCount >= FOCUS_ACTS) return;
+    FocusActView& out = v.acts[v.actCount++];
+    out = FocusActView{};
+    out.act = act;
+    out.off = off;
+    out.a = a;
+    copy(out.label, sizeof(out.label), label);
+  };
+  if (v.lm && !v.cardInert) add(FocusAct::Message, false);
+  if (v.qd[0]) add(FocusAct::Unqueue, false);
+  // The suggested replies come with a finished turn; typing them needs a daemon that types.
+  for (uint8_t i = 0; !v.working && i < v.rpCount; ++i) add(FocusAct::Reply, !caps.types, i, v.rp[i]);
+  if (v.job && !v.working) {
+    add(FocusAct::Rerun, false);
+  } else {
+    add(FocusAct::Keys, !caps.canType);
+  }
+  add(FocusAct::OnPc, false);
+  add(FocusAct::Stop, !(v.working && caps.types));
+  add(FocusAct::Bell, !v.working);
+  add(FocusAct::Snooze, false);
+}
+
+FocusCommand focusCommand(const FocusView& v, const int act) {
+  FocusCommand c;
+  if (act < 0 || act >= v.actCount || act >= FOCUS_ACTS || v.lost) return c;
+  const FocusActView& a = v.acts[act];
+  if (a.off) return c;
+  switch (a.act) {
+    case FocusAct::Keys:
+      c.cmd = FocusCmd::OpenKeys;
+      break;
+    case FocusAct::Message:
+      c.cmd = FocusCmd::OpenMessage;
+      break;
+    case FocusAct::OnPc:
+      c.cmd = FocusCmd::Focus;
+      break;
+    case FocusAct::Unqueue:
+      c.cmd = FocusCmd::Unqueue;
+      break;
+    case FocusAct::Reply:
+      c.cmd = FocusCmd::TypeReply;
+      c.holdMs = static_cast<uint16_t>(agentlink::APPROVE_HOLD_MS);
+      c.arg = a.a;
+      break;
+    case FocusAct::Rerun:
+      c.cmd = FocusCmd::Rerun;
+      c.holdMs = static_cast<uint16_t>(agentlink::STOP_HOLD_MS);
+      break;
+    case FocusAct::Stop:
+      c.cmd = FocusCmd::Cancel;
+      c.holdMs = static_cast<uint16_t>(agentlink::STOP_HOLD_MS);
+      break;
+    case FocusAct::Bell:
+      c.cmd = v.ntf ? FocusCmd::NotifyOff : FocusCmd::NotifyOn;
+      break;
+    case FocusAct::Snooze:
+      c.cmd = FocusCmd::Snooze;
+      c.arg = FOCUS_SNOOZE_MIN;
+      break;
+    default:
+      break;  // the Request leaf's answers: the activity's board
+  }
+  return c;
+}
+
+// ---- The Trail's marks
+
+TrailMark trailMark(const uint16_t node) {
+  TrailMark m;
+  const uint8_t k = agentlink::graphKind(node);
+  const uint8_t kind = k < KIND_COUNT ? k : static_cast<uint8_t>(KIND_OTHER);
+  const uint8_t state = agentlink::graphState(node);
+  m.lane = agentlink::graphLane(node);
+  m.glyph = m.lane ? &kindGlyph<20>(kind) : &kindGlyph<28>(kind);
+  m.ring = m.lane != 0;
+  m.dotted = state == 0;
+  m.cross = state == 2;
+  m.open = agentlink::graphFork(node);
+  m.close = agentlink::graphMerge(node);
+  return m;
+}
+
+const ag::Glyph* laneKindGlyph(const uint8_t laneKind) {
+  switch (laneKind) {
+    case 1:
+      return &ag::search20;  // explore
+    case 2:
+    case 3:
+      return &ag::agent20;  // task, general purpose
+    case 4:
+      return &ag::eye20;  // code review
+    case 5:
+      return &ag::web20;  // research
+    case 6:
+      return &ag::plan20;  // plan
+    default:
+      return nullptr;
+  }
 }
 
 // ---- Layout
@@ -396,33 +523,106 @@ void layoutRequest(const Box& leaf, const FocusView& v, FocusLayout& out) {
   placeContent(block, v, out);
 }
 
+bool barAct(const FocusAct act) {
+  return act == FocusAct::Keys || act == FocusAct::Rerun || act == FocusAct::OnPc || act == FocusAct::Stop ||
+         act == FocusAct::Bell || act == FocusAct::Snooze;
+}
+
 void layoutNow(const Box& leaf, const FocusView& v, FocusLayout& out) {
   Box b = leaf.inset(PAD, 0);
   b.cutTop(GAP);
-  // The bar at the foot: the keyboard and on PC.
-  Box bar = b.cutBottom(BAR_H);
-  const Box buttons = bar.inset(0, (BAR_H - BTN_SECOND_H) / 2);
-  int idx[2];
+  // The bar at the foot: five quiet buttons in their act order.
+  out.bar = b.cutBottom(BAR_H);
+  int idx[FOCUS_ACTS];
   int n = 0;
-  int card = -1;
+  int message = -1;
+  int unqueue = -1;
+  int replies[FOCUS_REPLIES];
+  int nr = 0;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
-    if ((v.acts[i].act == FocusAct::Keys || v.acts[i].act == FocusAct::OnPc) && n < 2) idx[n++] = i;
-    if (v.acts[i].act == FocusAct::Message) card = i;
+    const FocusAct act = v.acts[i].act;
+    if (barAct(act)) idx[n++] = i;
+    if (act == FocusAct::Message) message = i;
+    if (act == FocusAct::Unqueue) unqueue = i;
+    if (act == FocusAct::Reply && nr < FOCUS_REPLIES) replies[nr++] = i;
   }
-  if (n > 0) splitRow(buttons, idx, n, out);
+  if (n > 0) splitRow(out.bar.inset(0, (BAR_H - BTN_SECOND_H) / 2), idx, n, out);
   b.cutBottom(GAP);
+
   out.state = b.cutTop(FOCUS_STATE_H);
+  out.meta = b.cutTop(FOCUS_META_H);
+  if (v.ribbonCount > 0) out.ribbon = b.cutTop(FOCUS_RIBBON_H);
+  // The summary while it works; a job's command line always.
+  if ((v.working || v.job) && v.summary[0]) out.summary = b.cutTop(FOCUS_SUMMARY_LINES * lineH(Font::Body));
   b.cutTop(GAP);
-  out.summary = b.cutTop(FOCUS_SUMMARY_LINES * lineH(Font::Body));
-  b.cutTop(GAP);
-  if (card >= 0 || v.cardInert) {
-    out.card = b;
-    out.cardText = Box{b.x + PAD, b.y + PAD + 28 + GAP, b.w - 2 * PAD, 0};
-    const int room = b.bottom() - PAD - out.cardText.y;
-    out.cardLines = room > 0 ? room / lineH(Font::Body) : 0;
-    out.cardText.h = out.cardLines * lineH(Font::Body);
-    if (card >= 0) out.acts[card] = b;
+  if (v.refused >= 0) {
+    out.reason = b.cutBottom(FOCUS_REASON_H);
+    b.cutBottom(GAP);
   }
+
+  // The cards, in NowCard order (the order they are left out in when short of room).
+  const bool ask = !v.working && v.ask[0] != '\0';
+  const int askH = ask ? FOCUS_ASK_LINES * lineH(Font::Body) : 0;
+  int h[5] = {};
+  h[static_cast<int>(NowCard::Queued)] = v.qd[0] ? FOCUS_QUEUED_H : 0;
+  h[static_cast<int>(NowCard::Figures)] = !v.working && !v.job && v.turn.has ? FOCUS_CHIPS_H : 0;
+  h[static_cast<int>(NowCard::Question)] =
+      ask || nr > 0 ? askH + (ask && nr > 0 ? GAP : 0) + nr * FOCUS_REPLY_H + (nr > 1 ? (nr - 1) * GAP : 0) : 0;
+  h[static_cast<int>(NowCard::Job)] = v.job ? FOCUS_CHIPS_H : 0;
+  h[static_cast<int>(NowCard::Message)] = message >= 0 ? FOCUS_CARD_H : (v.cardInert ? FOCUS_INERT_H : 0);
+  int total = -GAP;
+  for (const int k : h) total += k ? k + GAP : 0;
+  for (int k = 0; k < 5 && total > b.h; ++k) {
+    if (!h[k]) continue;
+    total -= h[k] + GAP;
+    h[k] = 0;
+  }
+  // Placed top down: the queued message, the figures, a job, the message card, the question.
+  const auto take = [&b](const int height) {
+    const Box box = b.cutTop(height);
+    b.cutTop(GAP);
+    return box;
+  };
+  if (const int q = h[static_cast<int>(NowCard::Queued)]) {
+    out.queued = take(q);
+    if (unqueue >= 0) out.acts[unqueue] = Box{out.queued.right() - TOUCH_MIN, out.queued.y, TOUCH_MIN, q};
+  }
+  if (const int f = h[static_cast<int>(NowCard::Figures)]) out.figures = take(f);
+  if (const int j = h[static_cast<int>(NowCard::Job)]) out.job = take(j);
+  if (const int m = h[static_cast<int>(NowCard::Message)]) {
+    out.card = take(m);
+    if (message >= 0) {
+      out.cardLines = (m - 2 * PAD) / lineH(Font::Body);
+      out.cardText = Box{out.card.x + PAD + 28 + GAP, out.card.y + PAD, out.card.w - 2 * PAD - 28 - GAP - 24 - GAP,
+                         out.cardLines * lineH(Font::Body)};
+      out.acts[message] = out.card;
+    }
+  }
+  if (const int q = h[static_cast<int>(NowCard::Question)]) {
+    Box box = take(q);
+    if (ask) {
+      out.ask = box.cutTop(askH);
+      box.cutTop(GAP);
+    }
+    for (int k = 0; k < nr; ++k) {
+      out.acts[replies[k]] = box.cutTop(FOCUS_REPLY_H);
+      box.cutTop(GAP);
+    }
+  }
+}
+
+void layoutTrail(const Box& leaf, FocusLayout& out) {
+  Box b = leaf;
+  b.cutTop(GAP);
+  out.trailHead = b.cutTop(FOCUS_TRAIL_HEAD_H).inset(PAD, 0);
+  b.cutTop(GAP);
+  out.trailFoot = b.cutBottom(FOCUS_TRAIL_FOOT_H).inset(PAD, 0);
+  b.cutBottom(GAP);
+  const int cols = b.w / FOCUS_CELL < FOCUS_TRAIL_COLS ? b.w / FOCUS_CELL : FOCUS_TRAIL_COLS;
+  const int maxRows = (FOCUS_NODES + FOCUS_TRAIL_COLS - 1) / FOCUS_TRAIL_COLS;
+  const int rows = b.h / FOCUS_CELL < maxRows ? b.h / FOCUS_CELL : maxRows;
+  const int gw = cols * FOCUS_CELL;
+  out.grid = Box{b.x + (b.w - gw) / 2, b.y, gw, rows * FOCUS_CELL};
 }
 
 }  // namespace
@@ -432,6 +632,8 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
   layoutRail(area, 1, out.rail);
   out.mark = out.rail.marks[0];
   const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
+  const bool trail = !request && v.leaf == FocusLeaf::Trail && v.trail;
+  const FocusLeaf shown = request ? FocusLeaf::Request : (trail ? FocusLeaf::Trail : FocusLeaf::Now);
   Box title = out.rail.title;
   if (request || v.lost) out.timer = title.cutRight(FOCUS_TIMER_W);
   if (v.waitCount > 1 && !v.lost) out.pill = title.cutRight(FOCUS_PILL_W);
@@ -443,17 +645,29 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
     out.tabRow = rest.cutTop(TABS_H);
     if (v.hasRequest) out.tabLeaf[out.tabCount++] = FocusLeaf::Request;
     out.tabLeaf[out.tabCount++] = FocusLeaf::Now;
+    if (v.trail) out.tabLeaf[out.tabCount++] = FocusLeaf::Trail;
     for (int i = 0; i < out.tabCount; ++i) {
       out.tabs[i] = tabBox(out.tabRow, out.tabCount, i);
-      if (out.tabLeaf[i] == (request ? FocusLeaf::Request : FocusLeaf::Now)) out.activeTab = static_cast<int8_t>(i);
+      if (out.tabLeaf[i] == shown) out.activeTab = static_cast<int8_t>(i);
     }
   }
   out.leaf = rest;
   if (request) {
     layoutRequest(rest, v, out);
+  } else if (trail) {
+    layoutTrail(rest, out);
   } else {
     layoutNow(rest, v, out);
   }
+}
+
+Box trailCell(const FocusLayout& l, const int i) {
+  const int cols = l.grid.w / FOCUS_CELL;
+  if (i < 0 || cols <= 0) return Box{};
+  const int row = i / cols;
+  const int col = i % cols;
+  if ((row + 1) * FOCUS_CELL > l.grid.h) return Box{};
+  return Box{l.grid.x + col * FOCUS_CELL, l.grid.y + row * FOCUS_CELL, FOCUS_CELL, FOCUS_CELL};
 }
 
 bool focusMore(const FocusLayout& l, const FocusView& v) {
@@ -548,7 +762,17 @@ void drawRailPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
       // The Now tab beside a Request tab: the request carries the needs-you mark, Now the work.
       const bool waits = v.look == Look::NeedsYou || v.look == Look::Asks;
       const ag::Glyph* now = v.hasRequest && waits ? &ag::work28 : &lookGlyph<28>(v.look);
-      glyphs[i] = l.tabLeaf[i] == FocusLeaf::Request ? (v.asks ? &ag::question28 : &ag::wait28) : now;
+      switch (l.tabLeaf[i]) {
+        case FocusLeaf::Request:
+          glyphs[i] = v.asks ? &ag::question28 : &ag::wait28;
+          break;
+        case FocusLeaf::Trail:
+          glyphs[i] = &ag::trail28;
+          break;
+        default:
+          glyphs[i] = now;
+          break;
+      }
     }
     drawTabs(c, l.tabRow, glyphs, l.tabCount, l.activeTab);
   }
@@ -608,14 +832,15 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
     if (b.empty()) continue;
     const FocusActView& a = v.acts[i];
     const bool refused = v.refused == i;
-    const bool armed = v.armed == i && live;
+    const bool armed = v.armed == i && live && !a.off;
     const ag::Glyph* g = nullptr;
     ButtonStyle style = ButtonStyle::Quiet;
     bool onInk = false;  // the button is black where the selection ring goes
     switch (a.act) {
       case FocusAct::Option:
       case FocusAct::Toggle:
-        drawRow(c, b, a, live, refused, armed);
+      case FocusAct::Reply:
+        drawRow(c, b, a, live && !a.off, refused, armed);
         if (v.selected == i) ring(c, b, a.picked || armed);
         continue;
       case FocusAct::Always:
@@ -624,6 +849,13 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         continue;
       case FocusAct::Message:
         continue;  // the card, drawn with the Now leaf
+      case FocusAct::Unqueue:
+        // The cross at the queued card's right, behind a hairline.
+        if (armed) c.roundFill(b.inset(4), R_CHIP);
+        c.fill(Box{b.x, b.y + PAD, W_HAIR, b.h - 2 * PAD});
+        glyphIn(c, refused ? ag::cross44 : ag::cross20, b, !armed);
+        if (v.selected == i) ring(c, b, armed);
+        continue;
       case FocusAct::Allow:
         style = ButtonStyle::Primary;
         g = &ag::check44;
@@ -635,9 +867,24 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         onInk = !armed;
         break;
       case FocusAct::Keys:
-        style = ButtonStyle::Primary;
         g = &ag::keyboard36;
-        onInk = !armed;
+        onInk = armed;
+        break;
+      case FocusAct::Rerun:
+        g = &ag::rerun36;
+        onInk = armed;
+        break;
+      case FocusAct::Stop:
+        g = &ag::stop36;
+        onInk = armed;
+        break;
+      case FocusAct::Bell:
+        g = v.ntf ? &ag::bell_on36 : &ag::bell36;
+        onInk = armed;
+        break;
+      case FocusAct::Snooze:
+        g = &ag::snooze36;
+        onInk = armed;
         break;
       case FocusAct::Deny:
         style = ButtonStyle::Outline;
@@ -658,7 +905,7 @@ void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
         onInk = armed;
         break;
     }
-    if (!live) style = ButtonStyle::Off;
+    if (!live || a.off) style = ButtonStyle::Off;
     if (refused) g = &ag::cross44;
     drawButton(c, b, style, g, armed);
     if (v.selected == i && live) ring(c, b, onInk);
@@ -763,31 +1010,69 @@ void drawRequest(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawActs(c, l, v);
 }
 
+void drawJob(Canvas& c, const Box& box, const FocusView& v) {
+  Box f = box;
+  char fig[10];
+  if (v.jobRunning) {
+    if (v.jobFill >= 0) {
+      const int w = f.w * 2 / 3;
+      drawBar(c, Box{f.x, f.y + (f.h - BAR_BOX_H) / 2, w, BAR_BOX_H}, BarSpec{v.jobFill, -1, -1});
+      f.cutLeft(w + PAD);
+    }
+    formatDuration(fig, sizeof(fig), v.jobS);
+    drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+    return;
+  }
+  if (v.exitCode != NO_EXIT) {
+    snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(v.exitCode));
+    const int w = drawChip(c, f, v.exitCode == 0 ? &ag::check20 : &ag::cross20, fig, Font::LabelBold);
+    f.cutLeft(w + 16);
+  }
+  if (v.jobS > 0) {
+    formatDuration(fig, sizeof(fig), v.jobS);
+    drawChip(c, f, &ag::hourglass20, fig, Font::Label);
+  }
+}
+
 void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
+  // The state: its glyph, the age, the context bar and its figure.
   Box s = l.state;
   const ag::Glyph& g = lookGlyph<52>(v.look);
   glyphIn(c, g, s.cutLeft(g.size));
   s.cutLeft(PAD);
-  // The last calls at the right, newest at the right end and inverted.
-  for (int i = 0; i < v.stepCount; ++i) {
-    const Box cell = s.cutRight(36);
-    const ag::Glyph& k = kindGlyph<28>(v.steps[i]);
-    if (i == 0) {
-      c.roundFill(cell.centred(36, 36), R_CHIP);
-      glyphIn(c, k, cell, false);
-    } else {
-      glyphIn(c, k, cell);
-    }
-    s.cutRight(4);
-  }
+  const int cw = drawCtxBar(c, s, v.ctx, 120);
+  if (cw) s.cutRight(cw + PAD);
   textMid(c, Font::Title, s, v.age);
-  drawWrapped(c, Font::Body, l.summary, v.summary, FOCUS_SUMMARY_LINES);
+  // The meta line, and a rule under it.
+  MetaLine meta;
+  meta.model = v.model;
+  meta.pm = v.pm;
+  meta.branch = v.branch;
+  meta.pr = v.pr;
+  meta.prs = v.prs;
+  drawMetaLine(c, Box{l.meta.x, l.meta.y, l.meta.w, l.meta.h - W_HAIR}, meta);
+  c.fill(Box{l.meta.x, l.meta.bottom() - W_HAIR, l.meta.w, W_HAIR});
+  if (!l.ribbon.empty()) {
+    drawRibbon(c, Box{l.ribbon.x, l.ribbon.y + (l.ribbon.h - RIBBON_H) / 2, l.ribbon.w, RIBBON_H}, v.ribbon,
+               v.ribbonCount);
+  }
+  if (!l.summary.empty()) drawWrapped(c, Font::Body, l.summary, v.summary, FOCUS_SUMMARY_LINES);
+  if (!l.queued.empty()) {
+    drawCard(c, l.queued, CardStyle::Plain);
+    Box q = l.queued.inset(PAD, 0);
+    glyphIn(c, ag::queue36, q.cutLeft(36));
+    q.cutLeft(GAP);
+    q.cutRight(TOUCH_MIN - PAD + GAP);
+    textMid(c, Font::Label, q, v.qd);
+  }
+  if (!l.figures.empty()) drawTurnChips(c, l.figures, v.turn, Font::Label);
+  if (!l.job.empty()) drawJob(c, l.job, v);
   if (!l.card.empty()) {
     drawCard(c, l.card, CardStyle::Plain);
-    const Box head{l.card.x + PAD, l.card.y + PAD, l.card.w - 2 * PAD, 28};
-    glyphIn(c, ag::bubble28, Box{head.x, head.y, 28, 28});
+    glyphIn(c, ag::bubble28,
+            Box{l.card.x + PAD, l.card.y + PAD, 28, l.cardLines ? lineH(Font::Body) : l.card.h - 2 * PAD});
     if (!v.cardInert) {
-      glyphIn(c, ag::next24, Box{head.right() - 24, head.y, 24, 28});
+      glyphIn(c, ag::next24, Box{l.card.right() - PAD - 24, l.card.y, 24, l.card.h});
       drawWrapped(c, Font::Body, l.cardText, v.preview, l.cardLines);
     }
     for (int i = 0; i < v.actCount; ++i) {
@@ -795,7 +1080,107 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
     }
     if (v.lost) c.hatch(l.card.inset(W_HAIR + 2), 8);
   }
+  if (!l.ask.empty()) drawWrapped(c, Font::Body, l.ask, v.ask, FOCUS_ASK_LINES);
+  if (!l.reason.empty() && v.refused >= 0) {
+    Box row = l.reason;
+    glyphIn(c, ag::cross20, row.cutLeft(20));
+    row.cutLeft(GAP);
+    textMid(c, Font::Tiny, row, v.reason);
+  }
   drawActs(c, l, v);
+}
+
+// A bracket on the right edge of a cell: an opening one (fork) has its ticks to the right, a
+// closing one (merge) to the left.
+void bracket(Canvas& c, const int x, const int top, const int bottom, const bool opening) {
+  c.fill(Box{x, top, W_HAIR, bottom - top});
+  const int tx = opening ? x : x - 4;
+  c.fill(Box{tx, top, 6, W_HAIR});
+  c.fill(Box{tx, bottom - W_HAIR, 6, W_HAIR});
+}
+
+void drawTrailCell(Canvas& c, const Box& cell, const FocusView& v, const uint16_t node) {
+  const TrailMark m = trailMark(node);
+  const int cx = cell.x + FOCUS_CELL / 2;
+  const int cy = cell.y + 20;
+  const int r = 18;  // the 36 px ring
+  c.glyph(*m.glyph, cx - m.glyph->size / 2, cy - m.glyph->size / 2);
+  if (m.dotted) {
+    drawDottedRing(c, cx, cy, r);
+  } else if (m.ring) {
+    c.roundFrame(Box{cx - r, cy - r, 2 * r, 2 * r}, r, W_HAIR);
+  }
+  if (m.lane) {
+    char fig[4];
+    snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(m.lane));
+    const int w = c.textWidth(Font::Tiny, fig, strlen(fig));
+    c.text(Font::Tiny, cx - w / 2, cell.bottom() - lineH(Font::Tiny), fig, strlen(fig));
+  }
+  // At a fork, the sub-agent's kind at the cell's foot, left of its number.
+  if (m.open && m.lane < FOCUS_LANES) {
+    if (const ag::Glyph* k = laneKindGlyph(v.la[m.lane])) c.glyph(*k, cell.x + 2, cell.bottom() - k->size);
+  }
+  if (m.open) bracket(c, cell.right() - 8, cy - r, cy + r, true);
+  if (m.close) bracket(c, cell.right() - 2, cy - r, cy + r, false);
+  if (m.cross) drawSmallCross(c, cx + 8, cy - r - 2 < cell.y ? cell.y : cy - r - 2);
+}
+
+void drawTrail(Canvas& c, const FocusLayout& l, const FocusView& v) {
+  // The header: the state, the calls in the turn, how many earlier ones were left out.
+  Box h = l.trailHead;
+  const ag::Glyph& g = lookGlyph<28>(v.look);
+  glyphIn(c, g, h.cutLeft(g.size));
+  h.cutLeft(PAD);
+  const uint32_t calls = v.calls ? v.calls : (v.graphIn ? v.drop + v.nodeCount : 0);
+  char fig[24];
+  if (calls) {
+    formatCount(fig, sizeof(fig), calls);
+    const int w = textMid(c, Font::Title, h, fig);
+    h.cutLeft(w + 2 * PAD);
+  }
+  if (v.drop) {
+    char n[10];
+    formatCount(n, sizeof(n), v.drop);
+    snprintf(fig, sizeof(fig), "+%s %s", n, v.earlier ? v.earlier : "");
+    textMid(c, Font::Label, h, fig);
+  }
+  c.fill(Box{l.trailHead.x, l.trailHead.bottom() - W_HAIR, l.trailHead.w, W_HAIR});
+
+  if (!v.graphIn || v.nodeCount == 0) {
+    // Not in yet: the hourglass; an empty turn: the trail's own mark.
+    glyphIn(c, v.graphIn ? ag::trail36 : ag::hourglass36, l.grid);
+    return;
+  }
+  for (int i = 0; i < v.nodeCount; ++i) {
+    const Box cell = trailCell(l, i);
+    if (cell.empty()) break;
+    drawTrailCell(c, cell, v, v.nodes[i]);
+  }
+
+  // The footer: the calls by kind, most frequent first.
+  uint8_t count[KIND_COUNT] = {};
+  for (int i = 0; i < v.nodeCount; ++i) {
+    const uint8_t k = agentlink::graphKind(v.nodes[i]);
+    ++count[k < KIND_COUNT ? k : static_cast<uint8_t>(KIND_OTHER)];
+  }
+  Box f = l.trailFoot;
+  c.fill(Box{f.x, f.y, f.w, W_HAIR});
+  f.cutTop(W_HAIR);
+  bool used[KIND_COUNT] = {};
+  for (int shown = 0; shown < KIND_COUNT; ++shown) {
+    int best = -1;
+    for (int k = 0; k < KIND_COUNT; ++k) {
+      if (!used[k] && count[k] && (best < 0 || count[k] > count[best])) best = k;
+    }
+    if (best < 0) break;
+    used[best] = true;
+    snprintf(fig, sizeof(fig), "%u", static_cast<unsigned>(count[best]));
+    const ag::Glyph& kg = kindGlyph<20>(static_cast<uint8_t>(best));
+    const int w = chipWidth(c, &kg, fig, Font::Label);
+    if (w > f.w) break;
+    drawChip(c, f.cutLeft(w), &kg, fig, Font::Label);
+    f.cutLeft(PAD + 4);
+  }
 }
 
 }  // namespace
@@ -804,6 +1189,8 @@ void drawFocus(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawRailPart(c, l, v);
   if (v.leaf == FocusLeaf::Request && v.hasRequest) {
     drawRequest(c, l, v);
+  } else if (!l.grid.empty() || !l.trailHead.empty()) {
+    drawTrail(c, l, v);
   } else {
     drawNow(c, l, v);
   }
@@ -822,29 +1209,33 @@ FocusHit hitFocus(const FocusLayout& l, const FocusView& v, const int x, const i
   if (l.qpill.contains(x, y)) return FocusHit::QuestionPill;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
     if (l.acts[i].contains(x, y)) {
+      if (v.acts[i].off) return FocusHit::None;  // drawn off: does nothing
       if (index) *index = i;
       return FocusHit::Act;
     }
   }
-  if (v.leaf == FocusLeaf::Request && v.hasRequest && v.content != FocusContent::None && l.content.contains(x, y)) {
-    return FocusHit::Content;
-  }
+  const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
+  if (request && v.content != FocusContent::None && l.content.contains(x, y)) return FocusHit::Content;
+  if (!request && l.leaf.contains(x, y)) return FocusHit::Leaf;
   return FocusHit::None;
 }
 
 uint32_t urgentHash(const FocusView& v) {
   agentlink::Fnv h;
   h.byte(static_cast<uint8_t>(v.leaf));
-  h.byte(static_cast<uint8_t>((v.tabs ? 1 : 0) | (v.hasRequest ? 2 : 0) | (v.asks ? 4 : 0) | (v.lost ? 8 : 0)));
+  h.byte(static_cast<uint8_t>((v.tabs ? 1 : 0) | (v.hasRequest ? 2 : 0) | (v.asks ? 4 : 0) | (v.lost ? 8 : 0) |
+                              (v.trail ? 16 : 0)));
   h.add(v.rid);
   h.byte(v.waitCount);
-  // The Now leaf's state matters when it turns to something that needs a look.
+  const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
+  const bool now = !request && v.leaf != FocusLeaf::Trail;
+  // The Now leaf's state matters when it turns to something that needs a look. The Trail never
+  // repaints by itself.
   const bool notable =
       v.look == Look::NeedsYou || v.look == Look::Asks || v.look == Look::Done || v.look == Look::Failed;
-  h.byte(notable ? static_cast<uint8_t>(v.look) : 0xFF);
+  h.byte(now && notable ? static_cast<uint8_t>(v.look) : 0xFF);
   // The request's content and the last message's card each show on one leaf only: a change to the
   // other leaf's content repaints nothing.
-  const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
   if (request) {
     h.byte(static_cast<uint8_t>(v.variant));
     h.byte(static_cast<uint8_t>(v.content));
@@ -853,17 +1244,19 @@ uint32_t urgentHash(const FocusView& v) {
     h.add(v.title);
     h.add(v.question);
     h.add(v.excerpt.textHash);
+    // The answers and their picks (the Now leaf's buttons follow its state, which is hashed above).
+    for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
+      const FocusActView& a = v.acts[i];
+      h.byte(static_cast<uint8_t>(a.act));
+      h.byte(a.picked ? 1 : 0);
+      h.add(a.label);
+    }
   }
-  for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
-    const FocusActView& a = v.acts[i];
-    h.byte(static_cast<uint8_t>(a.act));
-    h.byte(a.picked ? 1 : 0);
-    h.add(a.label);
-  }
+  // A command's result: an armed hold, a refusal and its reason.
   h.byte(static_cast<uint8_t>(v.armed));
   h.byte(static_cast<uint8_t>(v.refused));
   h.add(v.reason);
-  if (!request) {
+  if (now) {
     h.byte(v.cardInert ? 1 : 0);
     h.add(v.lm);
   }
@@ -886,9 +1279,45 @@ uint32_t allHash(const FocusView& v) {
   h.add(v.project);
   h.add(v.branch);
   h.add(v.rule);
-  h.add(v.steps, v.stepCount);
   h.add(v.addN);
   h.add(v.delN);
+  for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
+    const FocusActView& a = v.acts[i];
+    h.byte(static_cast<uint8_t>(static_cast<uint8_t>(a.act) | (a.off ? 0x80 : 0)));
+    h.byte(a.a);
+    h.byte(a.picked ? 1 : 0);
+    h.add(a.label);
+  }
+  // The Now leaf.
+  h.byte(static_cast<uint8_t>((v.working ? 1 : 0) | (v.ntf ? 2 : 0) | (v.jobRunning ? 4 : 0) | (v.job ? 8 : 0)));
+  h.byte(v.ctx);
+  h.byte(v.pm);
+  h.byte(v.prs);
+  h.add(v.pr);
+  h.add(v.model);
+  h.byte(v.ribbonCount);
+  for (int i = 0; i < v.ribbonCount && i < FOCUS_RIBBON; ++i) {
+    const RibbonCall& r = v.ribbon[i];
+    h.byte(static_cast<uint8_t>(r.kind | (r.sub ? 0x10 : 0) | (r.failed ? 0x20 : 0) | (r.running ? 0x40 : 0)));
+  }
+  h.byte(v.turn.has);
+  h.byte(v.turn.tp ? 1 : 0);
+  h.add(static_cast<uint32_t>(v.turn.fc));
+  h.add(v.turn.la);
+  h.add(v.turn.lr);
+  h.add(v.turn.dur);
+  h.byte(v.exitCode);
+  h.add(static_cast<uint32_t>(v.jobFill));
+  h.add(v.jobS);
+  h.add(v.qd);
+  h.add(v.ask);
+  // The Trail leaf.
+  h.byte(v.graphIn ? 1 : 0);
+  h.byte(v.nodeCount);
+  h.add(static_cast<uint32_t>(v.calls));
+  h.add(v.drop);
+  for (int i = 0; i < v.nodeCount && i < FOCUS_NODES; ++i) h.add(static_cast<uint32_t>(v.nodes[i]));
+  h.add(v.la, sizeof(v.la));
   return h.value();
 }
 

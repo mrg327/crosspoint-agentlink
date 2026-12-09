@@ -70,8 +70,10 @@ void checkLayout(const std::string& name, const FocusLayout& l, const FocusView&
     const FocusActView& a = v.acts[i];
     const bool otherQuestion = a.act == FocusAct::Toggle && a.a != v.qIndex;
     const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
-    const bool nowAct = a.act == FocusAct::Keys || a.act == FocusAct::Message;
-    if (otherQuestion || request == nowAct) continue;
+    const bool nowAct = static_cast<uint8_t>(a.act) >= static_cast<uint8_t>(FocusAct::Keys);
+    // A card's act (the message, the queued cross, a reply) is left out with its card.
+    const bool card = a.act == FocusAct::Message || a.act == FocusAct::Unqueue || a.act == FocusAct::Reply;
+    if (otherQuestion || request == nowAct || card) continue;
     EXPECT_FALSE(l.acts[i].empty()) << "act " << i;
   }
 }
@@ -406,7 +408,7 @@ TEST(Focus, UrgentHashFollowsWhatIsUrgent) {
   EXPECT_NE(urgentHash(picked), urgentHash(q->view));
 
   // The Now leaf: a new message is urgent, the age is not.
-  auto now = scene("focus-now-basic");
+  auto now = scene("focus-now-working");
   FocusView n = now->view;
   snprintf(n.age, sizeof(n.age), "%s", "20m");
   EXPECT_EQ(urgentHash(n), urgentHash(now->view));

@@ -22,8 +22,18 @@
 // When the request is answered here or on the PC, the next waiting request opens (from any agent),
 // or the screen closes (back to the book from the banner).
 //
-// The Now leaf: the state and how long since it changed, the last calls, the summary, the last
-// message as a card (a tap opens it in Review), the keyboard (AgentKeysActivity) and on PC.
+// The Now leaf (PLAN 7.7): the state, its age and the context fill; the model, mode, branch and
+// pull request; the turn's newest calls as a ribbon; the summary; then cards, each when it applies
+// and left out whole when there is no room: the queued message (its cross drops it), the turn's
+// figures, a job's bar or exit status, the last message (a tap opens it in Review), the agent's
+// question with its suggested replies (hold 1 s: typed). At the foot five quiet buttons: the keyboard
+// (AgentKeysActivity; Run again for a job that ended, hold 1 s), on PC, stop (hold 1 s), the bell
+// (notify when done) and snooze (30 minutes). A button that does not apply is drawn off. What each
+// sends is agentui::focusCommand(); a refusal shows a cross and the daemon's reason for 1.5 s.
+//
+// The Trail leaf (PLAN 7.8), when the daemon serves graphs and the session is not a job: the turn's
+// newest 64 calls as a map. The graph is asked for when the leaf opens and then only when a touch on
+// the leaf finds the call count moved (at most every GRAPH_EVERY_MS). It never repaints by itself.
 //
 // Side keys and a sideways swipe turn the leaves (without touch, the side keys move between several
 // waiting requests on the Request leaf, and the front keys reach a form's other questions); a swipe up or down moves to
@@ -44,11 +54,13 @@ class AgentDetailActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Keys, Message, Review };
+  // Now: one of the Now leaf's acts (`a` its index in the view's acts; agentui::focusCommand).
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Review, Now };
   struct Button {
     Kind kind = Kind::Focus;
-    uint8_t a = 0;  // option index, or question index for Toggle
-    uint8_t b = 0;  // option index within the question for Toggle
+    uint8_t a = 0;     // option index, or question index for Toggle; the act for Now
+    uint8_t b = 0;     // option index within the question for Toggle
+    bool off = false;  // drawn off: nothing happens
     uint16_t holdMs = 0;
     char label[56] = {};
   };
@@ -88,6 +100,14 @@ class AgentDetailActivity final : public Activity {
   bool advanceAfterPick(const Button& pressed);
   bool handleTouch();
   int buttonAt(int x, int y) const;
+  // Asks for the session's graph: always when `opening` the leaf that shows it, else only when the
+  // call count moved since the last ask and GRAPH_EVERY_MS passed. True when it asked: the next paint
+  // then waits up to GRAPH_WAIT_MS for it (graphWaitUntil).
+  bool askGraph(bool opening);
+  // Paints once the graph asked for is in, or GRAPH_WAIT_MS passed.
+  void waitForGraph();
+  // A touch on the Now or Trail leaf, off its buttons: look again (the graph, the figures).
+  void touchedLeaf();
 
   uint32_t sid;
   bool requestOnly;
@@ -106,6 +126,18 @@ class AgentDetailActivity final : public Activity {
   static constexpr unsigned long OPEN_WAIT_MS = 700;
   unsigned long openWaitUntil = 0;
   agentui::FocusLeaf leaf = agentui::FocusLeaf::Now;
+
+  // The graph (Now's ribbon, the Trail): when it was last asked for and at which call count.
+  static constexpr unsigned long GRAPH_EVERY_MS = 2000;
+  static constexpr unsigned long GRAPH_WAIT_MS = 500;
+  unsigned long graphAskedAt = 0;  // 0: not asked for this agent
+  uint16_t graphAskedN = 0;
+  uint32_t graphAskedVer = 0;  // the link's graphVersion() when asked
+  uint32_t scannedGraph = 0;
+  unsigned long graphWaitUntil = 0;  // 0: not waiting
+  // A refusal shows for REFUSED_MS, then goes in one repaint. 0: none shown.
+  static constexpr unsigned long REFUSED_MS = 1500;
+  unsigned long refusedUntil = 0;
 
   // The last message: its id (0 = none); privacy meta: glyph only, no tap.
   uint32_t lm = 0;

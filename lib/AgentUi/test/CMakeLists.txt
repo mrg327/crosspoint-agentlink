@@ -43,7 +43,7 @@ target_link_libraries(agentui_host PUBLIC agentui)
 target_compile_options(agentui_host PRIVATE -Wall -Wextra)
 
 add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp DeckTest.cpp
-                           GaugesTest.cpp ReviewTest.cpp FocusTest.cpp)
+                           GaugesTest.cpp ReviewTest.cpp FocusTest.cpp FocusNowTest.cpp)
 target_link_libraries(AgentUiTest PRIVATE agentui_host GTest::gtest_main)
 target_compile_options(AgentUiTest PRIVATE -Wall -Wextra)
 gtest_discover_tests(AgentUiTest)
