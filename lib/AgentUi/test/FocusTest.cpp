@@ -435,3 +435,56 @@ TEST(Focus, UrgentHashIgnoresTheOtherLeaf) {
   // Turning the leaf is urgent.
   EXPECT_NE(urgentHash(now), urgentHash(sc->view));
 }
+
+TEST(Focus, TheRuleIsShownWholeOrNotOffered) {
+  // Audit P0-4: two lines of Code, the scope and the breadth; a rule that needs more is off.
+  auto wide = scene("focus-rule-wide");
+  RecordCanvas c;
+  FocusLayout l;
+  scenes::drawFocusScene(*wide, c, &l);
+  EXPECT_FALSE(wide->view.ruleLocked);
+  EXPECT_TRUE(wide->view.ruleWide);
+  EXPECT_EQ(wide->view.ruleScope, AL_RULE_SCOPE_PROJECT);
+  int always = -1;
+  for (int i = 0; i < wide->view.actCount; ++i) {
+    if (wide->view.acts[i].act == FocusAct::Always) always = i;
+  }
+  ASSERT_GE(always, 0);
+  EXPECT_FALSE(wide->view.acts[always].off);
+  // No ellipsis anywhere in the row, and the whole rule is drawn.
+  std::string drawn;
+  bool warn = false, folder = false;
+  for (const auto& op : c.ops()) {
+    if (!l.acts[always].contains(op.box.x, op.box.y)) continue;
+    if (op.kind == RecordCanvas::Kind::Text) drawn += op.text;
+    if (op.kind == RecordCanvas::Kind::Glyph) {
+      warn |= op.glyph == &agentglyph::warn20;
+      folder |= op.glyph == &agentglyph::folder20;
+    }
+  }
+  EXPECT_EQ(drawn, wide->view.rule);
+  EXPECT_TRUE(warn);
+  EXPECT_TRUE(folder);
+
+  auto locked = scene("focus-rule-locked");
+  RecordCanvas c2;
+  FocusLayout l2;
+  scenes::drawFocusScene(*locked, c2, &l2);
+  EXPECT_TRUE(locked->view.ruleLocked);
+  for (int i = 0; i < locked->view.actCount; ++i) {
+    if (locked->view.acts[i].act != FocusAct::Always) continue;
+    EXPECT_TRUE(locked->view.acts[i].off);
+    EXPECT_EQ(hitFocus(l2, locked->view, l2.acts[i].x + 8, l2.acts[i].y + 8), FocusHit::None);
+  }
+
+  // A session rule shows the hourglass, not the folder.
+  auto session = scene("focus-request-command");
+  RecordCanvas c3;
+  FocusLayout l3;
+  scenes::drawFocusScene(*session, c3, &l3);
+  EXPECT_FALSE(session->view.ruleLocked);
+  bool hourglass = false;
+  for (const auto& op : c3.ops())
+    hourglass |= op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::hourglass20;
+  EXPECT_TRUE(hourglass);
+}

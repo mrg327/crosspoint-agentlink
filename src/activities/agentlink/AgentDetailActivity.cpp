@@ -272,9 +272,14 @@ void AgentDetailActivity::rebuild() {
 void AgentDetailActivity::layout() {
   const agentscreens::Box a = agentscreens::screenArea(renderer);
   agentui::layoutFocus(agentui::Box{a.x, a.y, a.w, a.h}, view, geo);
-  if (!geo.text.empty()) {
-    GfxCanvas canvas(renderer);
-    agentui::indexFocusExcerpt(canvas, geo.text.w, view.excerpt);
+  GfxCanvas canvas(renderer);
+  if (!geo.text.empty()) agentui::indexFocusExcerpt(canvas, geo.text.w, view.excerpt);
+  // A standing rule is saved only when the row shows it whole (audit P0-4); otherwise Always is off.
+  agentui::fitFocusRule(canvas, geo, view);
+  if (view.ruleLocked) {
+    for (int i = 0; i < buttonCount; ++i) {
+      if (buttons[i].kind == Kind::Always) buttons[i].off = true;
+    }
   }
   // What a touch would act on, as laid out now.
   agentlink::Fnv h;

@@ -117,6 +117,9 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
   out.leftS = secondsLeft(a, nowMs, nowUnix);
   copy(out.note, sizeof(out.note), meta ? "" : a.note);
   copy(out.rule, sizeof(out.rule), a.hasRule ? a.rule : "");
+  out.ruleScope = a.ruleScope;
+  out.ruleWide = a.hasRule && a.ruleWide;
+  out.ruleLocked = false;  // fitFocusRule() measures it
   copy(out.project, sizeof(out.project), s ? s->repo : "");
   copy(out.branch, sizeof(out.branch), s ? s->br : "");
   out.hasCounts = a.rv == AL_REVIEW_KIND_DIFF && (a.addN || a.delN);
@@ -671,6 +674,14 @@ Box trailCell(const FocusLayout& l, const int i) {
   return Box{l.grid.x + col * FOCUS_CELL, l.grid.y + row * FOCUS_CELL, FOCUS_CELL, FOCUS_CELL};
 }
 
+Box focusRuleBox(const Box& row) {
+  // Inside the frame: the always glyph and a gap at the left, the two marks at the right.
+  Box in = row.inset(PAD, W_RULE + 2);
+  in.cutLeft(36 + GAP);
+  in.cutRight(2 * 20 + 4 + GAP);
+  return in;
+}
+
 bool focusMore(const FocusLayout& l, const FocusView& v) {
   if (v.content == FocusContent::None || l.content.empty()) return false;
   const FocusExcerpt& ex = v.excerpt;
@@ -806,7 +817,14 @@ void drawRow(Canvas& c, const Box& b, const FocusActView& a, const bool live, co
   textMid(c, Font::LabelBold, in, a.label, Cut::End, !inverted);
 }
 
-void drawAlways(Canvas& c, const Box& b, const FocusView& v, const bool live, const bool refused, const bool armed) {
+// The rule's lines in the Always row: Code, broken after spaces and punctuation.
+WrapResult wrapRule(const Canvas& c, const Box& box, const char* rule, LineSpan* spans) {
+  return wrapText(c, Font::Code, rule, strlen(rule), box.w, Wrap::Code, spans, FOCUS_RULE_LINES + 1);
+}
+
+void drawAlways(Canvas& c, const Box& b, const FocusView& v, bool live, const bool refused, const bool armed) {
+  // A rule that cannot be shown whole is not offered here: the row is off, the PC answers it.
+  live = live && !v.ruleLocked;
   const bool inverted = armed && live;
   if (inverted) {
     c.roundFill(b, R_BTN);
@@ -819,11 +837,29 @@ void drawAlways(Canvas& c, const Box& b, const FocusView& v, const bool live, co
   const Box gb = in.cutLeft(g.size);
   if (!live) clearPatch(c, gb.centred(g.size + 8, g.size + 8));
   glyphIn(c, g, gb, !inverted);
-  in.cutLeft(GAP);
-  const Box fb = in.cutRight(20);
-  if (live) glyphIn(c, ag::folder20, fb, !inverted);
-  in.cutRight(GAP);
-  if (live) textMid(c, Font::Code, in, v.rule, Cut::End, !inverted);
+  if (v.ruleLocked) {
+    const Box pc = focusRuleBox(b).centred(20, 20);
+    clearPatch(c, pc.centred(28, 28));
+    glyphIn(c, ag::monitor20, pc);
+    return;
+  }
+  if (!live) return;
+  // The marks at the right: the scope (this session, or the whole project) and, for a rule that
+  // matches anything, the warning.
+  const Box marks = in.cutRight(2 * 20 + 4);
+  const Box top{marks.x, b.y + PAD, marks.w, 20};
+  glyphIn(c, v.ruleScope == AL_RULE_SCOPE_PROJECT ? ag::folder20 : ag::hourglass20,
+          Box{top.right() - 20, top.y, 20, 20}, !inverted);
+  if (v.ruleWide) glyphIn(c, ag::warn20, Box{top.x, top.y, 20, 20}, !inverted);
+  const Box tb = focusRuleBox(b);
+  LineSpan spans[FOCUS_RULE_LINES + 1];
+  const WrapResult r = wrapRule(c, tb, v.rule, spans);
+  const int n = static_cast<int>(r.count) < FOCUS_RULE_LINES ? static_cast<int>(r.count) : FOCUS_RULE_LINES;
+  const int lh = lineH(Font::Code);
+  const int y0 = tb.y + (tb.h - n * lh) / 2;
+  for (int i = 0; i < n; ++i) {
+    c.text(Font::Code, tb.x + spans[i].indent, y0 + i * lh, v.rule + spans[i].off, spans[i].len, !inverted);
+  }
 }
 
 void drawActs(Canvas& c, const FocusLayout& l, const FocusView& v) {
@@ -1185,6 +1221,22 @@ void drawTrail(Canvas& c, const FocusLayout& l, const FocusView& v) {
 }
 
 }  // namespace
+
+void fitFocusRule(const Canvas& c, const FocusLayout& l, FocusView& v) {
+  v.ruleLocked = false;
+  for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
+    if (v.acts[i].act != FocusAct::Always || l.acts[i].empty()) continue;
+    LineSpan spans[FOCUS_RULE_LINES + 1];
+    const WrapResult r = wrapRule(c, focusRuleBox(l.acts[i]), v.rule, spans);
+    v.ruleLocked = !v.rule[0] || r.truncated || static_cast<int>(r.count) > FOCUS_RULE_LINES;
+    // A line wider than the box (one long word broken nowhere) does not fit either.
+    for (size_t k = 0; !v.ruleLocked && k < r.count; ++k) {
+      v.ruleLocked =
+          spans[k].indent + c.textWidth(Font::Code, v.rule + spans[k].off, spans[k].len) > focusRuleBox(l.acts[i]).w;
+    }
+    if (v.ruleLocked) v.acts[i].off = true;
+  }
+}
 
 void drawFocus(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawRailPart(c, l, v);

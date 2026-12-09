@@ -140,6 +140,9 @@ struct FocusView {
   char project[33] = {};
   char branch[33] = {};
   char rule[161] = {};
+  uint8_t ruleScope = 0;    // AL_RULE_SCOPE_*: the Always row's scope mark
+  bool ruleWide = false;    // the rule matches anything ("*"): a warning on the row
+  bool ruleLocked = false;  // the rule does not fit the row whole: Always is off (fitFocusRule)
   char question[161] = {};
   FocusExcerpt excerpt;
 
@@ -329,6 +332,14 @@ TrailMark trailMark(uint16_t node);
 // null for unknown or other.
 const agentglyph::Glyph* laneKindGlyph(uint8_t laneKind);
 void drawFocus(Canvas& canvas, const FocusLayout& layout, const FocusView& view);
+
+// The Always row shows its rule whole or not at all (core STANDING-RULES.md: no ellipsis, scope and
+// breadth shown): up to FOCUS_RULE_LINES lines of Code. Sets view.ruleLocked when the rule needs
+// more, and turns the Always act off. Needs the canvas's metrics; call after layoutFocus().
+constexpr int FOCUS_RULE_LINES = 2;
+void fitFocusRule(const Canvas& canvas, const FocusLayout& layout, FocusView& view);
+// The box the Always row's rule is drawn in, for row `row`.
+Box focusRuleBox(const Box& row);
 
 // More to read than the content box shows (its foot shows the eye and the open mark).
 bool focusMore(const FocusLayout& layout, const FocusView& view);

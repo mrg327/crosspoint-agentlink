@@ -218,7 +218,7 @@ std::vector<std::string> focusSceneNames() {
           "focus-notice",          "focus-lost",         "focus-refused",         "focus-now-working",
           "focus-now-done-ask",    "focus-now-queued",   "focus-now-job",         "focus-now-job-ended",
           "focus-now-error",       "focus-now-meta",     "focus-now-refused",     "focus-trail-small",
-          "focus-trail-full",      "focus-trail-empty"};
+          "focus-trail-full",      "focus-trail-empty",  "focus-rule-wide",       "focus-rule-locked"};
 }
 
 std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
@@ -238,6 +238,20 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
       sc->view.refused = 0;
       put(sc->view.reason, "hold too short");
     }
+  } else if (name == "focus-rule-wide" || name == "focus-rule-locked") {
+    // A project rule that matches anything, over two lines; one too long for the row.
+    Attention& a = command(m, true);
+    a.ruleScope = AL_RULE_SCOPE_PROJECT;
+    if (name == "focus-rule-wide") {
+      a.ruleWide = true;
+      put(a.rule, "Bash(cargo build --release --features tracing,metrics:*)");
+    } else {
+      put(a.rule,
+          "Bash(cargo build --release --features tracing,metrics --target aarch64-unknown-linux-gnu "
+          "--manifest-path daemon/Cargo.toml:*)");
+    }
+    build(*sc, 3);
+    approvalActs(*sc, a, true);
   } else if (name == "focus-request-plan") {
     Session& s = addSession(m, 5, "api", AL_SESS_STATE_INPUT, 90);
     meta(s, "main");
@@ -455,6 +469,7 @@ void drawFocusScene(FocusScene& scene, RecordCanvas& canvas, agentui::FocusLayou
   agentui::FocusLayout layout;
   agentui::layoutFocus(X4PRO_AREA, scene.view, layout);
   agentui::indexFocusExcerpt(canvas, layout.text.w, scene.view.excerpt);
+  agentui::fitFocusRule(canvas, layout, scene.view);
   agentui::drawFocus(canvas, layout, scene.view);
   if (layoutOut) *layoutOut = layout;
 }
