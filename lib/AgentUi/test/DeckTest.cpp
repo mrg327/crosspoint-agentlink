@@ -491,3 +491,25 @@ TEST(Deck, DeskPinOnlyOnAUsbHost) {
   EXPECT_FALSE(l.pin);
   EXPECT_EQ(hitDeck(l, pin.x + pin.w / 2, pin.y + pin.h / 2), DeckHit::None);
 }
+
+// Audit P1-21: the hero's options and replies are words, not framed pills that look like buttons.
+TEST(Deck, HeroOptionsAreNotFramed) {
+  for (const char* name : {"deck-question", "deck-done-tall"}) {
+    const auto sc = scenes::makeDeckScene(name);
+    RecordCanvas c;
+    DeckView v;
+    DeckLayout l;
+    scenes::drawDeckScene(*sc, c, &v, &l);
+    ASSERT_GT(v.hero.pillCount, 0) << name;
+    for (int i = 0; i < v.hero.pillCount; ++i) {
+      for (const auto& op : c.ops()) {
+        if (op.kind != RecordCanvas::Kind::Text || op.text.empty()) continue;
+        if (std::string(v.hero.pills[i]).rfind(op.text.substr(0, 3), 0) != 0) continue;
+        for (const auto& f : c.ops()) {
+          EXPECT_FALSE(f.kind == RecordCanvas::Kind::RoundFrame && f.box.encloses(op.box) && f.box.h <= 40)
+              << name << ": \"" << op.text << "\" is framed";
+        }
+      }
+    }
+  }
+}

@@ -510,16 +510,19 @@ void glyphMid(Canvas& c, const ag::Glyph& g, const int x, const Box& row, const 
   c.glyph(g, x, row.y + (row.h - g.size) / 2, ink);
 }
 
-// Options or replies as pills on one row; "+N" when not all fit.
+// Options or replies on one row, "+N" when not all fit. Plain Label parted by a dot, with no frames:
+// a frame reads as a button, and a tap here opens Focus like the rest of the card (audit P1-21).
 void pills(Canvas& c, const Box& row, const char (*texts)[25], const int count, const int more) {
+  constexpr int MORE_W = 48;
+  constexpr int DOT_W = 4;
+  constexpr int SEP = 2 * GAP + DOT_W;
   int x = row.x;
   int shown = 0;
-  constexpr int MORE_W = 56;
+  const auto dot = [&](const int at) { c.fill(Box{at + GAP, row.y + (row.h - DOT_W) / 2, DOT_W, DOT_W}); };
   for (int i = 0; i < count; ++i) {
-    const int tw = c.textWidth(Font::Label, texts[i], strlen(texts[i]));
-    int w = tw + 2 * PAD + 4;
+    int w = c.textWidth(Font::Label, texts[i], strlen(texts[i]));
     const bool last = i == count - 1 && more == 0;
-    const int room = row.right() - x - (last ? 0 : MORE_W + GAP);
+    const int room = row.right() - x - (last ? 0 : MORE_W + SEP);
     if (w > room) {
       if (shown == 0 && room > 3 * PAD) {
         w = room;  // the first one, cut
@@ -527,15 +530,17 @@ void pills(Canvas& c, const Box& row, const char (*texts)[25], const int count, 
         break;
       }
     }
-    drawPill(c, Box{x, row.y, w, row.h}, texts[i]);
-    x += w + GAP;
+    if (shown > 0) dot(x - SEP);
+    textMid(c, Font::Label, Box{x, row.y, w, row.h}, texts[i]);
+    x += w + SEP;
     ++shown;
   }
   const int hidden = count - shown + more;
   if (hidden > 0 && x + MORE_W <= row.right()) {
     char fig[6];
     snprintf(fig, sizeof(fig), "+%d", hidden);
-    drawPill(c, Box{x, row.y, MORE_W, row.h}, fig);
+    if (shown > 0) dot(x - SEP);
+    textMid(c, Font::Label, Box{x, row.y, MORE_W, row.h}, fig);
   }
 }
 
