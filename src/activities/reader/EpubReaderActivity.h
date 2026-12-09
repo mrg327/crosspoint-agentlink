@@ -207,6 +207,9 @@ class EpubReaderActivity final : public ReaderActivity {
   int agentShownSpine = -1;  // the page last shown in full
   int agentShownPage = -1;
 #endif
+  // The band above the text the agents' banner and pips use (agentbanner::band()): 0 with the marks
+  // off, or in a build without AgentLink.
+  static int agentBand();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();

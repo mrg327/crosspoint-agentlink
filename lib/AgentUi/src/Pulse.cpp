@@ -151,6 +151,7 @@ void buildPulseView(const Model* model, const PulseInputs& in, PulseMemory& memo
       out.sid = s.sid;
       out.turn = turnChipsOf(s.turn);
       copyName(out.name, sizeof(out.name), s.repo);
+      if (out.kind == BannerKind::Error && in.privacy != AL_PRIVACY_META) copyName(out.error, sizeof(out.error), s.er);
     }
   }
   if (out.kind != BannerKind::None || !in.pips) return;  // the pips' corner is under the banner
@@ -194,6 +195,7 @@ uint32_t bannerHash(const PulseView& v) {
   h.add(v.turn.lr);
   h.add(v.turn.dur);
   h.add(v.name);
+  h.add(v.error);
   return h.value();
 }
 
@@ -226,7 +228,7 @@ PulseStep PulseGate::offer(const uint32_t banner, const uint32_t pips, const uin
 // ---- Layout
 
 Box bannerBox(const Box& area) {
-  return Box{area.x + BANNER_INSET_X, area.y + BANNER_INSET_Y, area.w - 2 * BANNER_INSET_X, BANNER_H};
+  return Box{area.x + BANNER_INSET_X, area.y + BANNER_INSET_Y, area.w - 2 * BANNER_INSET_X, PULSE_BANNER_H};
 }
 
 Box pipsBox(const Box& area, const int count) {
@@ -251,10 +253,10 @@ namespace ag = agentglyph;
 int drawName(Canvas& c, const Box& card, const int x, const int maxW, const char* name) {
   if (!name[0] || maxW <= 0) return 0;
   char buf[48];
-  const size_t n = fitText(c, Font::Title, name, strlen(name), maxW, Cut::Middle, buf, sizeof(buf));
+  const size_t n = fitText(c, Font::BodyBold, name, strlen(name), maxW, Cut::Middle, buf, sizeof(buf));
   if (n == 0) return 0;
-  c.text(Font::Title, x, card.y + (card.h - LINE_H[static_cast<int>(Font::Title)]) / 2, buf, n);
-  return c.textWidth(Font::Title, buf, n);
+  c.text(Font::BodyBold, x, card.y + (card.h - LINE_H[static_cast<int>(Font::BodyBold)]) / 2, buf, n);
+  return c.textWidth(Font::BodyBold, buf, n);
 }
 
 void drawRequest(Canvas& c, const Box& card, const PulseView& v) {
@@ -264,8 +266,8 @@ void drawRequest(Canvas& c, const Box& card, const PulseView& v) {
   c.roundFill(inner, R_BTN - W_RULE, false);
   c.fill(Box{inner.x, inner.y, R_BTN, inner.h}, false);
   const int cx = card.x + BANNER_TAB_W / 2;
-  c.fill(Box{cx - 3, card.y + 12, 6, 22}, false);
-  c.fill(Box{cx - 3, card.y + 38, 6, 6}, false);
+  c.fill(Box{cx - 3, card.y + 9, 6, 20}, false);
+  c.fill(Box{cx - 3, card.y + 33, 6, 6}, false);
 
   // From the right: the open mark, the "+n" pill, the glyph of what is asked; the name takes the rest.
   int right = inner.right() - PAD;
@@ -295,12 +297,23 @@ void drawFinish(Canvas& c, const Box& card, const PulseView& v) {
   c.glyph(ag::next28, nextX, card.y + (card.h - 28) / 2);
   const int x = gx + 28 + PAD;
   const int room = nextX - GAP - x;
-  // The name takes at most half the room when there are figures to show.
-  const int nameW = drawName(c, card, x, v.turn.has ? room / 2 : room, v.name);
-  if (!v.turn.has) return;
+  // A failed turn: its error's start in place of the figures, and never the tests' mark (a passing
+  // flask on a failed banner read as "tests passed"; user test).
+  TurnChips turn = v.turn;
+  if (failed) turn.has = static_cast<uint8_t>(turn.has & ~agentlink::TURN_TP);
+  const bool error = failed && v.error[0];
+  // The name takes at most half the room when there is more to show.
+  const int nameW = drawName(c, card, x, turn.has || error ? room / 2 : room, v.name);
   const int cx = x + nameW + 2 * GAP;
   const int lineH = LINE_H[static_cast<int>(Font::Label)];
-  drawTurnChips(c, Box{cx, card.y + (card.h - lineH) / 2, nextX - GAP - cx, lineH}, v.turn);
+  const Box rest{cx, card.y + (card.h - lineH) / 2, nextX - GAP - cx, lineH};
+  if (error) {
+    char buf[64];
+    const size_t n = fitText(c, Font::Label, v.error, strlen(v.error), rest.w, Cut::End, buf, sizeof(buf));
+    if (n) c.text(Font::Label, rest.x, rest.y, buf, n);
+    return;
+  }
+  if (turn.has) drawTurnChips(c, rest, turn);
 }
 
 }  // namespace

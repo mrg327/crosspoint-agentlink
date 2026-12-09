@@ -18,7 +18,8 @@ class MappedInputManager;
 // The done banner takes the same slot when no request has it: a 2 px frame (4 px and the error glyph
 // for a failed turn), the done glyph, the project and the turn's figures, for a turn that ended while
 // this link was up, away from its terminal (no hush), and that no device has acked (seen). The most
-// recent finish shows. A tap opens the agent's last message, a sideways swipe hides it; both ack it.
+// recent finish shows. A tap opens the agent's last message (a failed turn: Focus, with the error's
+// text), a sideways swipe or a swipe up hides it; each acks it.
 //
 // The pips: with no banner, up to six 12 px marks in the top right corner (CMD:ALINK PIPS 0 turns
 // them off), one per agent that works, waits or finished unseen, in Deck order. They never ask for a
@@ -49,14 +50,20 @@ struct Strip {
 };
 Strip stripBox(const GfxRenderer& renderer);
 
+// The band the book keeps clear above its text for the banner and the pips (user test: they covered
+// the first line): agentui::PULSE_BAND_H while the marks are on (CMD:ALINK PIPS, the Legend), else 0
+// and the banner lies over the top lines as before. A stable setting, so the pages reflow only when
+// it is switched.
+int band();
+
 // Draws the banner or the pips over the page in the framebuffer.
 void draw(const GfxRenderer& renderer);
 
 enum class Touch : uint8_t { None, Open, OpenMessage, Dismissed };
 // A tap on the request banner or on the corner with a needs-you pip (Open: the request, its session
 // in `sid`), or on the done banner (OpenMessage: the last message of session `sid`, already acked),
-// or a sideways swipe that starts on either banner (Dismissed: the caller repaints). None: the touch
-// is the page's.
+// or a sideways swipe that starts on either banner, or a swipe up on a done or failed one (Dismissed:
+// the caller repaints). None: the touch is the page's.
 Touch touch(const GfxRenderer& renderer, const MappedInputManager& input, uint32_t& sid);
 
 }  // namespace agentbanner

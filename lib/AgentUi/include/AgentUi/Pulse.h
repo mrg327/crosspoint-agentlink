@@ -17,13 +17,17 @@ namespace agentui {
 
 // The daemon's terminal window: a request answered at the PC inside it never shows.
 constexpr uint32_t PULSE_DELAY_MS = 2000;
-// The banner's box inside the screen area: {x + 12, y + 8, w - 24, BANNER_H}.
+// The band the book keeps clear above its first line for the banner and the pips (user test: they
+// covered it). The banner is {x + 12, y + 2, w - 24, PULSE_BANNER_H} inside it, the pips mid-height
+// at its right.
+constexpr int PULSE_BANNER_H = 48;
 constexpr int BANNER_INSET_X = 12;
-constexpr int BANNER_INSET_Y = 8;
+constexpr int BANNER_INSET_Y = 2;
+constexpr int PULSE_BAND_H = BANNER_INSET_Y + PULSE_BANNER_H + 2;
 constexpr int BANNER_TAB_W = 44;  // the request banner's black tab
-// The pips' row: its right edge and top inside the screen area, where the MVP's dot was.
+// The pips' row: its right edge and top inside the screen area, centred in the band.
 constexpr int PIPS_INSET_X = 10;
-constexpr int PIPS_INSET_Y = 11;
+constexpr int PIPS_INSET_Y = BANNER_INSET_Y + (PULSE_BANNER_H - 12) / 2;
 constexpr int PIPS_PATCH = 4;  // the white patch under the row, this much larger on every side
 
 // ---- The rules.
@@ -76,6 +80,7 @@ struct PulseView {
   uint8_t more = 0;       // Request: other requests waiting ("+n")
   TurnChips turn;         // Done / Error: the turn's figures
   char name[33] = {};
+  char error[49] = {};  // Error: the start of the error's text (proto 0.31), shown in place of the figures
   // The pips, right to left in Deck order; the sixth is a plus when more than six agents show one.
   Pip pips[MAX_PIPS] = {};
   uint8_t pipCount = 0;
@@ -117,7 +122,7 @@ class PulseGate {
 // The banner's box in the screen area.
 // The band a banner or the pips can change: the full width from the top of the screen to below the
 // banner. A banner-only paint shows this band alone (audit P1-3).
-constexpr int BANNER_STRIP_H = BANNER_INSET_Y + BANNER_H + 8;
+constexpr int BANNER_STRIP_H = PULSE_BAND_H + 12;
 Box bannerBox(const Box& area);
 // The pips' row (`count` marks, right-aligned) and the corner a tap on a needs-you mark takes:
 // at least TOUCH_MIN on each side, from the area's top right corner.

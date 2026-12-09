@@ -331,6 +331,23 @@ TEST(Pulse, FinishWantedRules) {
   const PulseView v = build(m, mem);
   EXPECT_EQ(v.kind, BannerKind::Error);
   EXPECT_EQ(v.sid, 4u);
+  // Its error text (session er, proto 0.31) is what the failed banner says, and a change repaints it.
+  snprintf(e.er, sizeof(e.er), "%s", "API Error: 529 Overloaded");
+  PulseInputs full = live();
+  full.privacy = AL_PRIVACY_FULL;
+  const PulseView withText = build(m, mem, full);
+  EXPECT_STREQ(withText.error, "API Error: 529 Overloaded");
+  EXPECT_STREQ(v.error, "");  // under privacy meta: no text
+  EXPECT_NE(bannerHash(withText), bannerHash(v));
+}
+
+// The user test: the pips and the banner sat over the book's first line. They have their own band
+// at the top of the page now, and the banner fits it.
+TEST(Pulse, TheBannerAndThePipsFitTheirBand) {
+  const Box band{scenes::X4PRO_AREA.x, scenes::X4PRO_AREA.y, scenes::X4PRO_AREA.w, PULSE_BAND_H};
+  EXPECT_TRUE(band.encloses(bannerBox(scenes::X4PRO_AREA)));
+  EXPECT_GE(PULSE_BANNER_H, TOUCH_MIN - 8);
+  EXPECT_LE(PIPS_INSET_Y + 12, PULSE_BAND_H);
 }
 
 // ---- Drawing
@@ -359,7 +376,7 @@ TEST(Pulse, ScenesDrawInsideTheirBoxes) {
       EXPECT_TRUE(corner.encloses(pipsBox(scenes::X4PRO_AREA, v.pipCount)));
     }
   }
-  EXPECT_EQ(bannerBox(scenes::X4PRO_AREA).h, BANNER_H);
+  EXPECT_EQ(bannerBox(scenes::X4PRO_AREA).h, PULSE_BANNER_H);
 }
 
 TEST(Pulse, RequestLooks) {

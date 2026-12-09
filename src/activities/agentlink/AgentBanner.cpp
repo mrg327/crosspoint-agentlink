@@ -42,6 +42,8 @@ Strip stripBox(const GfxRenderer& renderer) {
   return Strip{0, 0, renderer.getScreenWidth(), std::min(area.y + agentui::BANNER_STRIP_H, renderer.getScreenHeight())};
 }
 
+int band() { return agentlinksvc::pipsOn() ? agentui::PULSE_BAND_H : 0; }
+
 namespace {
 
 bool offer(const bool settle, const bool opening) {
@@ -107,12 +109,14 @@ Touch touch(const GfxRenderer& renderer, const MappedInputManager& input, uint32
   // swipe that starts anywhere in the top band (to SWIPE_SLOP below it) hides it.
   const Box drawn = fromUi(agentui::bannerBox(area));
   const Box band{area.x, area.y, area.w, drawn.y + drawn.h + SWIPE_SLOP - area.y};
+  const bool request = shown.kind == agentui::BannerKind::Request;
   const Box b{drawn.x - TAP_SLOP, area.y, drawn.w + 2 * TAP_SLOP, drawn.y + drawn.h + TAP_SLOP - area.y};
   int sx = 0, sy = 0;
   const auto swipe = input.wasSwipe(&sx, &sy);
-  const bool request = shown.kind == agentui::BannerKind::Request;
-  if ((swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) &&
-      band.contains(sx, sy)) {
+  // Sideways hides either banner; up hides a done or failed one too (its pip stays while unseen).
+  const bool sideways = swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right;
+  const bool up = swipe == MappedInputManager::SwipeDir::Up && !request;
+  if ((sideways || up) && band.contains(sx, sy)) {
     if (request) {
       memory.dismiss(shown.rid);  // its needs-you mark stays
     } else {
@@ -128,7 +132,8 @@ Touch touch(const GfxRenderer& renderer, const MappedInputManager& input, uint32
     if (request) return Touch::Open;
     memory.hideDone(shown.finished);
     if (agentlink::Link* link = agentlinksvc::link()) link->ack(shown.sid);
-    return Touch::OpenMessage;
+    // A failed turn has no message to read: Focus shows the error's text (user test).
+    return shown.kind == agentui::BannerKind::Error ? Touch::Open : Touch::OpenMessage;
   }
   return Touch::None;
 }
