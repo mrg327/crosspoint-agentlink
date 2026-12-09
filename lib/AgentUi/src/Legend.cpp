@@ -191,8 +191,10 @@ void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view)
       const bool on = view.settings[i] == v;
       if (i == static_cast<int>(LegendSetting::Pips)) {
         drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::check20, nullptr, on);
-      } else {
+      } else if (i == static_cast<int>(LegendSetting::Glow)) {
         drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::wait28, v == 2 ? &ag::done28 : nullptr, on);
+      } else {
+        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::blot_happy28, v == 2 ? &ag::dial28 : nullptr, on);
       }
     }
     // The setting's mark and its word.
@@ -201,7 +203,8 @@ void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view)
       const Pip sample[] = {Pip::NeedsYou, Pip::Working, Pip::Finished};
       drawPips(c, Box{row.x, cy - PIP / 2, pipsWidth(3), PIP}, sample, 3);
     } else {
-      c.glyph(ag::glow28, row.x + (pipsWidth(3) - 28) / 2, cy - 14);
+      const ag::Glyph& mark = i == static_cast<int>(LegendSetting::Glow) ? ag::glow28 : ag::blot_happy28;
+      c.glyph(mark, row.x + (pipsWidth(3) - 28) / 2, cy - 14);
     }
     const char* word = view.settingWords[i];
     if (!word || !*word) continue;

@@ -266,6 +266,7 @@ int deckPages(const int sessions) {
 void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView& out) {
   out.battery = in.battery;
   out.desk = in.desk;
+  out.blot = in.blot;
   out.searching = in.searching;
   out.windowLabel[0] = in.windowLabel[0];
   out.windowLabel[1] = in.windowLabel[1];
@@ -290,6 +291,7 @@ void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView
   out.link = DeckLink::Live;
   out.linkMark = in.linkMark;
   out.desk = in.desk;
+  out.blot = in.blot;
   copy(out.host, sizeof(out.host), in.host);
 
   uint8_t order[agentlink::MAX_SESSIONS];
@@ -788,7 +790,8 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   }
 
   if (!v.hasHero) {
-    const ag::Glyph& g = live ? ag::monitor_ok120 : ag::monitor_off_thin120;
+    // Linked and nothing to show: Blot sleeps, or the PC's mark without Blot.
+    const ag::Glyph& g = !live ? ag::monitor_off_thin120 : v.blot ? ag::blot_sleep96 : ag::monitor_ok120;
     const Box gb = l.empty.centred(g.size, g.size);
     c.glyph(g, gb.x, gb.y);
   } else {

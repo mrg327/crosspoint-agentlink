@@ -16,6 +16,7 @@ canvas is `GfxCanvas` (`src/activities/agentlink/AgentCanvas.*`), the PC's is `R
 | `Kinds.h` | tool name to call kind; kind, state, mode and agent to glyph |
 | `Kit.h` | rail, battery, card, buttons, bar, chip, pill, page dots, hatch, tabs, pips, ribbon |
 | `Legend.h` | the Legend screen |
+| `Colophon.h` | Blot's moods, the day's ledger, the Colophon (the sleep screen; `docs/agentlink/overhaul/FUN.md`) |
 
 ## Adding a screen
 

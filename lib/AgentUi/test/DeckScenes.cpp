@@ -143,9 +143,9 @@ agentlink::Usage freshUsage() {
 }
 
 std::vector<std::string> deckSceneNames() {
-  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error", "deck-job",
-          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty", "deck-never",
-          "deck-meta",    "deck-desk",     "gauges",       "gauges-unknown"};
+  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",    "deck-job",
+          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty",    "deck-never",
+          "deck-blot",    "deck-meta",     "deck-desk",    "gauges",         "gauges-unknown"};
 }
 
 std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
@@ -242,6 +242,9 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
     sc->in.page = name == "deck-12" ? 0 : (name == "deck-12-p2" ? 1 : 2);
   } else if (name == "deck-empty") {
     // Linked, no sessions.
+  } else if (name == "deck-blot") {
+    // The same with the fun on (FUN.md): Blot sleeps where the PC's mark was.
+    sc->in.blot = true;
   } else if (name == "deck-never") {
     sc->in.linked = false;
     sc->usage = agentlink::Usage{};

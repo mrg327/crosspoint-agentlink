@@ -129,6 +129,7 @@ struct SpineView {
 struct DeckView {
   DeckLink link = DeckLink::Never;
   DeskPin desk = DeskPin::None;
+  bool blot = false;  // Blot sleeps on the quiet Deck (FUN.md); off: the PC's mark
   LinkMark linkMark = LinkMark::None;
   int8_t battery = -1;
   uint8_t page = 0;
@@ -163,6 +164,7 @@ struct DeckInputs {
   int16_t tzOffsetMin = 0;  // Link::tzOffsetMin(), for clock times (Gauges)
   int page = 0;             // the spines' page, clamped
   DeskPin desk = DeskPin::None;
+  bool blot = false;  // agentlinksvc::blotOn()
   int8_t battery = -1;
   const agentlink::Usage* usage = nullptr;
   const agentlink::Graph* graph = nullptr;  // used when it is the hero's

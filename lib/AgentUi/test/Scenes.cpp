@@ -5,6 +5,7 @@
 #include <AgentUi/Kit.h>
 #include <AgentUi/Tokens.h>
 
+#include "ColophonScenes.h"
 #include "DeckScenes.h"
 #include "FocusScenes.h"
 #include "PulseScenes.h"
@@ -228,12 +229,15 @@ void drawLegendPage(RecordCanvas& canvas, const Box& area, const int page) {
   view.settings[1] = 1;
   view.settingWords[0] = "Marks";
   view.settingWords[1] = "Glow";
+  view.settings[2] = 2;
+  view.settingWords[2] = "Blot";
   agentui::drawLegend(canvas, layout, view);
 }
 
 std::vector<Scene> all() {
   std::vector<Scene> out{{"kit", -1}};
   for (const std::string& name : pulseSceneNames()) out.push_back({name, -1, false, false, false, true});
+  for (const std::string& name : colophonSceneNames()) out.push_back({name, -1, false, false, false, false, true});
   const int pages = agentui::legendPages(X4PRO_AREA);
   for (int i = 0; i < pages; ++i) out.push_back({"legend-" + std::to_string(i + 1), i});
   for (const std::string& name : deckSceneNames()) out.push_back({name, -1, true});
@@ -243,7 +247,9 @@ std::vector<Scene> all() {
 }
 
 void draw(const Scene& scene, RecordCanvas& canvas) {
-  if (scene.pulse) {
+  if (scene.colophon) {
+    if (const auto sc = makeColophonScene(scene.name)) drawColophonScene(*sc, canvas);
+  } else if (scene.pulse) {
     if (const auto sc = makePulseScene(scene.name)) drawPulseScene(*sc, canvas);
   } else if (scene.focus) {
     if (const auto sc = makeFocusScene(scene.name)) drawFocusScene(*sc, canvas);

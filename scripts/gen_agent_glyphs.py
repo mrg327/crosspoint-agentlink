@@ -369,6 +369,95 @@ SHAPES = {
 }
 
 # (shape, size in px): only the sizes the screens draw.
+
+# Blot, Folio's creature (docs/agentlink/overhaul/FUN.md): a drop of ink with two eyes. One body, five
+# moods. The eyes and mouth are holes in the mask, so the paper shows through.
+def ellipse(cx, cy, rx, ry):
+    return lambda x, y: ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
+
+
+def arc_up(cx, cy, r, w):  # the upper half of a ring
+    return minus(ring(cx, cy, r, w), lambda x, y: y > cy)
+
+
+def arc_down(cx, cy, r, w):
+    return minus(ring(cx, cy, r, w), lambda x, y: y < cy)
+
+
+BLOT_BODY = union(
+    ellipse(12, 15, 7.8, 7.2),
+    disc(12.2, 10.6, 5.2),
+    disc(12.7, 7.9, 3.5),
+    disc(13.3, 6.0, 2.4),
+    disc(14.0, 4.6, 1.6),
+    disc(14.8, 3.6, 1.0),
+    ellipse(8.6, 22.3, 2.0, 1.1),
+    ellipse(15.4, 22.3, 2.0, 1.1),
+)
+EYE_L, EYE_R, EYE_Y = 8.9, 15.1, 14.2
+
+
+def blot(holes, marks):
+    return union(minus(BLOT_BODY, *holes), *marks)
+
+
+def eyes(r, pr, dx=0.0, dy=0.0):
+    return [minus(disc(cx, EYE_Y, r), disc(cx + dx, EYE_Y + dy, pr)) for cx in (EYE_L, EYE_R)]
+
+
+BLOT = {
+    # Nothing is happening: eyes shut, two z drifting off.
+    "blot_sleep": blot(
+        [arc_down(EYE_L, EYE_Y - 0.4, 1.9, 1.0), arc_down(EYE_R, EYE_Y - 0.4, 1.9, 1.0)],
+        [
+            poly([(2.2, 4.2), (5.6, 4.2), (2.2, 8.0), (5.6, 8.0)], 1.1),
+            poly([(6.6, 1.0), (8.8, 1.0), (6.6, 3.4), (8.8, 3.4)], 0.9),
+        ],
+    ),
+    # The day went well: eyes smiling, a smile, a spark.
+    "blot_happy": blot(
+        [arc_up(EYE_L, EYE_Y + 0.8, 1.9, 1.0), arc_up(EYE_R, EYE_Y + 0.8, 1.9, 1.0), arc_down(12, 17.2, 2.0, 1.0)],
+        [seg(4.2, 2.2, 4.2, 7.4, 1.0), seg(1.6, 4.8, 6.8, 4.8, 1.0)],
+    ),
+    # Agents at work: eyes on the job, three dots of thought.
+    "blot_busy": blot(
+        eyes(2.4, 1.2, 0.9, 0.5) + [seg(10.8, 18.4, 13.2, 18.4, 0.9)],
+        [disc(6.6, 7.0, 0.8), disc(4.6, 4.6, 1.0), disc(2.4, 2.0, 1.2)],
+    ),
+    # Something waits for you: wide eyes and a bang.
+    "blot_alert": blot(
+        eyes(2.9, 1.0) + [disc(12, 18.6, 1.0)],
+        [seg(4.2, 1.6, 4.2, 6.2, 1.9), disc(4.2, 8.9, 1.2)],
+    ),
+    # A turn failed: brows down, a frown.
+    "blot_sad": blot(
+        [
+            minus(
+                disc(EYE_L, EYE_Y, 2.4),
+                disc(EYE_L + 0.2, EYE_Y + 1.0, 1.1),
+                lambda x, y: y < EYE_Y - 2.4 + ((EYE_L + 2.4) - x) * 0.5,
+            ),
+            minus(
+                disc(EYE_R, EYE_Y, 2.4),
+                disc(EYE_R - 0.2, EYE_Y + 1.0, 1.1),
+                lambda x, y: y < EYE_Y - 2.4 + (x - (EYE_R - 2.4)) * 0.5,
+            ),
+            arc_up(12, 19.6, 1.9, 0.9),
+        ],
+        [seg(2.6, 2.6, 6.2, 6.2, 1.1), seg(6.2, 2.6, 2.6, 6.2, 1.1)],
+    ),
+    # The Colophon's mark: a dial with the day's spokes.
+    "dial": union(
+        ring(12, 12, 4.2, 1.8),
+        *[
+            rotate(seg(12, 5.6 - n, 12, 5.0, 1.8), a)
+            for a, n in ((0, 3.6), (45, 1.6), (90, 4.2), (135, 2.4), (180, 1.2), (225, 3.0), (270, 1.8), (315, 4.0))
+        ],
+    ),
+}
+SHAPES.update(BLOT)
+
+
 GLYPHS = [
     ("wait", 52),  # tiles
     ("error", 52),
@@ -432,6 +521,8 @@ FOLIO = (
     + [(n, 20) for n in SMALL]
     + [("next", 28), ("diff", 28)]  # next: the banner; diff: Review's rail
     + [("glow", 28)]  # the Legend's settings row
+    + [(n, 96) for n in ("blot_sleep", "blot_happy", "blot_busy", "blot_alert", "blot_sad")]  # FUN.md
+    + [("blot_happy", 28), ("dial", 28)]  # the Legend's row for Blot and the Colophon
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
 )
 # Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
