@@ -100,6 +100,17 @@ def minus(a, *bs):
     return lambda x, y: a(x, y) and not any(b(x, y) for b in bs)
 
 
+def arc(cx, cy, r, w, a0, a1):
+    # A ring's stroke from a0 to a1 degrees, clockwise from twelve o'clock.
+    def f(x, y):
+        if abs(math.hypot(x - cx, y - cy) - r) > w / 2:
+            return False
+        a = math.degrees(math.atan2(x - cx, cy - y)) % 360
+        return a0 <= a <= a1
+
+    return f
+
+
 BANG = union(seg(12, 6.2, 12, 13.2, 2.8), disc(12, 17.4, 1.7))
 X_MARK = union(seg(8, 8, 16, 16, 2.6), seg(16, 8, 8, 16, 2.6))
 MONITOR = union(rect_stroke(2, 4, 20, 13, 2.2), seg(8, 21, 16, 21, 2.2), seg(12, 17, 12, 21, 2.2))
@@ -456,6 +467,10 @@ BLOT = {
     ),
 }
 SHAPES.update(BLOT)
+# The hold mark (audit P1-8): a thin ring with a heavy arc, the part of the hold a press must last;
+# two arcs for the longer 1.5 s hold.
+SHAPES["hold"] = union(ring(12, 12, 9, 1.6), arc(12, 12, 8.6, 5, 0, 135))
+SHAPES["hold_long"] = union(ring(12, 12, 9, 1.6), arc(12, 12, 8.6, 5, 0, 110), arc(12, 12, 8.6, 5, 180, 290))
 
 
 GLYPHS = [
@@ -524,6 +539,8 @@ FOLIO = (
     + [(n, 96) for n in ("blot_sleep", "blot_happy", "blot_busy", "blot_alert", "blot_sad")]  # FUN.md
     + [("blot_happy", 28), ("dial", 28)]  # the Legend's row for Blot and the Colophon
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
+    + [("hold", 20), ("hold_long", 20), ("hold", 36), ("hold_long", 36)]  # the hold mark (audit P1-8)
+    + [("monitor", 20), ("plug", 20)]  # a refusal "on the PC", a locked rule; the dock without usage
 )
 # Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
 DROPPED = [("bubble", 20), ("pin_on", 36)]
