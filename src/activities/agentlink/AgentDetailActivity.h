@@ -25,8 +25,9 @@
 // The Now leaf: the state and how long since it changed, the last calls, the summary, the last
 // message as a card (a tap opens it in Review), the keyboard (AgentKeysActivity) and on PC.
 //
-// Side keys and a sideways swipe turn the leaves; a swipe up or down moves to the next agent in the
-// Deck's order; the pill goes to the next waiting request. Nothing navigates during a hold.
+// Side keys and a sideways swipe turn the leaves (without touch, the side keys move between several
+// waiting requests on the Request leaf, and the front keys reach a form's other questions); a swipe up or down moves to
+// the next agent in the Deck's order; the pill goes to the next waiting request. Nothing navigates during a hold.
 // Opened `requestOnly` (from the keyboard, whose taps a waiting request blocks) it has no tabs, shows
 // the request and closes once none waits. Link lost: the last content under hatching, nothing acts.
 //
@@ -83,6 +84,8 @@ class AgentDetailActivity final : public Activity {
   // A form: the next question (after a single pick, or the "1/3" pill), wrapping when `wrap`. Returns
   // true when it moved (and repainted).
   bool nextQuestion(bool wrap);
+  // After `pressed` acted: a single pick in a form moves on to the next question (true: repainted).
+  bool advanceAfterPick(const Button& pressed);
   bool handleTouch();
   int buttonAt(int x, int y) const;
 

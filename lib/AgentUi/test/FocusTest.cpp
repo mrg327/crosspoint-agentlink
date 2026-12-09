@@ -413,3 +413,22 @@ TEST(Focus, UrgentHashFollowsWhatIsUrgent) {
   n.lm = 8;
   EXPECT_NE(urgentHash(n), urgentHash(now->view));
 }
+
+TEST(Focus, UrgentHashIgnoresTheOtherLeaf) {
+  // The Request leaf draws no message card: a new last message repaints nothing there.
+  auto sc = scene("focus-request-diff");
+  FocusView v = sc->view;
+  v.lm = v.lm + 7;
+  EXPECT_EQ(urgentHash(v), urgentHash(sc->view));
+
+  // The Now leaf with a request waiting draws none of its content: the body arriving repaints nothing.
+  FocusView now = sc->view;
+  now.leaf = FocusLeaf::Now;
+  auto loading = scene("focus-request-loading");
+  FocusView nowLoading = loading->view;
+  nowLoading.leaf = FocusLeaf::Now;
+  EXPECT_EQ(nowLoading.rid, now.rid);
+  EXPECT_EQ(urgentHash(nowLoading), urgentHash(now));
+  // Turning the leaf is urgent.
+  EXPECT_NE(urgentHash(now), urgentHash(sc->view));
+}

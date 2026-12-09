@@ -271,6 +271,7 @@ void AgentDetailActivity::repaintAfterActivate() {
 
 void AgentDetailActivity::repaint() {
   foldUntil = 0;
+  openWaitUntil = 0;  // whatever painted first, the open wait is over
   hashScreen();
   shownAll = wantAll;
   gate.show(wantUrgent, wantAll, millis());
@@ -493,11 +494,25 @@ bool AgentDetailActivity::nextQuestion(const bool wrap) {
   {
     RenderLock lock(*this);
     view.qIndex = static_cast<uint8_t>(next % view.qCount);
+    // Confirm moves on with the screen: the new question's first pick.
+    for (int i = 0; i < buttonCount; ++i) {
+      if (buttons[i].kind == Kind::Toggle && buttons[i].a == view.qIndex) {
+        selected = i;
+        break;
+      }
+    }
     rebuild();
     layout();
   }
   repaint();
   return true;
+}
+
+bool AgentDetailActivity::advanceAfterPick(const Button& pressed) {
+  if (pressed.kind != Kind::Toggle) return false;
+  const Link* link = agentlinksvc::link();
+  const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
+  return a && pressed.a < a->questionCount && !a->questions[pressed.a].multi && nextQuestion(false);
 }
 
 void AgentDetailActivity::loop() {
@@ -582,9 +597,12 @@ void AgentDetailActivity::loop() {
   }
   if (key == AgentHold::Event::Up) {
     const int acted = selected;
+    const Button pressed = button ? *button : Button{};
     if (button && activate(*button, hold.heldMs())) return;
     feedbackAct = acted;
     refresh();
+    // A pick in a form moves on to the next question, as by touch.
+    if (button && advanceAfterPick(pressed)) return;
     repaintAfterActivate();
     return;
   }
@@ -594,6 +612,12 @@ void AgentDetailActivity::loop() {
   const bool next = mappedInput.wasReleased(MappedInputManager::Button::Down);
   const bool prev = mappedInput.wasReleased(MappedInputManager::Button::Up);
   if (next || prev) {
+    // Without touch the "1/3" pill cannot be tapped: on the Request leaf with several waiting the side
+    // keys move between the requests instead (as before Focus).
+    if (!mappedInput.hasTouch() && leaf == FocusLeaf::Request && rid && view.waitCount > 1) {
+      switchRequest(next ? 1 : -1);
+      return;
+    }
     turnLeaf(next ? 1 : -1);
     return;
   }
@@ -604,10 +628,16 @@ void AgentDetailActivity::loop() {
     int to = selected;
     for (int k = 0; k < buttonCount; ++k) {
       to = (to + (right ? 1 : buttonCount - 1)) % buttonCount;
-      if (!geo.acts[to].empty()) break;
+      // A form shows one question: another question's picks are reached by turning to it.
+      if (!geo.acts[to].empty() || buttons[to].kind == Kind::Toggle) break;
     }
     selected = to;
-    refresh();
+    {
+      RenderLock lock(*this);
+      if (buttons[to].kind == Kind::Toggle) view.qIndex = buttons[to].a;
+      rebuild();
+      layout();
+    }
     repaint();
   }
 }
@@ -681,11 +711,7 @@ bool AgentDetailActivity::handleTouch() {
       feedbackAct = selected;
       refresh();
       // A pick in a form moves on to the next question.
-      if (button && hold.onTarget() && pressed.kind == Kind::Toggle) {
-        const Link* link = agentlinksvc::link();
-        const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
-        if (a && pressed.a < a->questionCount && !a->questions[pressed.a].multi && nextQuestion(false)) return true;
-      }
+      if (button && hold.onTarget() && advanceAfterPick(pressed)) return true;
       repaintAfterActivate();
       return true;
     }

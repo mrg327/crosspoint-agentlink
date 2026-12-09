@@ -842,7 +842,10 @@ uint32_t urgentHash(const FocusView& v) {
   const bool notable =
       v.look == Look::NeedsYou || v.look == Look::Asks || v.look == Look::Done || v.look == Look::Failed;
   h.byte(notable ? static_cast<uint8_t>(v.look) : 0xFF);
-  if (v.hasRequest) {
+  // The request's content and the last message's card each show on one leaf only: a change to the
+  // other leaf's content repaints nothing.
+  const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
+  if (request) {
     h.byte(static_cast<uint8_t>(v.variant));
     h.byte(static_cast<uint8_t>(v.content));
     h.byte(v.loading ? 1 : 0);
@@ -860,8 +863,10 @@ uint32_t urgentHash(const FocusView& v) {
   h.byte(static_cast<uint8_t>(v.armed));
   h.byte(static_cast<uint8_t>(v.refused));
   h.add(v.reason);
-  h.byte(v.cardInert ? 1 : 0);
-  h.add(v.lm);
+  if (!request) {
+    h.byte(v.cardInert ? 1 : 0);
+    h.add(v.lm);
+  }
   return h.value();
 }
 

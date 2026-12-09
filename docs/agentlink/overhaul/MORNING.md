@@ -482,6 +482,17 @@ content box `CMD:TAP 0.5 0.44`. With a rule: Deny `CMD:TAP 0.734 0.746`, on PC `
    taps do nothing but back. Restart the daemon: its welcome drops the reader's requests, so Focus
    opens the request the daemon sends again, or closes when none comes.
    (With the USB link object gone altogether, Focus closes, as the old screen did.)
+10. **The front and side keys.** The same flows by the keys alone (Confirm, Left and Right, the
+    side keys): Left and Right move the frame between the answers (**one refresh** each); in a form
+    they run on into the next question's picks and turn the form to that question (the pill
+    follows). Confirm on a single pick moves on to the next question, as a tap does, with the frame
+    on its first pick. Holding Confirm on Allow arms it at 1 s as a finger does. On the X4 Pro the
+    side keys turn the leaves; on a board without touch (env `agentlink`) with two requests waiting
+    they go to the next or previous request instead (the pill cannot be tapped there), and with one
+    they turn the leaves.
+11. **No repaint for the other leaf.** On the Now leaf with an edit waiting, its review body
+    arriving paints nothing; on the Request leaf a new last message paints nothing. Turning the leaf
+    shows the current content (**one refresh**).
 
 Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
 ctest --test-dir build/aui` (81 tests, 14 of them S6's: every scene and every approval, options,
