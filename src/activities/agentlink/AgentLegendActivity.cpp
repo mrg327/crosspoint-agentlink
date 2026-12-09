@@ -11,6 +11,7 @@
 #include "AgentCanvas.h"
 #include "AgentScreens.h"
 #include "MappedInputManager.h"
+#include "agentlink/AgentLinkService.h"
 
 namespace {
 
@@ -82,6 +83,8 @@ AgentLegendActivity::AgentLegendActivity(GfxRenderer& renderer, MappedInputManag
 void AgentLegendActivity::onEnter() {
   Activity::onEnter();
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = I18n::getInstance().get(WORDS[i]);
+  view.settingWords[static_cast<int>(agentui::LegendSetting::Pips)] = tr(STR_AGENTS_PIPS);
+  view.settingWords[static_cast<int>(agentui::LegendSetting::Glow)] = tr(STR_AGENTS_GLOW);
   show(0);
 }
 
@@ -90,6 +93,8 @@ void AgentLegendActivity::show(const int page) {
     RenderLock lock(*this);
     agentui::layoutLegend(toUi(agentscreens::screenArea(renderer)), page, layout);
     view.page = layout.page;
+    view.settings[static_cast<int>(agentui::LegendSetting::Pips)] = agentlinksvc::pipsOn() ? 1 : 0;
+    view.settings[static_cast<int>(agentui::LegendSetting::Glow)] = agentlinksvc::glowMode();
   }
   requestUpdate();
 }
@@ -114,7 +119,22 @@ void AgentLegendActivity::loop() {
   if (step != 0) {
     const int next = std::clamp(static_cast<int>(layout.page) + step, 0, static_cast<int>(layout.pages) - 1);
     if (next != layout.page) show(next);
+    return;
   }
+  // The last page's settings: a tap moves a row to its next value (one repaint).
+  int x = 0, y = 0;
+  if (!mappedInput.hasTouch() || !mappedInput.wasScreenTapped(x, y)) return;
+  switch (agentui::hitLegendSetting(layout, x, y)) {
+    case static_cast<int>(agentui::LegendSetting::Pips):
+      agentlinksvc::setPips(!agentlinksvc::pipsOn());
+      break;
+    case static_cast<int>(agentui::LegendSetting::Glow):
+      agentlinksvc::setGlow(static_cast<uint8_t>((agentlinksvc::glowMode() + 1) % 3));
+      break;
+    default:
+      return;
+  }
+  show(layout.page);
 }
 
 void AgentLegendActivity::render(RenderLock&&) {

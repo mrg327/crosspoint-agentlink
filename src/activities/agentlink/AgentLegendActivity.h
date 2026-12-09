@@ -8,8 +8,10 @@
 
 // The Legend (docs/agentlink/overhaul/PLAN.md 7.4): every glyph the agent screens use, three
 // across, each over its one word, drawn by lib/AgentUi. The side keys (and a swipe) page it; Back,
-// the back mark or the left-edge swipe leave. It never repaints by itself: one paint on open and
-// one per page turn, through the agent screens' shared refresh cadence.
+// the back mark or the left-edge swipe leave. Its last page holds the Pulse settings (the pips, the
+// glow), a row each that a tap moves to its next value. It never repaints by itself: one paint on
+// open, one per page turn and one per settings tap, through the agent screens' shared refresh
+// cadence.
 class AgentLegendActivity final : public Activity {
  public:
   AgentLegendActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);

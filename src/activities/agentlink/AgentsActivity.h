@@ -18,6 +18,12 @@
 // Repaints by itself only for what is urgent (the link, the set of sessions, which requests wait,
 // the hero's session), at most every 3 s (agentlink::RepaintGate); ages, states, figures and usage
 // ride along with those repaints or a touch. Paints through the agent screens' one refresh cadence.
+//
+// Desk mode (PLAN 7.11): while a USB host is on the cable the rail shows a pin; a tap on it turns
+// Desk mode on or off (agentlinksvc::setDesk, kept in NVS). With it on, a USB host there and the Deck
+// in front: the reader stays awake, the Deck also repaints for changes that are not urgent (at most
+// once a minute; the view is built again every 30 s so ages move), and the hero's graph is asked for
+// again when its call count moved (at most every 30 s). On the cell none of this applies.
 class AgentsActivity final : public Activity {
  public:
   AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -25,7 +31,7 @@ class AgentsActivity final : public Activity {
   void onEnter() override;
   void loop() override;
   void render(RenderLock&& lock) override;
-  // Awake only while a request waits.
+  // Awake while a request waits, and in Desk mode on a USB host.
   bool preventAutoSleep() override;
 
  private:
@@ -51,6 +57,9 @@ class AgentsActivity final : public Activity {
   uint32_t nextAll = 0;     // allHash(next), from build()
   uint32_t shownAll = 0;    // allHash(shown)
   uint32_t graphFor = 0;    // the session whose graph was asked for (the hero's, once per hero)
+  uint16_t graphN = 0;      // the hero's call count when its graph was asked for
+  uint32_t graphAt = 0;     // when (millis)
+  uint32_t builtAt = 0;     // the last build (millis)
   int page = 0;
 
   agentui::DeckView next;   // loop task

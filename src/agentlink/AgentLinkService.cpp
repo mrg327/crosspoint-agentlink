@@ -28,6 +28,7 @@
 #if defined(CROSSPOINT_AGENTLINK_OTA)
 #include "AgentLinkOta.h"
 #endif
+#include "AgentGlow.h"
 
 #ifndef CROSSPOINT_AGENTLINK_TRANSPORT
 #define CROSSPOINT_AGENTLINK_TRANSPORT 0  // agentlink::TransportMode::Auto
@@ -98,6 +99,14 @@ constexpr const char* PREFS_MODE = "mode";
 // Set once the Bluetooth switch was turned on for the update that made it the master switch
 // (migrateBluetooth): a later choice of off is the user's and sticks.
 constexpr const char* PREFS_BT_MIGRATED = "btmaster";
+// Folio's settings (pipsOn(), glowMode(), deskOn()).
+constexpr const char* PREFS_PIPS = "pips";
+constexpr const char* PREFS_GLOW = "glow";
+constexpr const char* PREFS_DESK = "desk";
+constexpr uint8_t GLOW_MAX = 2;  // agentui::GLOW_ALL
+bool pipsSetting = true;
+uint8_t glowSetting = 1;  // agentui::GLOW_REQUESTS
+bool deskSetting = false;
 char lastHost[33] = {};
 
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -270,6 +279,23 @@ void loadMode() {
   LOG_INF("ALINK", "transport mode %s (saved)", modeName(currentMode));
 }
 
+void loadSettings() {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/true)) return;  // never saved: the defaults
+  pipsSetting = prefs.getUChar(PREFS_PIPS, 1) != 0;
+  const uint8_t g = prefs.getUChar(PREFS_GLOW, 1);
+  glowSetting = g > GLOW_MAX ? 1 : g;
+  deskSetting = prefs.getUChar(PREFS_DESK, 0) != 0;
+  prefs.end();
+}
+
+void saveSetting(const char* key, const uint8_t v) {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
+  prefs.putUChar(key, v);
+  prefs.end();
+}
+
 void saveMode(const TransportMode m) {
   Preferences prefs;
   if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
@@ -285,9 +311,12 @@ void saveMode(const TransportMode m) {
 void setupSerial() {
   logSerial.setRxBufferSize(RX_QUEUE_BYTES);
   loadMode();
+  loadSettings();
 }
 
 bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
+  // The frontlight's pulses step here, whatever screen is in front, link or not.
+  agentglow::tick();
   const unsigned long now = millis();
   agentlink::TransportInputs in;
   in.mode = currentMode;
@@ -394,6 +423,7 @@ void stop() {
 }
 
 void beforeSleep() {
+  agentglow::cancel();
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   agentlinkota::beforeSleep();
 #endif
@@ -424,15 +454,16 @@ TransportMode mode() { return currentMode; }
 void describe(char* out, const size_t cap) {
   const agentlink::Link* l = link();
 #if defined(CROSSPOINT_AGENTLINK_BLE)
-  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s", modeName(currentMode),
-           usbFallback.silentNow() ? " (usb silent)" : "", agentlink::transportName(transport()),
+  snprintf(out, cap, "mode %s%s transport %s linked %d ble %s%s reconnects %u host %s pips %d glow %u desk %d",
+           modeName(currentMode), usbFallback.silentNow() ? " (usb silent)" : "", agentlink::transportName(transport()),
            l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
            agentlinkble::running() ? agentlinkble::name() : "off", agentlinkble::ready() ? " ready" : "",
-           static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-");
+           static_cast<unsigned>(agentlinkble::reconnects()), lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0,
+           static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0);
 #else
-  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s", modeName(currentMode),
+  snprintf(out, cap, "mode %s transport %s linked %d ble none host %s pips %d glow %u desk %d", modeName(currentMode),
            agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
-           lastHost[0] ? lastHost : "-");
+           lastHost[0] ? lastHost : "-", pipsSetting ? 1 : 0, static_cast<unsigned>(glowSetting), deskSetting ? 1 : 0);
 #endif
 }
 
@@ -487,6 +518,21 @@ void dump(const agentlink::Link& l) {
 }  // namespace
 
 bool command(const char* verbAndArgs) {
+  // PIPS 0|1, GLOW 0|1|2, DESK 0|1: Folio's settings; the status line that follows shows them.
+  unsigned v = 0;
+  char extra = 0;
+  if (sscanf(verbAndArgs, "PIPS %u%c", &v, &extra) == 1 && v <= 1) {
+    setPips(v != 0);
+    return true;
+  }
+  if (sscanf(verbAndArgs, "GLOW %u%c", &v, &extra) == 1 && v <= GLOW_MAX) {
+    setGlow(static_cast<uint8_t>(v));
+    return true;
+  }
+  if (sscanf(verbAndArgs, "DESK %u%c", &v, &extra) == 1 && v <= 1) {
+    setDesk(v != 0);
+    return true;
+  }
   if (strcmp(verbAndArgs, "DUMP") == 0) {
     const agentlink::Link* l = link();
     if (!l) {
@@ -524,6 +570,34 @@ uint16_t bleInterval() {
 }
 
 bool usbHostPresent() { return usbHost; }
+
+bool pipsOn() { return pipsSetting; }
+
+void setPips(const bool on) {
+  if (on == pipsSetting) return;
+  pipsSetting = on;
+  saveSetting(PREFS_PIPS, on ? 1 : 0);
+  LOG_INF("ALINK", "pips %d", on ? 1 : 0);
+}
+
+uint8_t glowMode() { return glowSetting; }
+
+void setGlow(const uint8_t mode) {
+  const uint8_t m = mode > GLOW_MAX ? GLOW_MAX : mode;
+  if (m == glowSetting) return;
+  glowSetting = m;
+  saveSetting(PREFS_GLOW, m);
+  LOG_INF("ALINK", "glow %u", static_cast<unsigned>(m));
+}
+
+bool deskOn() { return deskSetting; }
+
+void setDesk(const bool on) {
+  if (on == deskSetting) return;
+  deskSetting = on;
+  saveSetting(PREFS_DESK, on ? 1 : 0);
+  LOG_INF("ALINK", "desk %d", on ? 1 : 0);
+}
 
 bool busy() {
 #if defined(CROSSPOINT_AGENTLINK_OTA)

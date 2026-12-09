@@ -24,12 +24,32 @@ agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, 
 
 bool linkLive(const agentlink::Link* link) { return link && link->state() == agentlink::LinkState::Linked; }
 
+// Desk mode (PLAN 7.11): the view is built again this often so its ages move, and the hero's graph
+// is asked for again at most this often.
+constexpr uint32_t DESK_BUILD_MS = 30000;
+constexpr uint32_t DESK_GRAPH_MS = 30000;
+
+// Desk mode applies: on, and a USB host on the cable.
+bool deskLive() { return agentlinksvc::deskOn() && agentlinksvc::usbHostPresent(); }
+
+agentui::DeskPin deskPin() {
+  if (!agentlinksvc::usbHostPresent()) return agentui::DeskPin::None;
+  return agentlinksvc::deskOn() ? agentui::DeskPin::On : agentui::DeskPin::Off;
+}
+
+const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    if (m.session(i).sid == sid) return &m.session(i);
+  }
+  return nullptr;
+}
+
 }  // namespace
 
 AgentsActivity::AgentsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : Activity("Agents", renderer, mappedInput) {}
 
-bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting(); }
+bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting() || deskLive(); }
 
 void AgentsActivity::onEnter() {
   Activity::onEnter();
@@ -42,6 +62,7 @@ void AgentsActivity::build() {
   agentui::DeckInputs in;
   agentscreens::deckInputs(in);
   in.page = page;
+  in.desk = deskPin();
   agentui::buildDeckView(live ? &link->model() : nullptr, in, next);
   // Hashed once per build, not on every loop pass.
   nextUrgent = agentui::urgentHash(next);
@@ -52,9 +73,18 @@ void AgentsActivity::build() {
   builtVersion = link ? link->version() : 0;
   builtUsage = link ? link->usageVersion() : 0;
   builtGraph = link ? link->graphVersion() : 0;
+  builtAt = millis();
   // The hero's calls from the daemon's graph: asked for once when the hero changes, never on a timer.
-  if (live && next.hasHero && next.hero.body == agentui::HeroBody::Working && next.hero.sid != graphFor) {
+  // In Desk mode also when its call count moved, at most every DESK_GRAPH_MS.
+  if (!live || !next.hasHero || next.hero.body != agentui::HeroBody::Working) return;
+  const agentlink::Session* hero = sessionOf(link->model(), next.hero.sid);
+  const uint16_t n = hero ? hero->n : 0;
+  const bool moved = next.hero.sid == graphFor && n != graphN && deskLive() && builtAt - graphAt >= DESK_GRAPH_MS;
+  if (next.hero.sid != graphFor || moved) {
     graphFor = next.hero.sid;
+    graphN = n;
+    graphAt = builtAt;
+    if (moved) LOG_INF("ALINK", "deck desk: graph again for sid %u (n %u)", static_cast<unsigned>(graphFor), n);
     link->fetchGraph(graphFor);
   }
 }
@@ -94,7 +124,19 @@ void AgentsActivity::loop() {
        (link->version() != builtVersion || link->usageVersion() != builtUsage || link->graphVersion() != builtGraph))) {
     build();
   }
-  if (gate.due(nextUrgent, nextAll, millis())) show();
+  // Desk mode: built again every DESK_BUILD_MS, and cosmetic changes repaint (at most once a
+  // minute). The pin comes and goes with the USB host at once.
+  const bool desk = deskLive();
+  if (desk != gate.cosmeticOn()) {
+    gate.setCosmetic(desk);
+    LOG_INF("ALINK", "deck desk %s", desk ? "live" : "off");
+  }
+  if (desk && millis() - builtAt >= DESK_BUILD_MS) build();
+  if (deskPin() != shown.desk) {
+    show();
+  } else if (gate.due(nextUrgent, nextAll, millis())) {
+    show();
+  }
   // Waiting for the PC (never linked, or lost): a PC that lost its bond may pair again while this
   // shows, and 2 min after.
   if (!live) agentlinksvc::holdPairWindow();
@@ -148,6 +190,10 @@ void AgentsActivity::loop() {
       return;
     case agentui::DeckHit::Dock:
       openGauges();
+      return;
+    case agentui::DeckHit::Pin:
+      agentlinksvc::setDesk(!agentlinksvc::deskOn());
+      show();
       return;
     case agentui::DeckHit::Back:
       return;  // wentBack() took it

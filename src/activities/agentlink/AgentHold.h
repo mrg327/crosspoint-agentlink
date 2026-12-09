@@ -8,6 +8,7 @@
 
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
+#include "agentlink/AgentGlow.h"
 
 // A press on a button that may need a hold (docs/agentlink/overhaul/PLAN.md 5, "A hold is armed,
 // then released"): the finger (or the Confirm key) goes down on the button and nothing is painted;
@@ -72,7 +73,8 @@ class AgentHold {
   }
 
   // The armed cue. True when it buzzed (a board with a vibration motor, vibration on); false asks the
-  // caller to repaint the button inverted instead (one refresh).
+  // caller to repaint the button inverted instead (one refresh), and the frontlight ticks once
+  // (agentglow, when the glow is on).
   static bool armedCue() {
 #if FREEINK_CAP_HAPTIC && !CROSSPOINT_EMULATED
     if (SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF) {
@@ -80,6 +82,7 @@ class AgentHold {
       return true;
     }
 #endif
+    agentglow::holdArmed();
     return false;
   }
 

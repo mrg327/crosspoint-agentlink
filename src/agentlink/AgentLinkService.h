@@ -48,6 +48,17 @@ void describe(char* out, size_t cap);
 // usage and one for the graph. False for a verb it does not know (main.cpp then answers ALINK_ERR).
 bool command(const char* verbAndArgs);
 
+// Folio's settings (docs/agentlink/overhaul/PLAN.md 7.1, 7.11), kept in NVS namespace "alink":
+// the pips over a book page (on by default), the frontlight's glow (agentui::GLOW_OFF, _REQUESTS,
+// _ALL; requests by default) and Desk mode (off by default). Set by CMD:ALINK PIPS 0|1, GLOW 0|1|2,
+// DESK 0|1, the Legend's last page and the Deck's pin.
+bool pipsOn();
+void setPips(bool on);
+uint8_t glowMode();
+void setGlow(uint8_t mode);
+bool deskOn();
+void setDesk(bool on);
+
 // The agentlink radio is up.
 bool radioUp();
 // A BLE central holds the connection, and its interval in force (1.25 ms units; 0 without one).
