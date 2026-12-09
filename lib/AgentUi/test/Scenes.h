@@ -1,0 +1,43 @@
+#pragma once
+
+#include <AgentUi/Box.h>
+#include <AgentUi/Legend.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "RecordCanvas.h"
+
+// Named scenes, shared by the tests and agentui_preview (PLAN 9.3).
+namespace scenes {
+
+// The X4 Pro's screen area clear of the bezel (agentscreens::screenArea on the reader).
+constexpr agentui::Box X4PRO_AREA{7, 9, 466, 788};
+constexpr int SCREEN_W = 480;
+constexpr int SCREEN_H = 800;
+
+// The Legend's English words, as lib/I18n/translations/english.yaml has them.
+extern const char* const LEGEND_EN[agentui::LEGEND_WORDS];
+
+// One component the kit scene drew: its box and the calls it made.
+struct KitPart {
+  std::string name;
+  agentui::Box box;
+  size_t from;
+  size_t to;
+};
+
+// Every Kit component in every state.
+void drawKit(RecordCanvas& canvas, const agentui::Box& area, std::vector<KitPart>* parts = nullptr);
+// The Legend's page `page`.
+void drawLegendPage(RecordCanvas& canvas, const agentui::Box& area, int page);
+
+struct Scene {
+  std::string name;
+  int legendPage;  // -1 for the kit
+};
+std::vector<Scene> all();
+void draw(const Scene& scene, RecordCanvas& canvas);
+
+}  // namespace scenes

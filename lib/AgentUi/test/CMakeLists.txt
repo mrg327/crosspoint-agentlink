@@ -1,0 +1,47 @@
+# Host tests and previews for lib/AgentUi. Standalone or through the firmware host suite (test/CMakeLists.txt):
+# cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui && ctest --test-dir build/aui
+# Previews: build/aui/agentui_preview build/aui/preview && python3 lib/AgentUi/tools/preview.py
+# Offline builds can set -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<googletest>.
+cmake_minimum_required(VERSION 3.16)
+project(agentui_tests C CXX)
+
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  set(CMAKE_CXX_STANDARD 20)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  set(CMAKE_CXX_EXTENSIONS OFF)
+  enable_testing()
+endif()
+
+include(FetchContent)
+if(NOT TARGET GTest::gtest_main)
+  FetchContent_Declare(googletest GIT_REPOSITORY https://github.com/google/googletest.git GIT_TAG v1.17.0)
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(googletest)
+endif()
+include(GoogleTest)
+
+get_filename_component(AGENTUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+get_filename_component(AGENTLINK_ROOT "${AGENTUI_ROOT}/../AgentLink" ABSOLUTE)
+
+# The library uses only lib/AgentLink's headers (the protocol's names), so no AgentLink sources.
+add_library(agentui STATIC ${AGENTUI_ROOT}/src/Text.cpp ${AGENTUI_ROOT}/src/Format.cpp ${AGENTUI_ROOT}/src/Kinds.cpp
+                           ${AGENTUI_ROOT}/src/Kit.cpp ${AGENTUI_ROOT}/src/Legend.cpp)
+target_include_directories(agentui PUBLIC ${AGENTUI_ROOT}/include ${AGENTUI_ROOT}/include/AgentUi
+                                          ${AGENTLINK_ROOT}/include)
+target_compile_options(agentui PRIVATE -Wall -Wextra -Werror)
+
+# The host canvas and the scenes, shared by the tests and the previews.
+add_library(agentui_host STATIC RecordCanvas.cpp Scenes.cpp)
+target_include_directories(agentui_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(agentui_host PUBLIC agentui)
+target_compile_options(agentui_host PRIVATE -Wall -Wextra)
+
+add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp)
+target_link_libraries(AgentUiTest PRIVATE agentui_host GTest::gtest_main)
+target_compile_options(AgentUiTest PRIVATE -Wall -Wextra)
+gtest_discover_tests(AgentUiTest)
+
+add_executable(agentui_preview preview_main.cpp)
+target_link_libraries(agentui_preview PRIVATE agentui_host)
