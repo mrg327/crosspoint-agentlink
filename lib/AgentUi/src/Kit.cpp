@@ -53,8 +53,9 @@ void drawRail(Canvas& canvas, const RailLayout& layout, const RailView& view) {
   }
   if (view.title && *view.title) {
     char buf[96];
-    const size_t n = fitText(canvas, Font::Title, view.title, strlen(view.title), title.w, Cut::End, buf, sizeof(buf));
-    canvas.text(Font::Title, title.x, title.y + (title.h - canvas.lineHeight(Font::Title)) / 2, buf, n);
+    const Font f = view.titleFont;
+    const size_t n = fitText(canvas, f, view.title, strlen(view.title), title.w, Cut::End, buf, sizeof(buf));
+    canvas.text(f, title.x, title.y + (title.h - canvas.lineHeight(f)) / 2, buf, n);
   }
   const int n = view.markCount > RAIL_MARKS ? RAIL_MARKS : view.markCount;
   for (int i = 0; i < n; ++i) {

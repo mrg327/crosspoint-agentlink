@@ -25,20 +25,24 @@ include(GoogleTest)
 get_filename_component(AGENTUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 get_filename_component(AGENTLINK_ROOT "${AGENTUI_ROOT}/../AgentLink" ABSOLUTE)
 
-# The library uses only lib/AgentLink's headers (the protocol's names), so no AgentLink sources.
+# The Deck and Gauges read lib/AgentLink's model, so its Model.cpp comes along, with the X4 Pro's
+# limits (12 sessions, 4 requests) as the agentlink-x4pro env sets them.
 add_library(agentui STATIC ${AGENTUI_ROOT}/src/Text.cpp ${AGENTUI_ROOT}/src/Format.cpp ${AGENTUI_ROOT}/src/Kinds.cpp
-                           ${AGENTUI_ROOT}/src/Kit.cpp ${AGENTUI_ROOT}/src/Legend.cpp)
+                           ${AGENTUI_ROOT}/src/Kit.cpp ${AGENTUI_ROOT}/src/Legend.cpp ${AGENTUI_ROOT}/src/Deck.cpp
+                           ${AGENTUI_ROOT}/src/Gauges.cpp ${AGENTLINK_ROOT}/src/Model.cpp)
 target_include_directories(agentui PUBLIC ${AGENTUI_ROOT}/include ${AGENTUI_ROOT}/include/AgentUi
                                           ${AGENTLINK_ROOT}/include)
+target_compile_definitions(agentui PUBLIC AGENTLINK_MAX_SESSIONS=12 AGENTLINK_MAX_ATTENTIONS=4)
 target_compile_options(agentui PRIVATE -Wall -Wextra -Werror)
 
 # The host canvas and the scenes, shared by the tests and the previews.
-add_library(agentui_host STATIC RecordCanvas.cpp Scenes.cpp)
+add_library(agentui_host STATIC RecordCanvas.cpp Scenes.cpp DeckScenes.cpp)
 target_include_directories(agentui_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(agentui_host PUBLIC agentui)
 target_compile_options(agentui_host PRIVATE -Wall -Wextra)
 
-add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp)
+add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp DeckTest.cpp
+                           GaugesTest.cpp)
 target_link_libraries(AgentUiTest PRIVATE agentui_host GTest::gtest_main)
 target_compile_options(AgentUiTest PRIVATE -Wall -Wextra)
 gtest_discover_tests(AgentUiTest)

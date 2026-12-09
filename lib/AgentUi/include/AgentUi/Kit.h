@@ -16,8 +16,9 @@ constexpr int RAIL_MARKS = 3;
 
 struct RailView {
   bool back = true;
-  const agentglyph::Glyph* titleGlyph = nullptr;    // 28 px
-  const char* title = nullptr;                      // cut at the end to fit
+  const agentglyph::Glyph* titleGlyph = nullptr;  // 28 px
+  const char* title = nullptr;                    // cut at the end to fit
+  Font titleFont = Font::Title;
   const agentglyph::Glyph* marks[RAIL_MARKS] = {};  // 28 px, left to right
   uint8_t markCount = 0;
   int8_t battery = -1;  // quarters 0..4; -1: not shown
