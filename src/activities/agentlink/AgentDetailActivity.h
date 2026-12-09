@@ -62,6 +62,9 @@ class AgentDetailActivity final : public Activity {
     uint8_t b = 0;     // option index within the question for Toggle
     bool off = false;  // drawn off: nothing happens
     uint16_t holdMs = 0;
+    uint32_t rid = 0;   // the request it answers (0: the Now leaf's)
+    uint32_t sid = 0;   // the agent it acts on
+    uint32_t rule = 0;  // Always: Link::ruleHash of the rule it saves
     char label[56] = {};
   };
   static constexpr size_t MAX_BUTTONS = agentui::FOCUS_ACTS;
@@ -86,6 +89,9 @@ class AgentDetailActivity final : public Activity {
   void openKeys();
   // Back from the message or the keyboard: rebuild and mark what the panel will show.
   void returned();
+  // Ends a press in progress without acting: the request, the agent or the leaf under it changed
+  // (core STANDING-RULES.md: a hold is cancelled when its request is answered, replaced or cleared).
+  void dropHold();
   // Moves to the waiting request `step` places on; false when there is no other.
   bool switchRequest(int step);
   // Moves to the agent `step` places on in the Deck's order; false when there is no other.
@@ -168,7 +174,8 @@ class AgentDetailActivity final : public Activity {
   agentui::FocusCmd effectCmd = agentui::FocusCmd::None;
   bool effectShown() const;
   // The button pressed, as it was on the press: a board rebuilt under a held finger (a card came or
-  // went and the acts moved) sends nothing on release.
+  // went and the acts moved, another request or agent took the screen, the rule changed) sends
+  // nothing on release.
   Button pressed;
   bool stillPressed(const Button& now) const;
 

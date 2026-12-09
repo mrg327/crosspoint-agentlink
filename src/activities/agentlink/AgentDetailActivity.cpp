@@ -74,6 +74,7 @@ void AgentDetailActivity::rebuild() {
   if (a && rid == 0) {
     rid = a->rid;
     leaf = FocusLeaf::Request;  // a request came: its leaf opens
+    dropHold();                 // a finger on the Now leaf's bar is not on this request's answers
   }
   if (requestOnly) leaf = FocusLeaf::Request;
   const agentlink::Session* s = sessionOf(m, sid);
@@ -105,6 +106,8 @@ void AgentDetailActivity::rebuild() {
     b.a = ba;
     b.b = bb;
     b.holdMs = hold;
+    b.rid = rid;
+    b.sid = sid;
     snprintf(b.label, sizeof(b.label), "%s", label);
   };
 
@@ -130,6 +133,7 @@ void AgentDetailActivity::rebuild() {
       if (!options && a->offers(AL_ACTION_DENY)) add(Kind::Deny, tr(STR_AGENTS_DENY), 0);
       if (a->offers(AL_ACTION_APPROVE) && a->hasRule) {
         add(Kind::Always, tr(STR_AGENTS_ALWAYS), agentlink::GRANT_HOLD_MS);
+        buttons[buttonCount - 1].rule = Link::ruleHash(a->rule, a->ruleScope, a->ruleWide);
       }
     }
     if (a->offers(AL_ACTION_ACK)) add(Kind::Dismiss, tr(STR_AGENTS_DISMISS), 0);
@@ -209,6 +213,7 @@ void AgentDetailActivity::rebuild() {
       b.b = static_cast<uint8_t>(v.acts[i].act);
       b.off = v.acts[i].off;
       b.holdMs = agentui::focusCommand(v, i).holdMs;
+      b.sid = sid;
       snprintf(b.label, sizeof(b.label), "%s", v.acts[i].label);
     }
   }
@@ -522,6 +527,7 @@ bool AgentDetailActivity::switchAgent(const int step) {
   memset(picks, 0, sizeof(picks));
   selected = 0;
   pendingAnswers = false;
+  dropHold();
   detailRequested = false;
   reviewRequested = false;
   reviewGone = false;
@@ -556,6 +562,7 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
   }
   repaint();
 }
+  dropHold();
 
 void AgentDetailActivity::turnLeaf(const int step) {
   // The tabs shown, in their order: step from the one shown, wrapping.
@@ -587,6 +594,7 @@ bool AgentDetailActivity::askGraph(const bool opening) {
 
 void AgentDetailActivity::waitForGraph() {
   const Link* link = agentlinksvc::link();
+  dropHold();
   const bool in = link && link->graphVersion() != graphAskedVer;
   if (!in && static_cast<long>(millis() - graphWaitUntil) < 0) return;
   graphWaitUntil = 0;
@@ -690,6 +698,7 @@ void AgentDetailActivity::loop() {
   }
   if (foldUntil && static_cast<long>(millis() - foldUntil) >= 0) {
     refresh();
+    dropHold();
     repaint();  // no answer yet: the armed button goes back
   }
   if (link->version() != scannedVersion) {
@@ -858,9 +867,18 @@ bool AgentDetailActivity::handleTouch() {
           return true;
         case FocusHit::Leaf:
           touchedLeaf();
+         now.rid == pressed.rid && now.sid == pressed.sid && now.rule == pressed.rule &&
           return true;
         default:
           break;  // the buttons act through the hold below
+void AgentDetailActivity::dropHold() {
+  if (!hold.active()) return;
+  LOG_INF("ALINK", "focus: hold dropped (rid %u sid %u changed under it)", static_cast<unsigned>(rid),
+          static_cast<unsigned>(sid));
+  hold.cancel();
+  pressed = Button{};
+}
+
       }
     }
   }
