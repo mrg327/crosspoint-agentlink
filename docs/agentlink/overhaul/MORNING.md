@@ -34,7 +34,7 @@ review bodies and shows a request's full text as before.
 | S2 protocol 0.30 | done in core (builds and passes its host tests and e2e) | core `1fecc09`, `8bfc4c7` (issue 20261209-d672) |
 | S3 reader data | done (builds, passes its host tests and the USB end-to-end run) | `b5f68957`, `17ea3940`, `8ddf8895`, `4912cf2e` and the docs commit |
 | S4 Deck | done (builds and passes its host tests) | see PLAN §17 |
-| S5 Review | | |
+| S5 Review | done (builds and passes its host tests) | see PLAN §17 |
 | S6 Focus: Request | | |
 | S7 Focus: Now, Trail | | |
 | S8 Pulse, Desk, wrap-up | | |
@@ -89,6 +89,23 @@ hero (never on a timer); without it the reader's own last three steps. Every spi
 second line. Focus is still the old session screen (`AgentDetailActivity`); the old request and
 message screens open from it and from the banners as before.
 
+**S5.** Review replaces the last-message reader: `AgentMessageActivity` (name `AgentMessage`, its
+`(renderer, input, sid)` constructor kept for the done banner and the message card) gained a
+constructor for a request `(renderer, input, sid, rid)`. `lib/AgentUi` gained `Review.h`: the text
+indexed once into line spans by kind (path, hunk, context, added, removed, left out, prose, code),
+wrapped, indented (5 px a leading space, at most 80, a wrapped line 10 px further in with its bar),
+paged (27 lines of `Code`, 22 on a request's last page; 16 of `Body`, 14 with buttons), drawn, hit
+tested and hashed. A request fetches its review body (`cmd review`) when it has `rv`, else its full
+text (`cmd detail`) when its text was cut, else shows the text it holds; against a daemon below 0.30,
+or when the review fetch fails, the full text. A shell request's text is drawn in `Code`. The text and
+its 700 spans live in one 8.3 KB block (`ReviewText`, allocated on open so it lands in PSRAM, freed
+on exit). The last page of a request holds Allow (hold 1 s) and Deny; of a message the keyboard
+(when it can type) and on PC. The hold is one helper, `src/activities/agentlink/AgentHold.h`
+(touch and Confirm, armed cue: a buzz where there is a motor, else one inverted repaint), which the
+old request screen now uses too. Until S6, a tap in the old request screen's text box opens Review
+when the request has a review body or its text was cut. From the stretch list: a tap on the rail's
+kind glyph goes to the last page. A new glyph size, `diff28`, for the rail.
+
 ## 3. Not built, and known gaps
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
@@ -121,6 +138,16 @@ message screens open from it and from the banners as before.
   sessions <n> waiting <n> hero <sid>` for each paint it asks for, then `ALINK ui deck draw=<ms>
   mode=fast|half`.
 
+- S5: Review's request screen is the old one until S6: it opens Review only from a tap in its text
+  box (the Request leaf's content box comes with S6).
+- S5: a refused answer keeps its cross and the daemon's reason until the next page turn (PLAN 5 says
+  1.5 s; clearing it would cost a second repaint).
+- S5: an Allow let go before 1 s sends nothing and paints nothing (no "hold" hint on the panel).
+- S5: link lost closes Review as it closed the old message reader (the agent screens' USB-gone
+  rule); the hatched lost state in `Review.h` (`lost`) is drawn only while the link object exists
+  but is not linked.
+- S5: there is no side-tab component in the Kit, so Review draws no side tabs (the old reader did).
+
 ## 4. Sizes
 
 `pio run -e agentlink-x4pro`:
@@ -131,6 +158,7 @@ message screens open from it and from the banners as before.
 | after S1 | 117 692 (+0) | 5 502 510 (+14 252) |
 | after S3 | 117 716 (+24) | 5 506 614 (+4 104) |
 | after S4 | 117 716 (+0) | 5 528 914 (+22 300) |
+| after S5 | 117 716 (+0) | 5 536 466 (+7 552) |
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
@@ -147,6 +175,9 @@ The pictures in [`preview/`](preview/), in the order of a first walk (later stre
 | [deck-12](preview/deck-12.png), [deck-12-p2](preview/deck-12-p2.png), [deck-12-p3](preview/deck-12-p3.png) | Twelve sessions over three pages of spines, the hero stays |
 | [deck-lost](preview/deck-lost.png), [deck-empty](preview/deck-empty.png), [deck-never](preview/deck-never.png), [deck-meta](preview/deck-meta.png) | Link lost (hatched, dashes), no sessions, never linked, privacy meta (glyphs only) |
 | [gauges](preview/gauges.png), [gauges-unknown](preview/gauges-unknown.png) | Gauges, and with a stale reading |
+| [review-diff-1](preview/review-diff-1.png), [review-diff-last](preview/review-diff-last.png) | Review: a diff's first page (path, hunks with line numbers, removed lines struck with a hollow bar, added bold with a solid bar, nine lines left out) and its last page with Allow and Deny |
+| [review-plan](preview/review-plan.png), [review-text](preview/review-text.png), [review-message-last](preview/review-message-last.png) | A plan as prose, a long shell command in `Code`, a last message's last page with the keyboard and on PC |
+| [review-cleared](preview/review-cleared.png), [review-refused](preview/review-refused.png), [review-loading](preview/review-loading.png) | The request cleared while read (buttons hatched, the PC mark), an answer the daemon refused, a slow link's hourglass |
 | [kit](preview/kit.png) | Every Kit component in every state |
 
 Render them again with:
@@ -295,6 +326,55 @@ when the Deck asked for it, then `ALINK ui deck draw=<ms> mode=fast|half`.
 Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
 ctest --test-dir build/aui` (55 tests, 20 of them S4's: boxes for 0, 1, 4, 5, 6 and 12 sessions,
 tappable boxes, the urgent hash, the dock's trust rule, Gauges).
+
+### H5. Review (S5)
+
+Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, the serial console open.
+Review is reached, until S6, from the old request screen (the banner over a book, or the Deck's
+hero): **tap its text box** (`CMD:TAP 0.5 0.3`). Every Review paint logs `ALINK ui review draw=<ms>
+mode=fast|half` (half once every N paints, N the "Refresh frequency" setting, as on every agent
+screen); the fetch logs `ALINK review rid <rid>: in, <bytes> bytes, <lines> lines, <pages> pages`
+(sizes only). Taps: next page `CMD:TAP 0.8 0.5`, previous `CMD:TAP 0.15 0.5`, back `CMD:TAP 0.081
+0.046`, Deny `CMD:TAP 0.74 0.896`; Allow needs a finger (a 1 s hold). The rail's kind glyph jumps to
+the last page: `CMD:TAP 0.42 0.046` for a diff, `0.635 0.046` for other requests, `0.82 0.046` for
+a message.
+
+1. **A 30-line edit.** Ask an agent for an edit of about 30 lines and let it ask for permission.
+   Open the request, tap its text: Review opens within about a second, **one fast refresh** on USB
+   (on BLE, if the body takes over 700 ms: the rail and an hourglass first, then **one more**
+   refresh when the text is in). The rail: the project, the diff mark, `+N -M` (the terminal's
+   counts), the hourglass and the seconds left. The page: the path (cut at its start), dashed hunk
+   rules with the line number at the right when the daemon sends one, removed lines struck through
+   with a hollow bar, added lines bold with a solid bar, `~ n` as a dotted rule with n. Compare with
+   the diff in the terminal line by line. Compare with `preview/review-diff-1.png`. Note `draw=`
+   (budget 30 ms at 240 MHz).
+2. **Page to the end and allow.** The side keys (or `CMD:TAP 0.8 0.5`): **one refresh a page**,
+   the dots follow; the last page holds 22 lines, Allow (black) and Deny. A press past the last page
+   paints nothing. Hold Allow: at 1 s the button inverts (**one refresh**, the X4 Pro has no motor),
+   lift: `ALINK cmd <id> sent: allow rid <rid>`, `ALINK cmd <id> ok`, Review closes with no paint
+   of its own, and the request screen behind it closes or shows the next request (**one refresh**).
+   The edit happens on the PC. Lift before 1 s, or slide off: nothing is sent, nothing is painted.
+3. **The window runs out.** Repeat 1 and stay on a page past the answer window (60 s, or what
+   `~/.agentlink/answer_window` says): `ALINK review rid <rid>: request cleared`, **one refresh**:
+   the hourglass becomes the PC mark, Allow and Deny are hatched and do nothing, the text stays and
+   still pages. The terminal asks. Back returns to the request screen, which closes (no request).
+4. **A plan.** An agent in plan mode presenting its plan: the request screen titled "Review plan";
+   tap its text: Review shows the plan as prose in the book font, 16 lines a page, 14 above Allow
+   and Deny on the last. Compare with `preview/review-plan.png`.
+5. **A long shell command.** A Bash call longer than the request screen's box: tap the text:
+   Review shows all of it in `Code` with the run mark in the rail (a cut text is fetched with
+   `cmd detail`; one that fits whole is shown as it is). Compare with `preview/review-text.png`.
+6. **A finished turn's message.** End a turn away from the terminal while reading a book; tap the
+   done banner: the message opens as before (MVP.md, "Hardware test: the done banner", step 3), now
+   as Review: one fast refresh, the bubble in the rail, pages as before; its last page holds the
+   keyboard (black, when the session takes typing) and on PC. Tap the keyboard: the keyboard opens;
+   send a reply and you are back on the book. Back from Review returns to the page without the
+   banner.
+
+Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
+ctest --test-dir build/aui` (67 tests, 12 of them S5's: every mark, malformed bodies, CRLF, a
+4096-byte diff within 700 spans with the rest counted, indentation and wrapping, page counts with
+and without buttons, boxes and taps of every scene, the hashes).
 
 ## 7. If something looks wrong
 
