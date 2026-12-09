@@ -702,7 +702,9 @@ Taps (fractions of the screen): the banner `CMD:TAP 0.5 0.056`; the pips' corner
    and puts it out (`glow request (light off <n>%)`); the frontlight's own setting is unchanged
    (open its panel: the same brightness as before). Light on, `GLOW 2`, and move the brightness
    (the frontlight panel) the moment the pulse starts: `glow stopped: the light was changed`, and
-   the light stays where you put it.
+   the light stays where you put it. Light on at 50%, `GLOW 2`: switch the light off (reader
+   menu) during a finish pulse, then on again: it comes back at 50%, not the pulse's 85%. Press
+   power during a pulse: after the wake the light (if restored) is at its own brightness.
 5. **The swiped banner's mark.** Swipe the request card sideways (`CMD:SWIPE 250 0.25 0.06 0.75
    0.06`): it goes (**one fast refresh**, `banner: kind 0`); the filled pip is drawn with that
    repaint, at the right of the row. Tap the corner (`CMD:TAP 0.92 0.05`): the request opens in

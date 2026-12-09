@@ -356,9 +356,9 @@ void GlowPulse::start(const GlowPattern p, GlowLight& light, const uint32_t nowM
 void GlowPulse::tick(GlowLight& light, const uint32_t nowMs) {
   if (!active()) return;
   if (!lightAsLeft(light)) {
-    // The user changed the light: theirs from now on. A dark light the pulse lit keeps the
-    // brightness it had stored, which lights nothing.
-    if (!wasOn && !light.isOn() && light.brightness() == GLOW_DARK) light.setBrightness(stored);
+    // The user changed the light: theirs from now on. If only switched (the brightness is still
+    // the pulse's), the stored brightness comes back, so the next switch-on is not at the pulse's.
+    if (light.brightness() == expectBrightness) light.setBrightness(stored);
     pattern = GlowPattern::None;
     queued = GlowPattern::None;
     ++userStops;
@@ -387,7 +387,10 @@ void GlowPulse::tick(GlowLight& light, const uint32_t nowMs) {
 void GlowPulse::cancel(GlowLight& light) {
   queued = GlowPattern::None;
   if (!active()) return;
-  if (lightAsLeft(light) && expectOn) putBack(light);
+  // The light may have been switched off first (the way to sleep does): the brightness is put back
+  // all the same, and a light the pulse lit goes out.
+  if (light.brightness() == expectBrightness) light.setBrightness(stored);
+  if (!wasOn && expectOn && light.isOn()) light.setOn(false);
   pattern = GlowPattern::None;
 }
 

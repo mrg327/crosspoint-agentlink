@@ -374,6 +374,38 @@ TEST(Glow, UserChangeStopsAndRestoresNothing) {
   EXPECT_FALSE(g.active());
   EXPECT_FALSE(off.lit);
   EXPECT_EQ(off.stored, 50);
+  // A lit light switched off by the user mid-pulse: off, at its own brightness.
+  FakeLight on;
+  on.lit = true;
+  on.stored = 50;
+  g.start(GlowPattern::Finish, on, 3000);
+  on.setOn(false);
+  g.tick(on, 3010);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(on.lit);
+  EXPECT_EQ(on.stored, 50);
+}
+
+// The way to sleep switches the light off before the pulse is cancelled: the brightness is put back.
+TEST(Glow, CancelAfterTheLightWentOff) {
+  FakeLight light;
+  light.lit = true;
+  light.stored = 50;
+  GlowPulse g;
+  g.start(GlowPattern::Request, light, 0);
+  EXPECT_EQ(light.stored, 85);
+  light.setOn(false);
+  g.cancel(light);
+  EXPECT_FALSE(g.active());
+  EXPECT_FALSE(light.lit);
+  EXPECT_EQ(light.stored, 50);
+  // A dark light the pulse lit, cancelled while lit: out again, its brightness back.
+  FakeLight dark;
+  dark.stored = 70;
+  g.start(GlowPattern::Finish, dark, 100);
+  g.cancel(dark);
+  EXPECT_FALSE(dark.lit);
+  EXPECT_EQ(dark.stored, 70);
 }
 
 TEST(Glow, NoLightNoPulseAndOneAtATime) {

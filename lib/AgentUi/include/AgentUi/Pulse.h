@@ -135,7 +135,7 @@ class GlowLight {
 
 // One pattern at a time, stepped by tick(). Never blocks. A pattern asked for while one runs waits
 // for it (only the last asked waits). If the light is not as the pulse left it (the user changed
-// it), the pulse stops and puts nothing back.
+// it), the pulse stops; only a brightness it left is put back.
 class GlowPulse {
  public:
   void start(GlowPattern pattern, GlowLight& light, uint32_t nowMs);
