@@ -370,9 +370,6 @@ SHAPES = {
 
 # (shape, size in px): only the sizes the screens draw.
 GLYPHS = [
-    ("wait", 32),  # banners: request, done, error
-    ("done", 32),
-    ("error", 32),
     ("wait", 52),  # tiles
     ("error", 52),
     ("work", 52),
@@ -383,25 +380,15 @@ GLYPHS = [
     ("error", 44),
     ("idle", 44),
     ("wait", 44),
-    ("edit", 48),  # session steps
-    ("run", 48),
-    ("read", 48),
-    ("search", 48),
-    ("web", 48),
-    ("other", 48),
     ("edit", 36),  # session steps beside the last message (72 px tiles)
     ("run", 36),
     ("read", 36),
     ("search", 36),
     ("web", 36),
     ("other", 36),
-    ("run", 34),  # request kind
-    ("question", 34),
     ("check", 36),  # answers
     ("cross", 36),
-    ("always", 28),
     ("monitor", 28),
-    ("monitor", 34),
     ("monitor_off", 28),
     ("monitor_ok", 120),
     ("monitor_off_thin", 120),
@@ -411,9 +398,7 @@ GLYPHS = [
     ("bt", 28),  # pairing
     ("bt", 96),
     ("bubble", 28),  # the message reader's header
-    ("bubble", 30),  # the message card
     ("keyboard", 28),  # the keyboard's header
-    ("keyboard", 44),  # the keyboard button
     ("backspace", 30),  # keys
     ("send", 34),
     ("update", 28),  # the Updating screen's header
@@ -449,7 +434,9 @@ FOLIO = (
     + [("glow", 28)]  # the Legend's settings row
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
 )
-GLYPHS += [g for i, g in enumerate(FOLIO) if g not in GLYPHS and g not in FOLIO[:i]]
+# Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
+DROPPED = [("bubble", 20), ("pin_on", 36)]
+GLYPHS += [g for i, g in enumerate(FOLIO) if g not in GLYPHS and g not in FOLIO[:i] and g not in DROPPED]
 
 
 def raster(fn, px):
