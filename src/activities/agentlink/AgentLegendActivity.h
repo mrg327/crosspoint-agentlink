@@ -3,6 +3,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include <AgentUi/Legend.h>
 
+#include "AgentScreens.h"
 #include "activities/Activity.h"
 
 // The Legend (docs/agentlink/overhaul/PLAN.md 7.4): every glyph the agent screens use, three
@@ -16,6 +17,8 @@ class AgentLegendActivity final : public Activity {
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
+  // As every Agents screen: awake while a request waits, else the normal auto-sleep.
+  bool preventAutoSleep() override { return agentscreens::requestWaiting(); }
 
  private:
   // Lays out `page` and asks for a repaint; call outside the render lock.
