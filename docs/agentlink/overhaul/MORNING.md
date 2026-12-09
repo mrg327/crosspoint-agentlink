@@ -32,7 +32,7 @@ review bodies and shows a request's full text as before.
 | --- | --- | --- |
 | S1 design system | done (builds and passes its host tests) | see PLAN §17 |
 | S2 protocol 0.30 | done in core (builds and passes its host tests and e2e) | core `1fecc09`, `8bfc4c7` (issue 20261209-d672) |
-| S3 reader data | | |
+| S3 reader data | done (builds, passes its host tests and the USB end-to-end run) | `b5f68957`, `17ea3940`, `8ddf8895`, `4912cf2e` and the docs commit |
 | S4 Deck | | |
 | S5 Review | | |
 | S6 Focus: Request | | |
@@ -59,6 +59,18 @@ chunks marked `rv`. Gate `REVIEW_MINOR = 30`. From the stretch list: Copilot CLI
 `create` calls with their text are reviewed, and a web fetch's `prompt` is its note. Design:
 core's `docs/design/REVIEW.md`; code `daemon/crates/agentlink-core/src/review.rs`.
 
+**S3.** No screen changes: the old screens look and act as before. `lib/AgentLink` speaks proto
+0.30 and claims `feature_graph` (12) and `feature_usage` (13) in `feats_more`. The model holds 12
+sessions and 4 requests on the X4 Pro (`AGENTLINK_MAX_SESSIONS` / `AGENTLINK_MAX_ATTENTIONS`, 8 and
+2 by default). A session now also keeps its branch, start, snooze, notify, step result, suggested
+replies (3), job estimate and exit, model, permission mode, pull request and its state, the turn's
+figures and the queued message; a request its review kind and length, note and line counts. The
+link keeps the welcome's `replies` presence, time zone and cfg (alert, quiet until, done buzz),
+the last `usage` and the graph of the session last asked for. New commands: `cancel`, `rerun`,
+`snooze`, `notifyDone`, `unqueue`, `typeReply`, `fetchGraph`, `fetchReview` (the one `Detail`
+buffer also holds a review body; chunks are told apart by `rv`). `CMD:ALINK DUMP` prints all of
+it. The link grew from 21 KB to 29 736 B (`sizeof(Link)` in the host build with 12 and 4).
+
 ## 3. Not built, and known gaps
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
@@ -72,6 +84,12 @@ core's `docs/design/REVIEW.md`; code `daemon/crates/agentlink-core/src/review.rs
 - S2: Copilot's `apply_patch` has no review body (its patch format is not parsed).
 - S2: `agentlink status` does not print the protocol version; the daemon's 0.30 shows in the
   `welcome` of `agentlink trace` (`"proto":[0,30]`), see H2.
+- S3: the `agentlink` env (boards without PSRAM) was not built; its model stays at 8 and 2.
+- S3: `cmd type` with the welcome's own replies (arg below 100) has no command on the reader; only
+  the session's suggested replies (`typeReply`, arg 100 + index) do. The welcome's reply texts are
+  not kept, only whether they came.
+- S3: a job's `exit` stays on the session after it runs again (the daemon sends it with the delta
+  that finishes; the reader keeps it until the next one). Screens show it only when finished.
 - S2: on core's branch, `scripts/check --changed` reports one commit-message finding on an older
   commit from main (`12f4a36`, subject 79 characters); every S2 commit passes.
 
@@ -83,6 +101,7 @@ core's `docs/design/REVIEW.md`; code `daemon/crates/agentlink-core/src/review.rs
 | --- | --- | --- |
 | before S1 (`12589d27`, this machine) | 117 692 | 5 488 258 |
 | after S1 | 117 692 (+0) | 5 502 510 (+14 252) |
+| after S3 | 117 716 (+24) | 5 506 614 (+4 104) |
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
@@ -153,6 +172,48 @@ Request leaf). On the PC, after building and restarting the daemon from `claude/
 5. Without a device: from core's root, `uv run --with cbor2 --with websockets python
    daemon/tools/review_e2e.py "$PWD"` prints 22 PASS lines (an edit, a 300-line write, a plan and
    a shell command, against fake devices at 0.30 and 0.29).
+
+### H3. The reader's data at 0.30 (S3)
+
+No screen of its own. With the daemon from `claude/exp-overhaul` running (§1), the reader flashed
+from `exp/overhaul`, two or three agents at work (one Claude Code session in plan mode on a branch
+with an open pull request is ideal), and the reader on the USB cable with a serial console open:
+
+1. `CMD:ALINK STATUS` answers `ALINK_OK mode auto transport usb linked 1 ble … host <pc>`. The
+   boot log has `ALINK link up transport usb: link <n> bytes` with n about 30 000 (it was about
+   21 000): the link is still one allocation.
+2. `cargo run -p agentlink -- trace --follow` on the PC, then unplug and plug the reader: the
+   reader's `hello` says `"proto":[0,30]` and its `feats_more` lists `graph` and `usage`.
+3. `CMD:ALINK DUMP` answers with, in this order:
+   - `ALINK dump link linked=1 proto=0.30 replies=1 tz=<your offset in minutes> alert=0 quiet=0
+     buzz=<0|1> privacy=<n> sessions=<n> requests=<n> v=… uv=… gv=…`
+   - one `ALINK dump s sid=… st=… ag=… repo=… br=<branch> mdl=<model> pm=<0-5> ctx=<0-100, 255
+     unknown> pr=<number> prs=<0-4> …` line per session: check `br`, `mdl`, `pm` (1 for plan mode)
+     and `ctx` against the agent's own status line;
+   - one `ALINK dump r rid=… rv=… rl=… la=… lr=… note=…` line per waiting request;
+   - `ALINK dump usage at=<unix> age=<s> has=<bits> h5=… h5r=… h5o=… wk=… wkr=… wko=…`: `h5` and
+     `wk` are the 5-hour and weekly percentages the PC's status line shows (`has=00` and zeros
+     until the daemon has read them once, after a Claude Code status line ran);
+   - `ALINK dump graph sid=0 … nodes=-`, as no session was opened yet;
+   - `ALINK_OK …`.
+4. Nothing on the reader asks for a graph yet (S7's Trail leaf will). Until then the graph line
+   stays at `sid=0`; the end-to-end run and the host tests cover the fetch.
+5. Ask an agent for an edit: `CMD:ALINK DUMP` shows the request with `rv=1`, `rl=<bytes>`, `la` and
+   `lr` its line counts and `note=` empty or the call's description. The request card is the old
+   one and acts as before; approve or deny it as usual.
+6. The old screens: Home > Agents shows the tiles as before (now up to 12 sessions over pages),
+   a request opens the old request screen, the banner over a book comes and goes as before,
+   the keyboard and its quick-reply tiles work. No screen repaints more often than before: a
+   change of model, mode or branch alone moves the link's version, but the old screens repaint
+   only when their own hash changes (`ALINK tiles v<n>` lines may appear without a
+   `tiles repaint` line).
+7. `CMD:ALINK FOO` answers `ALINK_ERR …` as before.
+
+Without a device: in the fork, `cmake -S lib/AgentLink/test -B build/al -G Ninja && cmake --build
+build/al && ctest --test-dir build/al` (142 tests, 32 of them S3's), and `uv run
+lib/AgentLink/tools/usb_e2e.py --core <core> --device build/al/agentlink_pty_device` (19 PASS
+lines, among them a review body fetched from the real daemon and compared with the edit the hook
+sent).
 
 ## 7. If something looks wrong
 
