@@ -38,6 +38,7 @@ struct Scene {
   int legendPage;       // -1 for the kit or a Deck / Gauges scene
   bool deck = false;    // a scene of DeckScenes.h
   bool review = false;  // a scene of ReviewScenes.h
+  bool focus = false;   // a scene of FocusScenes.h
 };
 std::vector<Scene> all();
 void draw(const Scene& scene, RecordCanvas& canvas);

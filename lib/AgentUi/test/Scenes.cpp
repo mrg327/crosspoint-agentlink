@@ -6,6 +6,7 @@
 #include <AgentUi/Tokens.h>
 
 #include "DeckScenes.h"
+#include "FocusScenes.h"
 #include "ReviewScenes.h"
 
 using agentui::Box;
@@ -230,11 +231,14 @@ std::vector<Scene> all() {
   for (int i = 0; i < pages; ++i) out.push_back({"legend-" + std::to_string(i + 1), i});
   for (const std::string& name : deckSceneNames()) out.push_back({name, -1, true});
   for (const std::string& name : reviewSceneNames()) out.push_back({name, -1, false, true});
+  for (const std::string& name : focusSceneNames()) out.push_back({name, -1, false, false, true});
   return out;
 }
 
 void draw(const Scene& scene, RecordCanvas& canvas) {
-  if (scene.review) {
+  if (scene.focus) {
+    if (const auto sc = makeFocusScene(scene.name)) drawFocusScene(*sc, canvas);
+  } else if (scene.review) {
     if (const auto sc = makeReviewScene(scene.name)) drawReviewScene(*sc, canvas);
   } else if (scene.deck) {
     const auto sc = makeDeckScene(scene.name);

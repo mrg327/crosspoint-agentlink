@@ -50,29 +50,38 @@ void markNumber(const char* t, size_t from, const size_t end, uint16_t& off, uin
   len = isDigits(t + from, e - from) && e - from <= 9 ? static_cast<uint16_t>(e - from) : 0;
 }
 
+// An index being built: the source and the caller's spans.
+struct Ix {
+  const char* t;
+  size_t len;
+  LineSpan* spans;
+  size_t cap;
+  ReviewKind kind;
+  uint16_t count = 0;
+  uint16_t dropped = 0;
+};
+
 // Room left for spans, keeping the last one for the cap's left-out line.
-size_t room(const ReviewText& rt) {
-  return static_cast<size_t>(rt.count) + 1 < REVIEW_SPANS ? REVIEW_SPANS - 1 - rt.count : 0;
+size_t room(const Ix& ix) { return ix.count + 1u < ix.cap ? ix.cap - 1 - ix.count : 0; }
+
+void capAt(Ix& ix, const size_t fromByte) {
+  ix.dropped = linesFrom(ix.t, ix.len, fromByte);
+  if (ix.dropped == 0) return;
+  ix.spans[ix.count++] = LineSpan{0, 0, RL_LEFT_OUT, 0};
 }
 
-void capAt(ReviewText& rt, const size_t fromByte) {
-  rt.dropped = linesFrom(rt.text, rt.len, fromByte);
-  if (rt.dropped == 0) return;
-  rt.spans[rt.count++] = LineSpan{0, 0, RL_LEFT_OUT, 0};
-}
-
-void dropTrailingBlanks(ReviewText& rt) {
-  while (rt.count > 0) {
-    const LineSpan& s = rt.spans[rt.count - 1];
+void dropTrailingBlanks(Ix& ix) {
+  while (ix.count > 0) {
+    const LineSpan& s = ix.spans[ix.count - 1];
     const uint8_t k = reviewLine(s);
     if (s.len != 0 || reviewCont(s) || (k != RL_PROSE && k != RL_CODE && k != RL_CONTEXT)) break;
-    --rt.count;
+    --ix.count;
   }
 }
 
-void indexDiff(const Canvas& c, const int width, ReviewText& rt) {
-  const char* t = rt.text;
-  const size_t len = rt.len;
+void indexDiff(const Canvas& c, const int width, Ix& ix) {
+  const char* t = ix.t;
+  const size_t len = ix.len;
   size_t ls = 0;
   bool first = true;
   while (ls < len) {
@@ -80,20 +89,20 @@ void indexDiff(const Canvas& c, const int width, ReviewText& rt) {
     while (le < len && t[le] != '\n') ++le;
     size_t ce = le;
     if (ce > ls && t[ce - 1] == '\r') --ce;
-    if (room(rt) == 0) {
-      dropTrailingBlanks(rt);
-      capAt(rt, ls > 0 ? ls - 1 : 0);
+    if (room(ix) == 0) {
+      dropTrailingBlanks(ix);
+      capAt(ix, ls > 0 ? ls - 1 : 0);
       return;
     }
     if (first) {
-      rt.spans[rt.count++] = LineSpan{static_cast<uint16_t>(ls), static_cast<uint16_t>(ce - ls), RL_PATH, 0};
+      ix.spans[ix.count++] = LineSpan{static_cast<uint16_t>(ls), static_cast<uint16_t>(ce - ls), RL_PATH, 0};
       first = false;
     } else {
       const char m = ce > ls ? t[ls] : ' ';
       if (m == '@' || m == '~') {
         LineSpan s{0, 0, m == '@' ? RL_HUNK : RL_LEFT_OUT, 0};
         markNumber(t, ls + 1, ce, s.off, s.len);
-        rt.spans[rt.count++] = s;
+        ix.spans[ix.count++] = s;
       } else {
         uint8_t kind = RL_CONTEXT;
         size_t cs = ls + 1;
@@ -113,50 +122,50 @@ void indexDiff(const Canvas& c, const int width, ReviewText& rt) {
         if (indent > REVIEW_INDENT_MAX) indent = REVIEW_INDENT_MAX;
         const Font f = kind == RL_ADDED ? Font::CodeBold : Font::Code;
         const int avail = width - REVIEW_GUTTER - indent;
-        const uint16_t before = rt.count;
-        const WrapResult r = wrapText(c, f, t + cs, ce - cs, avail > 1 ? avail : 1, Wrap::Code, rt.spans + rt.count,
-                                      room(rt), REVIEW_HANG);
+        const uint16_t before = ix.count;
+        const WrapResult r = wrapText(c, f, t + cs, ce - cs, avail > 1 ? avail : 1, Wrap::Code, ix.spans + ix.count,
+                                      room(ix), REVIEW_HANG);
         if (r.truncated) {
           // The line does not fit whole: it goes with the rest into the left-out count.
-          rt.count = before;
-          dropTrailingBlanks(rt);
-          capAt(rt, ls > 0 ? ls - 1 : 0);
+          ix.count = before;
+          dropTrailingBlanks(ix);
+          capAt(ix, ls > 0 ? ls - 1 : 0);
           return;
         }
         for (size_t i = 0; i < r.count; ++i) {
-          LineSpan& s = rt.spans[rt.count + i];
+          LineSpan& s = ix.spans[ix.count + i];
           const int in = indent + s.indent;
           s.off = static_cast<uint16_t>(s.off + cs);
           s.kind = static_cast<uint8_t>(kind | (s.kind == LINE_CONT ? REVIEW_CONT : 0));
           s.indent = static_cast<uint8_t>(in > 255 ? 255 : in);
         }
-        rt.count = static_cast<uint16_t>(rt.count + r.count);
+        ix.count = static_cast<uint16_t>(ix.count + r.count);
       }
     }
     if (le >= len) break;
     ls = le + 1;
   }
-  dropTrailingBlanks(rt);
+  dropTrailingBlanks(ix);
 }
 
-void indexWrapped(const Canvas& c, const int width, ReviewText& rt) {
-  const bool code = rt.kind == ReviewKind::Command;
+void indexWrapped(const Canvas& c, const int width, Ix& ix) {
+  const bool code = ix.kind == ReviewKind::Command;
   const Font f = code ? Font::Code : Font::Body;
   const uint8_t kind = code ? RL_CODE : RL_PROSE;
   const WrapResult r =
-      wrapText(c, f, rt.text, rt.len, width, code ? Wrap::Code : Wrap::Prose, rt.spans, REVIEW_SPANS - 1, REVIEW_HANG);
-  rt.count = static_cast<uint16_t>(r.count);
+      wrapText(c, f, ix.t, ix.len, width, code ? Wrap::Code : Wrap::Prose, ix.spans, ix.cap - 1, REVIEW_HANG);
+  ix.count = static_cast<uint16_t>(r.count);
   for (size_t i = 0; i < r.count; ++i) {
-    LineSpan& s = rt.spans[i];
+    LineSpan& s = ix.spans[i];
     s.kind = static_cast<uint8_t>(kind | (s.kind == LINE_CONT ? REVIEW_CONT : 0));
   }
-  dropTrailingBlanks(rt);
+  dropTrailingBlanks(ix);
   if (r.truncated) {
-    const LineSpan& last = rt.spans[r.count - 1];
+    const LineSpan& last = ix.spans[r.count - 1];
     size_t next = static_cast<size_t>(last.off) + last.len;
     // The rest of a source line already begun counts as a line.
-    while (next < rt.len && (rt.text[next] == ' ' || rt.text[next] == '\r')) ++next;
-    capAt(rt, next);
+    while (next < ix.len && (ix.t[next] == ' ' || ix.t[next] == '\r')) ++next;
+    capAt(ix, next);
   }
 }
 
@@ -176,15 +185,22 @@ void setReviewText(ReviewText& out, const ReviewKind kind, const char* text, siz
   out.kind = kind;
 }
 
-void indexReview(const Canvas& canvas, const int width, ReviewText& rt) {
-  rt.count = 0;
-  rt.dropped = 0;
-  if (rt.len == 0 || width <= REVIEW_GUTTER) return;
-  if (rt.kind == ReviewKind::Diff) {
-    indexDiff(canvas, width, rt);
+ReviewIndex indexReviewText(const Canvas& canvas, const int width, const ReviewKind kind, const char* text,
+                            const size_t len, LineSpan* spans, const size_t cap) {
+  if (!text || len == 0 || width <= REVIEW_GUTTER || cap < 2) return ReviewIndex{};
+  Ix ix{text, len, spans, cap, kind};
+  if (kind == ReviewKind::Diff) {
+    indexDiff(canvas, width, ix);
   } else {
-    indexWrapped(canvas, width, rt);
+    indexWrapped(canvas, width, ix);
   }
+  return ReviewIndex{ix.count, ix.dropped};
+}
+
+void indexReview(const Canvas& canvas, const int width, ReviewText& rt) {
+  const ReviewIndex r = indexReviewText(canvas, width, rt.kind, rt.text, rt.len, rt.spans, REVIEW_SPANS);
+  rt.count = r.count;
+  rt.dropped = r.dropped;
 }
 
 int reviewPages(const int count, const int perPage, const int perLast) {
@@ -274,10 +290,15 @@ void brokenRule(Canvas& c, const int x0, const int x1, const int y, const bool d
   }
 }
 
-void drawLine(Canvas& c, const ReviewLayout& l, const ReviewView& v, const LineSpan& s, const int y) {
-  const ReviewText& rt = *v.body;
-  const char* t = rt.text + s.off;
-  const Box& box = l.text;
+ButtonStyle styleOf(const ReviewView& v, const ButtonStyle live) {
+  return v.cleared || v.lost ? ButtonStyle::Off : live;
+}
+
+}  // namespace
+
+void drawReviewLine(Canvas& c, const Box& box, const int lineH, const char* source, const uint16_t dropped,
+                    const LineSpan& s, const int y) {
+  const char* t = source + s.off;
   char buf[256];
   const uint8_t k = reviewLine(s);
   switch (k) {
@@ -293,16 +314,16 @@ void drawLine(Canvas& c, const ReviewLayout& l, const ReviewView& v, const LineS
       if (s.len) {
         n = s.len < sizeof(num) ? s.len : sizeof(num) - 1;
         memcpy(num, t, n);
-      } else if (k == RL_LEFT_OUT && rt.dropped) {
-        n = static_cast<size_t>(snprintf(num, sizeof(num), "%u", static_cast<unsigned>(rt.dropped)));
+      } else if (k == RL_LEFT_OUT && dropped) {
+        n = static_cast<size_t>(snprintf(num, sizeof(num), "%u", static_cast<unsigned>(dropped)));
       }
       int right = box.right();
       if (n) {
         const int w = c.textWidth(Font::Tiny, num, n);
-        c.text(Font::Tiny, right - w, y + (l.lineH - lineHeightOf(Font::Tiny)) / 2, num, n);
+        c.text(Font::Tiny, right - w, y + (lineH - lineHeightOf(Font::Tiny)) / 2, num, n);
         right -= w + GAP;
       }
-      brokenRule(c, box.x + REVIEW_GUTTER, right, y + l.lineH / 2, k == RL_LEFT_OUT);
+      brokenRule(c, box.x + REVIEW_GUTTER, right, y + lineH / 2, k == RL_LEFT_OUT);
       return;
     }
     default:
@@ -311,8 +332,8 @@ void drawLine(Canvas& c, const ReviewLayout& l, const ReviewView& v, const LineS
   const bool gutter = k == RL_CONTEXT || k == RL_ADDED || k == RL_REMOVED;
   const int x = box.x + (gutter ? REVIEW_GUTTER : 0) + s.indent;
   const Font f = k == RL_PROSE ? Font::Body : (k == RL_ADDED ? Font::CodeBold : Font::Code);
-  if (k == RL_ADDED) c.fill(Box{box.x + 4, y + 2, REVIEW_BAR_W, l.lineH - 4});
-  if (k == RL_REMOVED) c.frame(Box{box.x + 4, y + 2, REVIEW_BAR_W, l.lineH - 4}, 1);
+  if (k == RL_ADDED) c.fill(Box{box.x + 4, y + 2, REVIEW_BAR_W, lineH - 4});
+  if (k == RL_REMOVED) c.frame(Box{box.x + 4, y + 2, REVIEW_BAR_W, lineH - 4}, 1);
   if (s.len == 0 || x >= box.right()) return;
   const size_t n = fitText(c, f, t, s.len, box.right() - x, Cut::End, buf, sizeof(buf));
   if (n == 0) return;
@@ -324,12 +345,6 @@ void drawLine(Canvas& c, const ReviewLayout& l, const ReviewView& v, const LineS
     c.fill(Box{x, y + a - a / 3 - 1, w, 1});
   }
 }
-
-ButtonStyle styleOf(const ReviewView& v, const ButtonStyle live) {
-  return v.cleared || v.lost ? ButtonStyle::Off : live;
-}
-
-}  // namespace
 
 void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
   RailView rail;
@@ -373,7 +388,8 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
     const int from = v.page * l.perPage;
     const int lines = last && l.hasActions ? l.perLast : l.perPage;
     for (int i = 0; i < lines && from + i < count; ++i)
-      drawLine(c, l, v, v.body->spans[from + i], l.text.y + i * l.lineH);
+      drawReviewLine(c, l.text, l.lineH, v.body->text, v.body->dropped, v.body->spans[from + i],
+                     l.text.y + i * l.lineH);
   }
 
   if (l.hasActions && last && v.state != ReviewState::Loading) {

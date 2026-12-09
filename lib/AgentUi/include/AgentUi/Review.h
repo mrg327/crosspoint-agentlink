@@ -78,6 +78,20 @@ void setReviewText(ReviewText& out, ReviewKind kind, const char* text, size_t le
 // reader).
 void indexReview(const Canvas& canvas, int width, ReviewText& rt);
 
+// The same index of `len` bytes of `text` read as `kind`, into the caller's `spans` (at most `cap`,
+// the last kept for the left-out line), for a smaller holder than ReviewText (Focus's content box).
+struct ReviewIndex {
+  uint16_t count = 0;    // spans written
+  uint16_t dropped = 0;  // source lines past the cap
+};
+ReviewIndex indexReviewText(const Canvas& canvas, int width, ReviewKind kind, const char* text, size_t len,
+                            LineSpan* spans, size_t cap);
+
+// Draws one indexed line of `source` at `y` in `box`, as Review draws it: a diff's path, hunk and
+// left-out rules, its gutter marks, prose or code. `dropped` is the index's left-out count.
+void drawReviewLine(Canvas& canvas, const Box& box, int lineH, const char* source, uint16_t dropped,
+                    const LineSpan& span, int y);
+
 // Pages for `count` spans with `perPage` lines a page and `perLast` on the last (its buttons take
 // the rest). A text whose end fits a full page but not the last one gets a page of buttons alone.
 int reviewPages(int count, int perPage, int perLast);
