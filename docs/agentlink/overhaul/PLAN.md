@@ -823,7 +823,9 @@ arriving, the result of a command, and a hold becoming armed on a board without 
    still running is a ring; a failed one carries a small cross. Without a graph from the daemon,
    the last three calls the reader saw.
 4. **Summary,** two lines of `Body`, while it works.
-5. **Cards,** in the space that is left, top down, each only when it applies:
+5. **Cards,** in the space that is left, top down, each only when it applies. A card that does
+   not fit is left out whole: first the queued message, then the figures, then the question; the
+   message card goes last, because it is the way into Review:
    - *Queued message:* the queue mark, the start of the message you queued, and a cross that drops
      it (tap; they are your own words).
    - *Figures* of a finished turn, as chips.
@@ -1765,7 +1767,8 @@ and checks; flash within 25 KB.
 **Stretch.** The lane kind's glyph at a fork. The Trail's footer.
 
 **Done when.** Tests: layout for every card combination that §7.7 allows (the cards never overlap
-the bar; what does not fit is left out whole, in the order message, question, figures, queue);
+the bar; a card that does not fit is left out whole, the queued message first, then the figures,
+then the question, the message card last);
 the graph's bits decoded to the right glyph, ring and bracket; builds and checks; flash within
 25 KB.
 
