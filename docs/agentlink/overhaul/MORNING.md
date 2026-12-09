@@ -8,13 +8,16 @@ hardware tests below are what to check on the X4 Pro.
 
 Branches: `exp/overhaul` in this fork, `claude/exp-overhaul` in core.
 
+Pull both branches, build and restart the daemon from core's branch, then flash the reader from
+the machine it is plugged into (USB):
+
 ```sh
-# Reader
-git fetch origin && git checkout exp/overhaul
+# Reader (on the machine the X4 Pro is plugged into)
+git fetch origin && git checkout exp/overhaul && git pull --rebase
 pio run -e agentlink-x4pro -t upload
 
 # Core (S2 moved it to protocol 0.30)
-git fetch origin && git checkout claude/exp-overhaul
+git fetch origin && git checkout claude/exp-overhaul && git pull --rebase
 cd daemon && cargo build --workspace
 # stop the running agentlinkd by its PID (never `pkill -x agentlinkd` on a machine that runs it as
 # a service), then start the new one as usual: `cargo run -p agentlinkd`, or on macOS
@@ -30,14 +33,14 @@ review bodies and shows a request's full text as before.
 
 | Stream | State | Commits |
 | --- | --- | --- |
-| S1 design system | done (builds and passes its host tests) | see PLAN §17 |
-| S2 protocol 0.30 | done in core (builds and passes its host tests and e2e) | core `1fecc09`, `8bfc4c7` (issue 20261209-d672) |
-| S3 reader data | done (builds, passes its host tests and the USB end-to-end run) | `b5f68957`, `17ea3940`, `8ddf8895`, `4912cf2e` and the docs commit |
-| S4 Deck | done (builds and passes its host tests) | see PLAN §17 |
-| S5 Review | done (builds and passes its host tests) | see PLAN §17 |
-| S6 Focus: Request | done (builds and passes its host tests) | see PLAN §17 |
-| S7 Focus: Now, Trail | done (builds and passes its host tests) | see PLAN §17 |
-| S8 Pulse, Desk, wrap-up | | |
+| S1 design system | done (builds and passes its host tests) | `c636b210`, `f9deb7c2`, `653360be`, `6cb7ca34`, `ddb241a8`, `0addeb6a`, `65995d56`, `b157a991` (plan: `afaeee4c`, `12589d27`) |
+| S2 protocol 0.30 | done in core (builds and passes its host tests and e2e) | core `1fecc09`, `8bfc4c7` (issue 20261209-d672); fork `e3c0ec74` |
+| S3 reader data | done (builds, passes its host tests and the USB end-to-end run) | `b5f68957`, `17ea3940`, `8ddf8895`, `4912cf2e`, `a26b7306`, `b41092b9` |
+| S4 Deck | done (builds and passes its host tests) | `7a827a71`, `69e101ea`, `79c32221`, `62435c75`, `bebcb507` |
+| S5 Review | done (builds and passes its host tests) | `5820041a`, `f0bb7d61`, `c8a0e898`, `e8ee32df`, `bbb224ab`, `a4614763` |
+| S6 Focus: Request | done (builds and passes its host tests) | `1a19ef19`, `b63ddad9`, `96ac688a`, `3532c09a`, `d7d2b641` |
+| S7 Focus: Now, Trail | done (builds and passes its host tests) | `2523b59f`, `fd7d9b02`, `d6642a9c`, `8f08d35d`, `5d05d1c5`, `eabc16c6` |
+| S8 Pulse, Desk, wrap-up | done (builds and passes its host tests) | `48009aa3`, `4cb94d04`, `970c344b`, `7c4f07e3`, `38db5e95` and the docs commit |
 
 **S1.** `lib/AgentUi`: `Box`, `Canvas`, `Tokens`, `Text` (`fitText`, `wrapText`), `Format`,
 `Kinds`, `Kit` (rail, battery, card, four buttons with their armed state, bar, chip, pill, page
@@ -150,10 +153,31 @@ button and the daemon's reason for 1.5 s, then goes in one repaint (on the Reque
 replaces S6's "until the next press"). From the stretch list: the lane kind's mark at a fork
 (explore, task, general, code review, research, plan) and the Trail's footer.
 
+**S8.** Pulse, Desk mode and the wrap-up. `lib/AgentUi/include/AgentUi/Pulse.h`: the banner's
+rules as pure functions (`requestDue`: 2 s after arrival, not hushed, not snoozed; `finishWanted`;
+`pipOf`: the mark of a session; `PulseMemory`: what was swiped away), `buildPulseView`, the three
+banner looks and the pips (`drawPulse`), and the glow (`GlowPulse`, a non-blocking state machine
+over a `GlowLight`; `GlowWatch`, which pattern the model asks for). The Kit's pips gained the ring
+with a dot (finished) and the plus. On the reader: `agentbanner` is drawn by Pulse (its three
+functions and their meaning for the EPUB reader unchanged); with no banner the pips show in the top
+right corner, never repaint by themselves, and a tap on the corner while a needs-you pip shows opens
+that request. `src/agentlink/AgentGlow.*` runs from `agentlinksvc::tick()` on every screen and through
+`AgentHold::armedCue()` for a hold; it drives `HalFrontlight` only (never the settings, never the
+clock). The link now keeps a request's `hush` (key 12, PRESENCE.md), so a request at its terminal
+gets no banner and no pulse. Settings in NVS `alink`: `pips` (1), `glow` (1), `desk` (0), with
+`CMD:ALINK PIPS 0|1`, `GLOW 0|1|2`, `DESK 0|1` (the status line after `ALINK_OK` ends with `pips
+<n> glow <n> desk <n>`), and two rows on the Legend's last page (marks: off, on; glow: off, requests,
+requests and finishes), each a tap to its next value. Desk mode: the Deck's rail shows the pin while
+a USB host is on the cable; a tap fills it and stores `desk`. On, on a USB host, with the Deck in
+front: the reader stays awake, the view is built again every 30 s and cosmetic changes repaint at
+most once a minute (`RepaintGate::setCosmetic`, `COSMETIC_REPAINT_MS`), and the hero's graph is
+asked for again when its call count moved, at most every 30 s. Wrap-up: 17 glyph sizes nobody draws
+left the generator's list (no flash change: unused inline masks were never linked); `glow28` is new.
+MVP.md points at Folio and its done-banner test is in the new look.
+
 ## 3. Not built, and known gaps
 
-- S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
-  with Pulse (S8), which adds the settings.
+- S1 (done in S8): the Legend's last page holds the two Pulse settings rows.
 - S1: the firmware host suite (`test/CMakeLists.txt`) includes `lib/AgentUi/test`. The S1 review
   configured and ran it once in a scratch directory, deleted after: 1352 of 1352 passed.
 - `pio check` with no `-e` checks the `default` env, which does not define
@@ -171,7 +195,7 @@ replaces S6's "until the next press"). From the stretch list: the lane kind's ma
   that finishes; the reader keeps it until the next one). Screens show it only when finished.
 - S2: on core's branch, `scripts/check --changed` reports one commit-message finding on an older
   commit from main (`12f4a36`, subject 79 characters); every S2 commit passes.
-- S4: the pin (Desk mode) has an empty slot on the Deck's rail; S8 fills it.
+- S4 (done in S8): the pin (Desk mode) on the Deck's rail.
 - S4: the Gauges page shows a clock time only for a reset or run-out less than a day away (no
   weekday words); PLAN 7.3's mockup shows "Thu 09:30" for the week.
 - S4: the Gauges view and layout take 1.5 KB with twelve agents (PLAN 11.1 says 1 KB);
@@ -217,6 +241,21 @@ replaces S6's "until the next press"). From the stretch list: the lane kind's ma
 - S7: what is pure is tested (which acts, on or off, what each sends and with which hold); the
   switch in `AgentDetailActivity::activate()` from a `FocusCmd` to the `Link` call, the graph's
   fetch timing and the 1.5 s refusal are read, not tested.
+- S8: the stretch item (a long press on the pips' corner opens the Deck) is not built: the reader's
+  own long press on a page (word lookup and selection) would compete for it, and that cannot be
+  judged without the panel. The swipe up from the bottom edge still opens the Deck from a book.
+- S8: a finish pulses with glow 1 too when the session was armed to notify when done (the bell),
+  as PLAN 8 row 11 promises; with glow 2 every finish the banner shows pulses.
+- S8: the snooze button still shows no snoozed state (S7's gap); a snoozed agent shows no pip, no
+  banner and no pulse until `snz` passes. Without the daemon's clock (no welcome yet) a snooze holds.
+- S8: a pulse that the user interrupts by switching the light off puts the stored brightness back
+  (lighting nothing); one interrupted by a brightness change keeps the user's brightness.
+- S8: the Frontlight panel opened during a pulse (0.15 to 0.3 s) would read the pulse's brightness
+  as its start value.
+- S8: the old `nextRefresh(int&)` stays: the keyboard (`AgentKeysActivity`) and the pairing screen
+  still use it.
+- S8: the pips sit 11 px from the area's top and 10 px from its right, on a white patch 4 px larger
+  than the row; on a page whose text starts higher than that, the patch covers a few pixels of it.
 
 ## 4. Sizes
 
@@ -231,18 +270,25 @@ replaces S6's "until the next press"). From the stretch list: the lane kind's ma
 | after S5 | 117 716 (+0) | 5 536 466 (+7 552) |
 | after S6 | 117 716 (+0) | 5 541 058 (+4 592) |
 | after S7 | 117 716 (+0) | 5 549 150 (+8 092) |
+| after S8 (`38db5e95`) | 117 796 (+80) | 5 556 226 (+7 076) |
+
+Folio as a whole: +104 B of static RAM and +67 968 B of flash on this machine (84.8% of the app
+slot), under the plan's limit of 5 636 534 B.
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
 
 ## 5. Look first
 
-The pictures in [`preview/`](preview/), in the order of a first walk (later streams add theirs):
+The pictures in [`preview/`](preview/), in the order of a first walk:
 
 | Picture | What |
 | --- | --- |
-| [legend-1](preview/legend-1.png), [legend-2](preview/legend-2.png), [legend-3](preview/legend-3.png) | The Legend's three pages |
+| [pulse-pips](preview/pulse-pips.png) | A book page with the pips: from the right, needs you (its banner swiped away), failed, two at work, finished (the idle agent has none) |
+| [pulse-request](preview/pulse-request.png), [pulse-request-more](preview/pulse-request-more.png) | The request banner: black tab with "!", the project, the tool's glyph, the open mark; with "+2" when two more wait |
+| [pulse-done](preview/pulse-done.png), [pulse-error](preview/pulse-error.png) | A finished turn (2 px frame, files, lines, tests) and a failed one (4 px frame) |
 | [deck-request](preview/deck-request.png) | The Deck: a request in the hero (heavy frame, tab), five spines, the dock |
+| [deck-desk](preview/deck-desk.png) | The Deck on a USB host in Desk mode: the filled pin on the rail |
 | [deck-question](preview/deck-question.png), [deck-working](preview/deck-working.png), [deck-done-tall](preview/deck-done-tall.png), [deck-error](preview/deck-error.png), [deck-job](preview/deck-job.png) | The tall hero by state; done-tall's week runs out early (hatched tail, warning) |
 | [deck-12](preview/deck-12.png), [deck-12-p2](preview/deck-12-p2.png), [deck-12-p3](preview/deck-12-p3.png) | Twelve sessions over three pages of spines, the hero stays |
 | [focus-request-diff](preview/focus-request-diff.png) | Focus, the Request leaf: an edit with its note, the diff's first lines with "+19 -2", allow, deny, always with its rule, on PC, review; the "1/3" pill |
@@ -256,6 +302,7 @@ The pictures in [`preview/`](preview/), in the order of a first walk (later stre
 | [focus-refused](preview/focus-refused.png), [focus-lost](preview/focus-lost.png) | A refused allow (cross and reason); link lost (the struck PC, every button hatched) |
 | [deck-lost](preview/deck-lost.png), [deck-empty](preview/deck-empty.png), [deck-never](preview/deck-never.png), [deck-meta](preview/deck-meta.png) | Link lost (hatched, dashes), no sessions, never linked, privacy meta (glyphs only) |
 | [gauges](preview/gauges.png), [gauges-unknown](preview/gauges-unknown.png) | Gauges, and with a stale reading |
+| [legend-1](preview/legend-1.png), [legend-2](preview/legend-2.png), [legend-3](preview/legend-3.png) | The Legend's three pages; the last holds the two Pulse settings (marks on, glow for requests) |
 | [review-diff-1](preview/review-diff-1.png), [review-diff-last](preview/review-diff-last.png) | Review: a diff's first page (path, hunks with line numbers, removed lines struck with a hollow bar, added bold with a solid bar, nine lines left out) and its last page with Allow and Deny |
 | [review-plan](preview/review-plan.png), [review-text](preview/review-text.png), [review-message-last](preview/review-message-last.png) | A plan as prose, a long shell command in `Code`, a last message's last page with the keyboard and on PC |
 | [review-cleared](preview/review-cleared.png), [review-refused](preview/review-refused.png), [review-loading](preview/review-loading.png) | The request cleared while read (buttons hatched, the PC mark), an answer the daemon refused, a slow link's hourglass |
@@ -620,8 +667,80 @@ off and armed in six states, drawn and hit; each act's one command and hold; the
 mark for every kind, state and lane; 64 nodes inside the grid; the Trail tab; urgent only for what
 PLAN 7.7 lists and nothing on the Trail).
 
+### H8. Pulse, the glow and Desk mode (S8)
+
+Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, a book open (EPUB), the serial
+console open. The banner logs `ALINK banner: kind <0 none|1 request|2 done|3 error> rid <rid> sid
+<sid> more <n>` each time it changes (one fast refresh each); the pips log `ALINK pips: <n> marks,
+needs you rid <rid>` when they change (no refresh: the next page turn draws them). A pulse logs
+`ALINK glow request|finish|tick (light on|off <n>%)`, and `ALINK glow stopped: the light was
+changed (now …)` when you interrupt one. `CMD:ALINK STATUS` ends with `pips <n> glow <n> desk <n>`.
+Taps (fractions of the screen): the banner `CMD:TAP 0.5 0.056`; the pips' corner `CMD:TAP 0.92
+0.05`; a banner swipe `CMD:SWIPE 250 0.25 0.06 0.75 0.06`; the Legend's last page, marks row `CMD:TAP
+0.5 0.616`, glow row `CMD:TAP 0.5 0.706`; the Deck's pin `CMD:TAP 0.72 0.046`.
+
+1. **The done banner in the new look.** [MVP.md, "Hardware test: the done banner"](../MVP.md#hardware-test-the-done-banner),
+   all ten steps, rewritten there for Folio: a 2 px card with the done glyph, the project and the
+   turn's figures (`kind 2`), a 4 px card with the error glyph (`kind 3`), the request card (`kind
+   1`). Compare `preview/pulse-done.png`, `pulse-error.png`, `pulse-request.png`.
+2. **Pips change only with page turns.** Two agents at work, reading: after the next page turn two
+   half-filled rings in the top right corner (`pips: 2 marks`). Leave the page for a few minutes:
+   **no refresh** you did not cause, whatever the agents do. One finishes away from its terminal:
+   the done banner shows (one fast refresh); swipe it (one fast refresh): at the next page turn its
+   mark is gone (it is seen) and one ring is left. A failed and unseen agent shows a cross; with
+   seven agents showing marks the sixth is a plus. `CMD:ALINK PIPS 0`: no marks after the next turn
+   (`ALINK pips 0`); `PIPS 1` brings them back. Compare `preview/pulse-pips.png`.
+3. **A request: two pulses and the banner.** Light on at a middle brightness. An agent asks for
+   permission while its terminal is behind another window: after 2 s `glow request`, the light
+   rises by 35 points (falls, above 60) twice for 0.15 s, 0.15 s apart, and the request card shows
+   (`banner: kind 1`, **one fast refresh**). With the terminal in front (the daemon sends `hush`):
+   neither, and no refresh; a filled pip after the next page turn. `CMD:ALINK GLOW 0`: the banner
+   only, no `glow` line. `GLOW 2` and a turn that ends away from its terminal: one 0.3 s pulse
+   (`glow finish`) with the done banner. `GLOW 1` and the bell armed on that agent (Focus, Now):
+   the same pulse. The pulse also comes with the Deck or Focus in front (no banner there).
+4. **The light off; a pulse you interrupt.** Light off: a request lights it at 25% twice for 0.15 s
+   and puts it out (`glow request (light off <n>%)`); the frontlight's own setting is unchanged
+   (open its panel: the same brightness as before). Light on, `GLOW 2`, and move the brightness
+   (the frontlight panel) the moment the pulse starts: `glow stopped: the light was changed`, and
+   the light stays where you put it.
+5. **The swiped banner's mark.** Swipe the request card sideways (`CMD:SWIPE 250 0.25 0.06 0.75
+   0.06`): it goes (**one fast refresh**, `banner: kind 0`); the filled pip is drawn with that
+   repaint, at the right of the row. Tap the corner (`CMD:TAP 0.92 0.05`): the request opens in
+   Focus. Answer it: back on the page, at the next page turn the mark is gone.
+6. **Snooze.** Snooze an agent from Now (Focus, the crescent): no pip for it after the next page
+   turn, and a request or a finish from it brings no banner and no pulse. When the 30 minutes pass
+   (`snz` in `CMD:ALINK DUMP`), its pip comes back with the next page turn and its next request
+   pulses again.
+7. **Desk mode.** On a USB host, open the Deck: an outline pin left of the legend mark. Tap it
+   (`CMD:TAP 0.72 0.046`): it fills (`ALINK desk 1`, `ALINK deck desk live`, **one fast refresh**)
+   and `CMD:ALINK STATUS` says `desk 1`. Leave the Deck in front with agents at work: the reader does
+   not sleep; the Deck follows the agents with at most one `deck repaint` a minute for ages, states
+   and figures (each one `ALINK ui deck draw=<ms> mode=fast`, a half refresh every 15th paint); a
+   new request still repaints at once (within 3 s), and the hero's ribbon grows (`deck desk: graph
+   again for sid <sid>` at most every 30 s while its call count moves). Unplug: the pin goes (one
+   fast refresh), `deck desk off`, and the reader sleeps after its usual timeout; plugged in again
+   the filled pin is back (the choice is kept in NVS across reboots). `CMD:ALINK DESK 0` or a second
+   tap turns it off.
+8. **Power.** `CMD:BATT CLEAR`, then an hour of reading on the cell with two agents working and
+   two or three requests: `CMD:BATT LOG` shows no more `hi` time per hour than a drain log taken
+   before Folio (the pulses run on the 80 MHz idle loop; a pulse is at most 0.6 s of light per
+   request), and no `on` time beyond what the page turns and banners cost.
+
+Without a device: `ctest --test-dir build/aui` (108 tests; S8's in `PulseTest.cpp`: the mark for
+every state, seen and unseen and snoozed; the order and the plus; due after 2 s and not when
+hushed, snoozed or dismissed; a request before a finish; every banner look inside its box and no
+title text; the glow's steps against a fake light, on, off, changed by the user mid-pulse, queued,
+cancelled; silent under alert 2, in quiet hours and with glow 0. `DeckTest`: the pin on a USB host
+only. `LegendTest`: the settings rows on the last page.) `ctest --test-dir build/al` (144 tests;
+S8's: a request's `hush`, the cosmetic floor of `RepaintGate`).
+
 ## 7. If something looks wrong
 
 - `agentscreens::OPEN_CLEAN` (above): a half refresh on every Folio screen's first paint.
-- `CMD:ALINK GLOW 0`, `CMD:ALINK PIPS 0`, `CMD:ALINK DESK 0`: added by later streams (S8).
-- Back to the build before Folio: `git checkout 4fa968bc && pio run -e agentlink-x4pro -t upload`.
+- `CMD:ALINK GLOW 0`: no frontlight pulses (kept in NVS; `GLOW 1` requests, `GLOW 2` requests and
+  finishes). The Legend's last page has the same switch.
+- `CMD:ALINK PIPS 0`: no marks in a book's corner (the banner stays).
+- `CMD:ALINK DESK 0`: Desk mode off; the Deck sleeps and repaints as on the cell.
+- Back to the build before Folio: `git checkout 4fa968bc && pio run -e agentlink-x4pro -t upload`
+  (and core's `main` for the daemon; a 0.29 reader works against the 0.30 daemon too). The NVS keys
+  `pips`, `glow` and `desk` stay behind in namespace `alink`; the old build ignores them.

@@ -103,6 +103,11 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
   hooks) are split out of the stream and handled as before; logs go out between frames.
 - **Reader UI** (design canvas "Reader agent flow", frames 1-8). Glyphs over words, black and
   white only, touch for small gestures; the side keys mean previous / next on every Agents screen.
+  *Folio replaces the screens below* ([overhaul/PLAN.md](overhaul/PLAN.md) §7, the owner's sheet
+  [overhaul/MORNING.md](overhaul/MORNING.md)): the tiles are the Deck (§7.2), the request and
+  session screens are Focus (§7.5 to §7.8), the message reader is Review (§7.9), and the banners
+  keep the rules written here in a new look, with pips in the corner instead of the dot and a
+  frontlight pulse (Pulse, §7.1). The keyboard, its tiles and pairing are as written here.
   - **Banner.** A request still waiting 2 s after it arrived (a request answered at the terminal
     inside the daemon's window never shows) puts a black 56 px banner over the page's top lines,
     with no reflow: the needs-you disc, the project and a chevron. One fast refresh; it goes by
@@ -546,6 +551,9 @@ measurement of NimBLE on this board, not this build's), and the six-bond store w
 
 ## Panel updates
 
+Folio's screens follow the same rules, with one shared refresh cadence, fast opens and the Desk
+mode floor; see [overhaul/PLAN.md](overhaul/PLAN.md) §6.5 and §11.1. What follows is the MVP's.
+
 Panel health comes first: the Agents screens update the panel as rarely as they can, and the reader
 still sleeps:
 
@@ -924,6 +932,7 @@ the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the t
 | `agentlink-x4pro`, KEYS 0.27 (from `ca36bc7`, 5 446 430 B) | 114 148 B (+0) | 5 447 814 B (83.1%, +1 384) |
 | `agentlink-x4pro`, swipe typing (from `2ab08d2`: 114 980 B, 5 464 758 B) | 115 116 B (+136) | 5 466 842 B (83.4%, +2 084) |
 | `agentlink-x4pro`, drain log (from 115 236 B, 5 478 770 B) | 115 692 B (+456) | 5 486 534 B (83.7%, +7 764) |
+| `agentlink-x4pro`, Folio ([overhaul/](overhaul/MORNING.md#4-sizes); from 117 692 B, 5 488 258 B measured on its build machine) | 117 796 B (+104) | 5 556 226 B (84.8%, +67 968) |
 
 The link itself is heap (above), so static RAM barely moves. The last message and the keyboard add
 no static RAM: the link grows by 2.6 KB of heap (PSRAM on the X4 Pro; 120 B of it the 0.27
@@ -999,24 +1008,29 @@ up past 12 s on pings.
 
 ## Hardware test: the done banner
 
-On the X4 Pro, linked, a book open (EPUB), Claude Code on the PC; watch `ALINK banner:` lines:
+In Folio's look (PLAN 7.1; the pictures `overhaul/preview/pulse-done.png`, `pulse-error.png`,
+`pulse-request.png`; the rest of Pulse is H8 in [overhaul/MORNING.md](overhaul/MORNING.md)). On
+the X4 Pro, linked, a book open (EPUB), Claude Code on the PC; watch `ALINK banner:` lines:
 
 1. **Away from the terminal.** Prompt the agent, switch to another window, read. When the turn ends:
-   one fast refresh, the white banner with the done glyph and the project (`banner: kind 2`).
+   one fast refresh, the done card over the top lines: a 2 px frame, the done glyph, the project,
+   the turn's figures (files, lines added and removed, tests) and the open mark (`banner: kind 2`).
 2. **At the terminal.** Prompt again and keep its terminal focused until the turn ends: no banner
    (`hush`), no refresh.
-3. **Tap.** On the banner from step 1: the last message opens, the watch (or `agentlink` status)
-   shows the session seen; Back returns to the page without the banner.
+3. **Tap.** On the banner from step 1: the last message opens (Review), the watch (or `agentlink`
+   status) shows the session seen; Back returns to the page without the banner.
 4. **Swipe.** End another turn away from the terminal, swipe the banner sideways: it goes (one fast
-   refresh), no dot, the session is seen on the watch; the page did not turn.
+   refresh), the session is seen on the watch, and its finished pip is gone from the corner by the
+   next page turn; the page did not turn.
 5. **Acked elsewhere.** End a turn, then ack it on the watch: the banner goes by itself, one fast
    refresh.
 6. **New turn.** End a turn, then prompt the agent again from the PC: the banner goes when it works.
-7. **Error.** A turn that fails (or a job exiting non-zero): the banner with the error glyph; a tap
-   acks it and the session rests idle.
+7. **Error.** A turn that fails (or a job exiting non-zero): the card with a 4 px frame and the
+   error glyph (`banner: kind 3`); a tap acks it and the session rests idle.
 8. **Request first.** With a done banner up, start a turn in another session that asks for
-   permission: after 2 s the black request banner replaces it; answer it on the PC and the done
-   banner comes back.
+   permission: after 2 s the request card replaces it (`banner: kind 1`: a 4 px frame, a black tab
+   with a white "!", the project, the glyph of the tool, the open mark); answer it on the PC and the
+   done banner comes back.
 9. **Two finishes.** End turns in two sessions: the later one shows; swipe it and the earlier one
    shows.
 10. **Relink.** End a turn while the reader is unplugged (or BLE off), then link: no banner.
