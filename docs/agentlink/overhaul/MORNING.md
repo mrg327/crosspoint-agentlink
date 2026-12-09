@@ -36,7 +36,7 @@ review bodies and shows a request's full text as before.
 | S4 Deck | done (builds and passes its host tests) | see PLAN §17 |
 | S5 Review | done (builds and passes its host tests) | see PLAN §17 |
 | S6 Focus: Request | done (builds and passes its host tests) | see PLAN §17 |
-| S7 Focus: Now, Trail | | |
+| S7 Focus: Now, Trail | done (builds and passes its host tests) | see PLAN §17 |
 | S8 Pulse, Desk, wrap-up | | |
 
 **S1.** `lib/AgentUi`: `Box`, `Canvas`, `Tokens`, `Text` (`fitText`, `wrapText`), `Format`,
@@ -124,6 +124,32 @@ tap opens the next waiting request, of any agent) and a swipe up or down to the 
 agent in the Deck's order. The old helpers only the old screen drew with (`formatAge`,
 `stateGlyph`, `stepGlyph`, `isClaude`, `drawPageDots` in `AgentScreens`) are gone.
 
+**S7.** Focus is complete: the Now leaf of PLAN 7.7 and the Trail leaf of 7.8. `Focus.h` gained
+the Now leaf's data (context, model, mode, branch, pull request, the ribbon from the graph or the
+device's last steps, the turn's figures, a job's bar and exit, the queued message, the agent's
+question and its suggested replies), `focusNowActs()` (the leaf's acts: the message card, the
+queued message's cross, the replies, then the bar's five quiet buttons, each on or off) and
+`focusCommand()` (what an act sends and the hold it needs, a pure function the tests walk), the
+card layout (each card only when it applies, left out whole when there is no room, in the order
+queued, figures, question, job, message: the message card goes last because it is the way into
+Review), and the Trail (`trailMark()` from the node bits, `trailCell()`, header with the calls in
+the turn and "+N earlier", the map of up to 64 calls eight to a row, the footer's counts by kind).
+`Kit.h` now holds what the Deck and Focus share: the ribbon in the plan's look (a ring round the
+running call, a small cross on a failed one, a sub-agent's call 8 px higher), `ribbonFrom()`, the
+turn's chips, the context bar and the meta line, the small cross and the dotted ring; the Deck
+uses them. `AgentDetailActivity`: the Now leaf's board is one button per act, sent through one
+switch (`activate()`, `Kind::Now`): stop (`Link::cancel`, hold 1 s), Run again (`Link::rerun`, hold
+1 s), a reply (`Link::typeReply`, hold 1 s), the bell (`Link::notifyDone`), snooze
+(`Link::snooze`, 30 minutes), the queued message's cross (`Link::unqueue`), on PC, the keyboard,
+the message. A button that does not apply is hatched and takes no touch. The Trail tab shows when
+the daemon is at 0.22 or later and the session is not a job; the side keys and sideways swipes
+turn through the tabs shown. The graph is asked for when Trail opens, when Now opens on an agent at
+work, and then only when a tap on the leaf (off its buttons) finds the call count moved, at most
+every 2 s; that paint waits up to 0.5 s for the graph. A refused command shows a cross on its
+button and the daemon's reason for 1.5 s, then goes in one repaint (on the Request leaf too, which
+replaces S6's "until the next press"). From the stretch list: the lane kind's mark at a fork
+(explore, task, general, code review, research, plan) and the Trail's footer.
+
 ## 3. Not built, and known gaps
 
 - S1: the Legend's last page does not hold the two Pulse settings rows (PLAN 7.4); they belong
@@ -174,8 +200,19 @@ agent in the Deck's order. The old helpers only the old screen drew with (`forma
   the review first and the full text only when there is no review (an older daemon, or the fetch
   failed). Back from Review or the keyboard, it fetches again only what the buffer no longer holds.
 - S6: an option row of a permission that grants (a hold of 1.5 s) looks like any other row.
-- S6: the Now leaf is the basic one (state, age, last three calls, summary, message card, keyboard
-  and on PC); S7 completes it and adds Trail.
+- S6 (done in S7): the Now leaf is complete and Trail is built.
+- S7: the snooze button does not show whether the agent is snoozed (no mark for `snz`); a second
+  tap snoozes again for 30 minutes from then.
+- S7: a reply row, Run again and stop arm by inverting (no motor on the X4 Pro), as every hold does.
+- S7: the meta row is drawn for a job too (empty: a job has no model or branch), so the geometry
+  stays the same for every agent.
+- S7: the message card is a fixed 144 px (three lines of Body) even for a one-line message.
+- S7: a refused command takes a 30 px row over the bar for its reason; that can leave a card out
+  for those 1.5 s (the question before the message card).
+- S7: "+N earlier" is the one word on the Trail (`STR_AGENTS_EARLIER`, added to english.yaml).
+- S7: what is pure is tested (which acts, on or off, what each sends and with which hold); the
+  switch in `AgentDetailActivity::activate()` from a `FocusCmd` to the `Link` call, the graph's
+  fetch timing and the 1.5 s refusal are read, not tested.
 
 ## 4. Sizes
 
@@ -189,6 +226,7 @@ agent in the Deck's order. The old helpers only the old screen drew with (`forma
 | after S4 | 117 716 (+0) | 5 528 914 (+22 300) |
 | after S5 | 117 716 (+0) | 5 536 466 (+7 552) |
 | after S6 | 117 716 (+0) | 5 541 058 (+4 592) |
+| after S7 | 117 716 (+0) | 5 549 150 (+8 092) |
 
 The plan's baseline (115 692 / 5 486 534 at `4fa968bc`) came from another build machine; the
 deltas above are measured on one.
@@ -206,7 +244,11 @@ The pictures in [`preview/`](preview/), in the order of a first walk (later stre
 | [focus-request-diff](preview/focus-request-diff.png) | Focus, the Request leaf: an edit with its note, the diff's first lines with "+19 -2", allow, deny, always with its rule, on PC, review; the "1/3" pill |
 | [focus-request-command](preview/focus-request-command.png), [focus-request-norule](preview/focus-request-norule.png), [focus-request-plan](preview/focus-request-plan.png), [focus-request-loading](preview/focus-request-loading.png) | A cut command (the eye at the foot), a whole one in 15 lines, a plan in the book font, a diff still on its way (path and counts) |
 | [focus-options](preview/focus-options.png), [focus-question](preview/focus-question.png), [focus-form](preview/focus-form.png), [focus-notice](preview/focus-notice.png) | Options as rows; a question with a pick and Send; question 2 of 3 of a form (Send hatched until every question is picked); a notice to dismiss |
-| [focus-now-basic](preview/focus-now-basic.png) | The basic Now leaf: state and age, the last calls, the summary, the message card, keyboard and on PC |
+| [focus-now-working](preview/focus-now-working.png), [focus-now-queued](preview/focus-now-queued.png) | The Now leaf at work: state, age and context; model, accept-edits mark, branch, pull request; the ribbon with a sub-agent's calls raised, a failed test crossed, the running call ringed; the summary; the message card; the bar. Queued: the queued message with its cross, the bell filled (notify on) |
+| [focus-now-done-ask](preview/focus-now-done-ask.png) | A finished turn: the figures (files, +40 -12, tests passed, 12m), the message card, the agent's question and two suggested replies; stop and the bell off |
+| [focus-now-job](preview/focus-now-job.png), [focus-now-job-ended](preview/focus-now-job-ended.png) | A job: its command, its time against its estimate; ended: exit 101 and its length, Run again in the keyboard's place |
+| [focus-now-error](preview/focus-now-error.png), [focus-now-meta](preview/focus-now-meta.png), [focus-now-refused](preview/focus-now-refused.png) | A failed turn (tests crossed); bypass mode's warning, a long branch cut in the middle, a pull request with changes asked; a refused stop (cross and reason over the bar) |
+| [focus-trail-small](preview/focus-trail-small.png), [focus-trail-full](preview/focus-trail-full.png), [focus-trail-empty](preview/focus-trail-empty.png) | Trail: seven calls; 64 of 76 calls with three sub-agents (ringed, numbered, their kind at the fork, brackets at fork and merge), a failed call crossed, the running one dotted, the counts by kind at the foot; a new turn with no calls |
 | [focus-refused](preview/focus-refused.png), [focus-lost](preview/focus-lost.png) | A refused allow (cross and reason); link lost (the struck PC, every button hatched) |
 | [deck-lost](preview/deck-lost.png), [deck-empty](preview/deck-empty.png), [deck-never](preview/deck-never.png), [deck-meta](preview/deck-meta.png) | Link lost (hatched, dashes), no sessions, never linked, privacy meta (glyphs only) |
 | [gauges](preview/gauges.png), [gauges-unknown](preview/gauges-unknown.png) | Gauges, and with a stale reading |
@@ -500,6 +542,74 @@ question and form board laid out inside the area with buttons of at least 56 px 
 and a content box of at least 6 lines; 10 lines with a note and a rule, 15 without; the view from
 the model; the review's fallback; hits; the urgent hash moving for what is urgent and not for the
 countdown or the age).
+
+### H7. Focus: the Now and Trail leaves (S7)
+
+Daemon from `claude/exp-overhaul` (0.30), reader from `exp/overhaul`, the serial console open.
+Every paint Focus asks for logs `ALINK focus repaint: leaf now|request rid <rid> acts <n>`, then
+`ALINK ui focus draw=<ms> mode=fast|half` (budget 35 ms for Now, 45 ms for Trail, at 240 MHz). A
+graph asked for logs `ALINK focus graph: sid <sid> n <calls>`. A Now command logs `ALINK cmd <id>
+sent: kind 9 sid <sid> rid 0` (kind 9 is every Now act), then `ALINK cmd <id> ok: …` or `ALINK cmd
+<id> refused: <reason>`. `CMD:ALINK DUMP` prints the session's figures and the graph (`ALINK dump
+graph sid=… n=… nodes=…`). Taps on the X4 Pro (from the pictures): the bar's buttons at y 0.946,
+from the left x 0.125 (keyboard or Run again), 0.313 (on PC), 0.5 (stop), 0.688 (bell), 0.875
+(snooze); two tabs: Now `CMD:TAP 0.257 0.116`, Trail `CMD:TAP 0.743 0.116`; three tabs (a request
+waits): Request 0.176, Now 0.5, Trail 0.823, at y 0.116; a look again on the leaf (the state row)
+`CMD:TAP 0.5 0.206`. Holds (stop, a reply, Run again) need a finger.
+
+1. **Model, branch and context; the ribbon grows only on touch.** Open an agent at work from the
+   Deck. Now shows its state glyph and age, the context bar and its figure at the right, the
+   model, the mode mark (none in the default mode; the double chevron in accept-edits, the bolt in
+   auto, the warning in bypass), the branch and the pull request number with a check when approved.
+   The first paint waits for the graph (`ALINK focus graph`, at most 0.5 s): **one fast refresh**.
+   The ribbon shows the newest calls, the running one ringed. Leave it a minute while the agent
+   calls tools: **no refresh**. Tap the state row: the graph is asked for again (when the call
+   count moved and 2 s passed) and the ribbon has grown (**one refresh**). Tap again at once:
+   nothing new, no refresh.
+2. **A held stop.** Hold stop 1 s: it inverts at 1 s (**one refresh**); lift: `kind 9`, `ok`; the
+   agent's turn is interrupted in its terminal (Escape). Lift before 1 s: nothing sent, no refresh.
+   Against a daemon that does not type into terminals stop is hatched and does nothing.
+3. **The bell and a finish banner.** Tap the bell: `kind 9`, `ok`, the bell fills (**one refresh**
+   once the result is in; the session's next delta carries `ntf`). Put another window in front of
+   the agent's terminal and let the turn finish: the done banner shows over a book or the Deck
+   (the pulse comes with S8). The bell is hatched once the agent no longer works.
+4. **A suggested reply.** A turn that ends with a question and suggested replies (the daemon's
+   `rp`): Now shows the figures, the message card, the question in the book font and one 56 px row
+   per reply (compare `preview/focus-now-done-ask.png`). Hold a row 1 s (inverts), lift: `kind 9`,
+   `ok`; the reply is typed into the terminal with Enter and the agent goes on (state to working:
+   the bar's stop and bell come on with the next repaint).
+5. **A queued message.** While the agent works, open the keyboard (the first button), type a
+   message and send it: the daemon queues it. Back on Now the queued card shows its start and a
+   cross (`preview/focus-now-queued.png`). Tap the cross (`CMD:TAP 0.902 0.521` with a ribbon and
+   a two-line summary): `kind 9`, `ok`; the card goes (**one refresh**), `CMD:ALINK DUMP` shows the
+   session's `qd` as 0 bytes, and the daemon does not type the message when the turn ends.
+6. **A job.** In a shell set up with `eval "$(agentlink shell-init bash)"` (or zsh) run a command
+   of 20 s or more twice, e.g. `sleep 25; false`. On its second run open it from the Deck: no
+   Trail tab, the command under the meta row, a bar of its time against the estimate from the
+   first run and the seconds so far (they move only with a repaint: tap the state row). When it
+   ends: the exit status with a cross (1) and its length, and Run again in the keyboard's place
+   (`preview/focus-now-job-ended.png`). Hold Run again 1 s, lift: `kind 9`, `ok`; the command runs
+   again in its shell.
+7. **The Trail of a turn with sub-agents.** Ask Claude Code for something that starts two or three
+   sub-agents (e.g. "use two explore agents to find X and Y"). Turn to Trail (side key, swipe
+   left, or its tab): `ALINK focus graph`, **one fast refresh** after at most 0.5 s. The header
+   shows the state and the number of calls in the turn (`n`, as `agentlink status` counts it), and
+   "+N earlier" past 64 calls. Each sub-agent's calls are ringed with its lane's number under them;
+   the call that started it has an opening bracket and its kind's mark at the left of its number,
+   its last call a closing bracket; a failed call has a small cross; the running one a dotted ring.
+   The footer counts the calls by kind. Leave it: **no refresh** by itself, whatever the agent
+   does (not even when it finishes). Tap the grid: the graph again if the count moved and 2 s
+   passed (**one refresh**). Compare with `preview/focus-trail-full.png`.
+8. **A refusal.** Stop the agent from its terminal, then quickly hold stop on the reader (before
+   the next delta): the daemon refuses; a cross on stop and the reason over the bar
+   (`preview/focus-now-refused.png`, **one refresh**), and 1.5 s later they go (**one refresh**).
+
+Without a device: `cmake -S lib/AgentUi/test -B build/aui -G Ninja && cmake --build build/aui &&
+ctest --test-dir build/aui` (92 tests, 10 of them S7's in `FocusNowTest.cpp`: 2 048 card
+combinations that never overlap the bar and leave cards out whole in order; the bar's buttons on,
+off and armed in six states, drawn and hit; each act's one command and hold; the node bits to the
+mark for every kind, state and lane; 64 nodes inside the grid; the Trail tab; urgent only for what
+PLAN 7.7 lists and nothing on the Trail).
 
 ## 7. If something looks wrong
 
