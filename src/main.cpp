@@ -1215,7 +1215,7 @@ static void handleSerialLine(String& line, bool& remoteActed) {
     } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
       // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
       // CMD:ALINK STATUS: one status line; CMD:ALINK UNPAIR: forget the last paired PC's bond;
-      // CMD:ALINK PAIR: for 2 min a PC with a bond here may pair again.
+      // CMD:ALINK PAIR: for 2 min a PC with a bond here may pair again; CMD:ALINK DUMP: the model.
       String arg = cmd.substring(5);
       arg.trim();
       arg.toUpperCase();
@@ -1231,7 +1231,7 @@ static void handleSerialLine(String& line, bool& remoteActed) {
       } else if (arg == "PAIR") {
         ok = agentlinksvc::openPairWindow("CMD:ALINK PAIR");
       } else if (arg != "STATUS") {
-        ok = false;
+        ok = agentlinksvc::command(arg.c_str());  // DUMP, and what the service adds
       }
       char status[160];
       agentlinksvc::describe(status, sizeof(status));

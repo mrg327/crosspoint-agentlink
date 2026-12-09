@@ -43,6 +43,10 @@ void setMode(agentlink::TransportMode mode);
 agentlink::TransportMode mode();
 // One status line for CMD:ALINK STATUS.
 void describe(char* out, size_t cap);
+// A CMD:ALINK verb that main.cpp does not handle itself, upper-cased and trimmed. DUMP prints the
+// link's model on the serial console: a line for the link, one per session and request, one for
+// usage and one for the graph. False for a verb it does not know (main.cpp then answers ALINK_ERR).
+bool command(const char* verbAndArgs);
 
 // The agentlink radio is up.
 bool radioUp();

@@ -45,6 +45,8 @@ constexpr size_t RX_QUEUE_BYTES = 6144;
 constexpr unsigned long ALLOC_RETRY_MS = 10000;
 // A host that stops sending SOF for this long is gone; shorter gaps are the SOF watchdog flapping.
 constexpr unsigned long HOST_GONE_MS = 2000;
+// CMD:ALINK DUMP's graph line: 64 nodes of up to 4 digits and a comma.
+constexpr size_t GRAPH_DUMP_CHARS = agentlink::GRAPH_MAX_NODES * 5 + 1;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
 constexpr bool BLE_COMPILED = true;
 // A refused or failed radio start waits this long before the next try.
@@ -226,6 +228,9 @@ agentlink::LinkConfig makeConfig() {
 #if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
   cfg.power = true;  // the drain log's spans (DrainLog.h)
 #endif
+  // Folio's data (docs/agentlink/overhaul/PLAN.md §9.4): plan usage and the agent graph.
+  cfg.graph = true;
+  cfg.usage = true;
   return cfg;
 }
 
@@ -429,6 +434,66 @@ void describe(char* out, const size_t cap) {
            agentlink::transportName(transport()), l && l->state() == agentlink::LinkState::Linked ? 1 : 0,
            lastHost[0] ? lastHost : "-");
 #endif
+}
+
+namespace {
+// One line per session for CMD:ALINK DUMP; texts as the model keeps them (cut, never quoted).
+void dumpSession(const agentlink::Session& s) {
+  const auto& t = s.turn;
+  logSerial.printf(
+      "ALINK dump s sid=%u st=%u ag=%u repo=%s br=%s mdl=%s pm=%u ctx=%u pr=%u prs=%u snz=%u ntf=%d n=%u ok=%u "
+      "rp=%u eta=%u exit=%d qd=%s turn=%02x fc=%u la=%u lr=%u tp=%d dur=%u lm=%u\n",
+      static_cast<unsigned>(s.sid), s.state, s.agent, s.repo, s.br, s.mdl, s.pm, s.ctx, static_cast<unsigned>(s.pr),
+      s.prs, static_cast<unsigned>(s.snz), s.ntf ? 1 : 0, s.n, static_cast<unsigned>(s.ok), s.rpCount,
+      static_cast<unsigned>(s.eta), s.exit, s.qd, t.has, t.fc, static_cast<unsigned>(t.la), static_cast<unsigned>(t.lr),
+      t.tp ? 1 : 0, static_cast<unsigned>(t.dur), static_cast<unsigned>(s.lm));
+}
+
+void dump(const agentlink::Link& l) {
+  const agentlink::Model& m = l.model();
+  logSerial.printf(
+      "ALINK dump link linked=%d proto=0.%u replies=%d tz=%d alert=%u quiet=%u buzz=%u privacy=%u sessions=%u "
+      "requests=%u v=%u uv=%u gv=%u\n",
+      l.state() == agentlink::LinkState::Linked ? 1 : 0, static_cast<unsigned>(l.peerMinor()),
+      l.repliesOffered() ? 1 : 0, l.tzOffsetMin(), l.alertMode(), static_cast<unsigned>(l.quietUntil()), l.doneBuzz(),
+      l.privacy(), static_cast<unsigned>(m.sessionCount()), static_cast<unsigned>(m.attentionCount()),
+      static_cast<unsigned>(l.version()), static_cast<unsigned>(l.usageVersion()),
+      static_cast<unsigned>(l.graphVersion()));
+  for (size_t i = 0; i < m.sessionCount(); ++i) dumpSession(m.session(i));
+  for (size_t i = 0; i < m.attentionCount(); ++i) {
+    const agentlink::Attention& a = m.attention(i);
+    logSerial.printf("ALINK dump r rid=%u sid=%u kind=%u rv=%u rl=%u la=%u lr=%u len=%u note=%s\n",
+                     static_cast<unsigned>(a.rid), static_cast<unsigned>(a.sid), a.kind, a.rv,
+                     static_cast<unsigned>(a.rl), static_cast<unsigned>(a.addN), static_cast<unsigned>(a.delN),
+                     static_cast<unsigned>(a.textLen), a.note);
+  }
+  const agentlink::Usage& u = l.usage();
+  logSerial.printf("ALINK dump usage at=%u age=%us has=%02x h5=%u h5r=%u h5o=%u wk=%u wkr=%u wko=%u\n",
+                   static_cast<unsigned>(u.at), static_cast<unsigned>(u.at ? (millis() - u.rxMs) / 1000 : 0), u.has,
+                   u.h5, static_cast<unsigned>(u.h5r), static_cast<unsigned>(u.h5o), u.wk, static_cast<unsigned>(u.wkr),
+                   static_cast<unsigned>(u.wko));
+  const agentlink::Graph& g = l.graph();
+  char nodes[GRAPH_DUMP_CHARS] = {};
+  size_t at = 0;
+  for (uint8_t i = 0; i < g.count && at + 6 < sizeof(nodes); ++i) {
+    at += static_cast<size_t>(snprintf(nodes + at, sizeof(nodes) - at, i ? ",%u" : "%u", g.nodes[i]));
+  }
+  logSerial.printf("ALINK dump graph sid=%u gen=%u drop=%u n=%u lanes=%u nodes=%s\n", static_cast<unsigned>(g.sid),
+                   static_cast<unsigned>(g.gen), static_cast<unsigned>(g.drop), g.count, g.lanes, at ? nodes : "-");
+}
+}  // namespace
+
+bool command(const char* verbAndArgs) {
+  if (strcmp(verbAndArgs, "DUMP") == 0) {
+    const agentlink::Link* l = link();
+    if (!l) {
+      logSerial.print("ALINK dump no link\n");
+      return false;
+    }
+    dump(*l);
+    return true;
+  }
+  return false;
 }
 
 bool radioUp() {
