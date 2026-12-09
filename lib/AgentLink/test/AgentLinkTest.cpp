@@ -231,6 +231,41 @@ struct Fixture {
     const auto f = frameOf({buf, buf + w.size()});
     link->feed(f.data(), f.size(), now);
   }
+  // Any envelope: type `t` with the body `body` (CBOR bytes).
+  void envelope(const uint8_t t, const std::vector<uint8_t>& body) {
+    std::vector<uint8_t> buf(body.size() + 16);
+    CborWriter w(buf.data(), buf.size());
+    w.map(2);
+    w.uint(0);
+    w.uint(t);
+    w.uint(3);
+    ASSERT_TRUE(w.ok());
+    std::vector<uint8_t> env(buf.begin(), buf.begin() + w.size());
+    env.insert(env.end(), body.begin(), body.end());
+    const auto f = frameOf(env);
+    link->feed(f.data(), f.size(), now);
+  }
+  // A plain approval request `rid` of session `sid`.
+  void approval(const uint32_t rid, const uint32_t sid) {
+    uint8_t b[32];
+    CborWriter w(b, sizeof(b));
+    w.map(4);
+    w.uint(0);
+    w.uint(rid);
+    w.uint(1);
+    w.uint(sid);
+    w.uint(2);
+    w.uint(AL_ATT_KIND_APPROVAL);
+    w.uint(6);
+    w.array(1);
+    w.uint(AL_ACTION_APPROVE);
+    ASSERT_TRUE(w.ok());
+    envelope(AL_MT_ATTENTION, {b, b + w.size()});
+  }
+  // Requests until the model holds `MAX_ATTENTIONS`, from rid `first` up.
+  void fillAttentions(uint32_t first) {
+    while (link->model().attentionCount() < MAX_ATTENTIONS) approval(first++, 2);
+  }
   void linkUp() {
     link->tick(now);
     port.sent();
@@ -419,18 +454,17 @@ TEST(Model, FullModelKeepsHigherRankedSessions) {
 
 TEST(Model, AttentionsAreBounded) {
   Model m;
-  ASSERT_NE(m.addAttention(1), nullptr);
-  ASSERT_NE(m.addAttention(2), nullptr);
-  EXPECT_EQ(m.addAttention(3), nullptr);
+  for (uint32_t rid = 1; rid <= MAX_ATTENTIONS; ++rid) ASSERT_NE(m.addAttention(rid), nullptr);
+  EXPECT_EQ(m.addAttention(MAX_ATTENTIONS + 1), nullptr);
   EXPECT_TRUE(m.attentionOverflow());
   m.clearAttention(1);
-  EXPECT_EQ(m.attentionCount(), 1u);
+  EXPECT_EQ(m.attentionCount(), MAX_ATTENTIONS - 1);
   EXPECT_EQ(m.attention(0).rid, 2u);
 }
 
 TEST(Model, SizeStaysWithinBudget) {
   // The whole link (buffers, model, detail) is allocated once while USB is up.
-  EXPECT_LT(sizeof(Link), 24u * 1024u);
+  EXPECT_LT(sizeof(Link), 32u * 1024u);
   printf("sizeof(Link) = %zu, Model = %zu, Attention = %zu, Session = %zu\n", sizeof(Link), sizeof(Model),
          sizeof(Attention), sizeof(Session));
 }
@@ -445,10 +479,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 29], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 30], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1d"
+      "1e"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -474,7 +508,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0885"
       "0001020308");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181d"));  // [0, 29]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181e"));  // [0, 30]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -601,7 +635,8 @@ TEST(Link, GrantsRulesAndQuestions) {
 
   fx.deliver("base/clear_expired");  // rid 10: not held, no change
   EXPECT_EQ(fx.link->model().attentionCount(), 2u);
-  fx.deliver("base/attention_ask_questions");  // a third: does not fit
+  fx.fillAttentions(100);
+  fx.deliver("base/attention_ask_questions");  // one more: does not fit
   EXPECT_TRUE(fx.link->model().attentionOverflow());
 
   Fixture q;
@@ -623,7 +658,8 @@ TEST(Link, OverflowedRequestIsFetchedAgainAfterAClear) {
   fx.linkUp();
   fx.deliver("base/attention_approval");           // rid 7
   fx.deliver("base/attention_permission_grants");  // rid 9
-  fx.deliver("base/attention_standing_rule");      // rid 12: overflow
+  fx.fillAttentions(100);
+  fx.deliver("base/attention_standing_rule");  // rid 12: overflow
   fx.port.sent();
   fx.deliver("base/clear_answered_pc");  // rid 7
   fx.now += MIN_RESYNC_GAP_MS;
@@ -1601,4 +1637,566 @@ TEST(Power, ADaemonOf029GetsTheSpanKeysAndItsResultIsTheAck) {
   EXPECT_EQ(fx.link->powerAck(id), PowerAck::Waiting);  // only the last one is tracked
   resultFor(fx, again, false);
   EXPECT_EQ(fx.link->powerAck(again), PowerAck::Refused);
+}
+
+// ---- Folio's data plane (proto 0.30 reader) ---------------------------------------------------------
+
+namespace {
+
+// A session_upd for `sid` whose other `fields` keys `write` puts in.
+template <typename Fn>
+void upd(Fixture& fx, const uint32_t sid, const size_t fields, Fn write) {
+  uint8_t b[256];
+  CborWriter w(b, sizeof(b));
+  w.map(1 + fields);
+  w.uint(0);
+  w.uint(sid);
+  write(w);
+  ASSERT_TRUE(w.ok());
+  fx.envelope(AL_MT_SESSION_UPD, {b, b + w.size()});
+}
+
+const Session* sessionOf(const Fixture& fx, const uint32_t sid) {
+  for (size_t i = 0; i < fx.link->model().sessionCount(); ++i) {
+    if (fx.link->model().session(i).sid == sid) return &fx.link->model().session(i);
+  }
+  return nullptr;
+}
+
+Fixture folio(const uint32_t minor = 30) {
+  Fixture fx;
+  fx.cfg.graph = true;
+  fx.cfg.usage = true;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  welcomeAt(fx, minor);
+  return fx;
+}
+
+}  // namespace
+
+TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
+  EXPECT_EQ(MAX_SESSIONS, 12u);
+  EXPECT_EQ(MAX_ATTENTIONS, 4u);
+  EXPECT_EQ(PROTO_MINOR, 30u);
+}
+
+TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
+  Fixture fx;
+  fx.cfg.graph = true;
+  fx.cfg.usage = true;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  fx.link->tick(fx.now);
+  const auto body = bodyOf(fx.port.sent()[0]);
+  // proto [0, 30]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
+  // feats [focus, ack, approve, reply], feats_more [graph, usage]}
+  const char* want =
+      "a3"
+      "008200181e"
+      "01a4000101"
+      "69787465696e6b2d7834"
+      "0265312e302e30"
+      "0348a1b2c3d4e5f60000"
+      "02aa"
+      "00a40001011901e00219032003f4"
+      "018101"
+      "0207"
+      "03f4"
+      "04f4"
+      "05f4"
+      "06f5"
+      "07191000"
+      "088400010203"
+      "0a820c0d";
+  EXPECT_EQ(body, unhex(want));
+}
+
+TEST(Folio, FeatsMoreIsAscendingWithEveryFlag) {
+  Fixture fx;
+  fx.cfg.ota = true;
+  fx.cfg.fwMinor = 21;
+  fx.cfg.power = true;
+  fx.cfg.graph = true;
+  fx.cfg.usage = true;
+  fx.link = std::make_unique<Link>(fx.port, fx.cfg);
+  fx.link->tick(fx.now);
+  const auto body = bodyOf(fx.port.sent()[0]);
+  const auto tail = unhex(
+      "09a162667715"
+      "0a84090a0c0d");
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
+  const auto caps = unhex("02ab");  // disp + 8 keys + ext + feats_more
+  EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
+}
+
+TEST(Folio, SnapshotKeepsBranchAndStart) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  const Session* s = sessionOf(fx, 2);
+  ASSERT_NE(s, nullptr);
+  EXPECT_STREQ(s->br, "feat/login");
+  EXPECT_EQ(s->t0, 1793993000u);
+  EXPECT_STREQ(sessionOf(fx, 1)->br, "main");
+}
+
+TEST(Folio, GaugesDecodeAndClear) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  fx.deliver("base/session_gauges");
+  const Session* s = sessionOf(fx, 2);
+  EXPECT_EQ(s->ctx, 72);
+  EXPECT_STREQ(s->mdl, "Opus 4.7");
+  EXPECT_EQ(s->pm, AL_PERM_MODE_PLAN);
+  EXPECT_EQ(s->pr, 128u);
+  EXPECT_EQ(s->prs, AL_PR_STATE_APPROVED);
+  fx.deliver("base/session_gauges_cleared");
+  EXPECT_EQ(s->ctx, CTX_UNKNOWN);
+  EXPECT_EQ(s->pr, 0u);
+  EXPECT_EQ(s->prs, AL_PR_STATE_NONE);
+  EXPECT_STREQ(s->mdl, "Opus 4.7");  // absent: unchanged
+  EXPECT_STREQ(s->br, "feat/login");
+}
+
+TEST(Folio, JobEtaAndExit) {
+  Fixture fx = folio();
+  fx.deliver("base/session_job_eta");
+  const Session* s = sessionOf(fx, 4);
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->eta, 120u);
+  EXPECT_EQ(s->t0, 1793995200u);
+  EXPECT_EQ(s->exit, EXIT_NONE);
+  fx.deliver("base/session_job_exit");
+  EXPECT_EQ(s->exit, 101);
+  EXPECT_EQ(s->eta, 120u);
+}
+
+TEST(Folio, DoneSummaryReplacesTheTurnFiguresWhole) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  fx.deliver("base/session_done_summary");  // sid 3: done with all five
+  const Session* s = sessionOf(fx, 3);
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->turn.has, TURN_FC | TURN_LA | TURN_LR | TURN_TP | TURN_DUR);
+  EXPECT_EQ(s->turn.fc, 3);
+  EXPECT_EQ(s->turn.la, 120u);
+  EXPECT_EQ(s->turn.lr, 14u);
+  EXPECT_TRUE(s->turn.tp);
+  EXPECT_EQ(s->turn.dur, 252u);
+  fx.deliver("base/session_done_summary_partial");  // error: tp false, dur 37; fc, la, lr unknown
+  EXPECT_EQ(s->turn.has, TURN_TP | TURN_DUR);
+  EXPECT_FALSE(s->turn.tp);
+  EXPECT_EQ(s->turn.dur, 37u);
+  EXPECT_EQ(s->turn.fc, 0);
+}
+
+TEST(Folio, AStateChangeClearsTheTurnFiguresAndTheSameStateKeepsThem) {
+  Fixture fx = folio();
+  fx.deliver("base/session_done_summary");
+  const Session* s = sessionOf(fx, 3);
+  fx.finishUpd(3, AL_SESS_STATE_DONE);  // st again, unchanged
+  EXPECT_EQ(s->turn.dur, 252u);
+  fx.sessionUpd(3, 9, "another summary");  // no st, no figures
+  EXPECT_EQ(s->turn.fc, 3);
+  fx.finishUpd(3, AL_SESS_STATE_WORK);
+  EXPECT_EQ(s->turn.has, 0);
+  EXPECT_EQ(s->turn.la, 0u);
+}
+
+TEST(Folio, SuggestedRepliesDecodeAndAnEmptyListIsNone) {
+  Fixture fx = folio();
+  fx.deliver("base/session_ask");
+  const Session* s = sessionOf(fx, 1);
+  ASSERT_NE(s, nullptr);
+  ASSERT_EQ(s->rpCount, 2);
+  EXPECT_STREQ(s->rp[0], "Yes, go ahead");
+  EXPECT_STREQ(s->rp[1], "No");
+  upd(fx, 1, 1, [](CborWriter& w) {
+    w.uint(18);
+    w.array(0);
+  });
+  EXPECT_EQ(s->rpCount, 0);
+}
+
+TEST(Folio, AtMostThreeRepliesAreKept) {
+  Fixture fx = folio();
+  upd(fx, 5, 1, [](CborWriter& w) {
+    w.uint(18);
+    w.array(4);
+    for (const char* t : {"a", "b", "c", "d"}) w.text(t);
+  });
+  const Session* s = sessionOf(fx, 5);
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->rpCount, MAX_REPLIES);
+  EXPECT_STREQ(s->rp[2], "c");
+}
+
+TEST(Folio, QueuedMessageAndItsEnd) {
+  Fixture fx = folio();
+  fx.deliver("base/session_queued");
+  const Session* s = sessionOf(fx, 3);
+  ASSERT_NE(s, nullptr);
+  EXPECT_STREQ(s->qd, "run the tests again");
+  fx.sessionUpd(3, 35, "");
+  EXPECT_STREQ(s->qd, "");
+}
+
+TEST(Folio, SnoozeNotifyAndStepResult) {
+  Fixture fx = folio();
+  upd(fx, 6, 4, [](CborWriter& w) {
+    w.uint(13);
+    w.uint(1793999999);
+    w.uint(14);
+    w.boolean(true);
+    w.uint(15);
+    w.uint(4);
+    w.uint(16);
+    w.boolean(false);
+  });
+  const Session* s = sessionOf(fx, 6);
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->snz, 1793999999u);
+  EXPECT_TRUE(s->ntf);
+  EXPECT_EQ(s->ok, StepOk::Failed);
+  fx.sessionUpd(6, 15, nullptr, 5);  // the next step runs: no result yet
+  EXPECT_EQ(s->ok, StepOk::Running);
+  upd(fx, 6, 1, [](CborWriter& w) {
+    w.uint(16);
+    w.boolean(true);
+  });
+  EXPECT_EQ(s->ok, StepOk::Ok);
+  fx.sessionUpd(6, 13, nullptr, 0);  // 0 = not snoozed
+  EXPECT_EQ(s->snz, 0u);
+}
+
+TEST(Folio, LongTextsAreCutOnCharacterBoundaries) {
+  Fixture fx = folio();
+  // 15 ASCII bytes then a 3-byte character: 18 bytes, past mdl's 16.
+  fx.sessionUpd(7, 22, "abcdefghijklmno\xE2\x80\xA6");
+  EXPECT_STREQ(sessionOf(fx, 7)->mdl, "abcdefghijklmno");
+  const std::string longQd = std::string(47, 'q') + "\xC3\xA9";  // 49 bytes, past 48
+  fx.sessionUpd(7, 35, longQd.c_str());
+  EXPECT_EQ(std::string(sessionOf(fx, 7)->qd), std::string(47, 'q'));
+}
+
+TEST(Folio, VersionMovesForWhatAScreenShows) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  struct Shown {
+    uint64_t key;
+    const char* text;
+    uint64_t v;
+  };
+  const Shown shown[] = {{5, "main2", 0},  {22, "M", 0},     {23, nullptr, 2},  {24, nullptr, 9},
+                         {25, nullptr, 3}, {13, nullptr, 7}, {19, nullptr, 60}, {20, nullptr, 1},
+                         {35, "later", 0}, {30, nullptr, 2}, {34, nullptr, 100}};
+  for (const auto& s : shown) {
+    const uint32_t before = fx.link->version();
+    fx.sessionUpd(2, s.key, s.text, s.v);
+    EXPECT_NE(fx.link->version(), before) << "key " << s.key;
+  }
+  const uint32_t before = fx.link->version();
+  upd(fx, 2, 1, [](CborWriter& w) {
+    w.uint(14);
+    w.boolean(true);
+  });
+  EXPECT_NE(fx.link->version(), before);
+  const uint32_t rpBefore = fx.link->version();
+  upd(fx, 2, 1, [](CborWriter& w) {
+    w.uint(18);
+    w.array(1);
+    w.text("ok");
+  });
+  EXPECT_NE(fx.link->version(), rpBefore);
+}
+
+TEST(Folio, VersionStaysForContextStepsResultAndStart) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  const uint32_t before = fx.link->version();
+  fx.sessionUpd(2, 21, nullptr, 40);  // ctx
+  fx.sessionUpd(2, 15, nullptr, 9);   // n
+  fx.sessionUpd(2, 7, nullptr, 1);    // t0
+  upd(fx, 2, 1, [](CborWriter& w) {
+    w.uint(16);
+    w.boolean(true);
+  });
+  EXPECT_EQ(fx.link->version(), before);
+  EXPECT_EQ(sessionOf(fx, 2)->ctx, 40);
+  EXPECT_EQ(sessionOf(fx, 2)->t0, 1u);
+}
+
+TEST(Folio, ReviewKeysOfADiffRequest) {
+  Fixture fx = folio();
+  fx.deliver("base/attention_review_diff");
+  const Attention* a = fx.link->model().attentionFor(21);
+  ASSERT_NE(a, nullptr);
+  EXPECT_EQ(a->rv, AL_REVIEW_KIND_DIFF);
+  EXPECT_EQ(a->rl, 161u);
+  EXPECT_STREQ(a->note, "Back off exponentially between retries");
+  EXPECT_EQ(a->addN, 2u);
+  EXPECT_EQ(a->delN, 1u);
+  EXPECT_STREQ(a->text, "src/net/retry.rs");
+}
+
+TEST(Folio, ReviewKeysOfAPlanRequest) {
+  Fixture fx = folio();
+  fx.deliver("base/attention_review_plan");
+  const Attention* a = fx.link->model().attentionFor(22);
+  ASSERT_NE(a, nullptr);
+  EXPECT_EQ(a->rv, AL_REVIEW_KIND_PLAN);
+  EXPECT_EQ(a->rl, 2310u);
+  EXPECT_EQ(a->textLen, 2310u);
+  EXPECT_EQ(a->addN, 0u);
+  EXPECT_STREQ(a->note, "");
+}
+
+TEST(Folio, AnUnknownReviewKindCostsTheReviewNotTheRequest) {
+  Fixture fx = folio();
+  uint8_t b[48];
+  CborWriter w(b, sizeof(b));
+  w.map(6);
+  w.uint(0);
+  w.uint(30);
+  w.uint(1);
+  w.uint(2);
+  w.uint(2);
+  w.uint(AL_ATT_KIND_APPROVAL);
+  w.uint(6);
+  w.array(1);
+  w.uint(AL_ACTION_APPROVE);
+  w.uint(17);
+  w.uint(9);  // a kind this reader does not know
+  w.uint(18);
+  w.uint(100);
+  ASSERT_TRUE(w.ok());
+  fx.envelope(AL_MT_ATTENTION, {b, b + w.size()});
+  const Attention* a = fx.link->model().attentionFor(30);
+  ASSERT_NE(a, nullptr);
+  EXPECT_EQ(a->rv, 0);
+  EXPECT_EQ(a->rl, 0u);
+  EXPECT_EQ(fx.link->fetchReview(30), 0u);
+}
+
+TEST(Folio, WelcomeKeepsRepliesZoneAndCfg) {
+  Fixture fx;
+  fx.linkUp();  // base/welcome: no replies
+  EXPECT_FALSE(fx.link->repliesOffered());
+  EXPECT_EQ(fx.link->tzOffsetMin(), -480);
+  EXPECT_EQ(fx.link->alertMode(), AL_ALERT_MODE_FULL);
+  fx.deliver("base/welcome_replies");
+  EXPECT_TRUE(fx.link->repliesOffered());
+  fx.deliver("base/welcome_done_buzz");
+  EXPECT_FALSE(fx.link->repliesOffered());
+  EXPECT_EQ(fx.link->doneBuzz(), AL_DONE_BUZZ_ARMED);
+  EXPECT_EQ(fx.link->peerMinor(), 30u);
+}
+
+TEST(Folio, CfgMessagesChangeOnlyWhatTheyCarry) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/cfg_quiet");
+  EXPECT_EQ(fx.link->alertMode(), AL_ALERT_MODE_QUIET);
+  EXPECT_EQ(fx.link->quietUntil(), 1763900000u);
+  EXPECT_EQ(fx.link->privacy(), AL_PRIVACY_PREVIEW);
+  fx.deliver("base/cfg_done_buzz");
+  EXPECT_EQ(fx.link->doneBuzz(), AL_DONE_BUZZ_ALL);
+  EXPECT_EQ(fx.link->alertMode(), AL_ALERT_MODE_QUIET);  // absent: unchanged
+  fx.deliver("base/welcome");                            // a new welcome starts from the defaults
+  EXPECT_EQ(fx.link->alertMode(), AL_ALERT_MODE_FULL);
+  EXPECT_EQ(fx.link->quietUntil(), 0u);
+}
+
+TEST(Folio, UsageIsAFullReplacementWithItsOwnCounter) {
+  Fixture fx = folio();
+  const uint32_t ver = fx.link->version();
+  const uint32_t uv = fx.link->usageVersion();
+  fx.now = 5000;
+  fx.deliver("ext/usage/usage_both");
+  const Usage& u = fx.link->usage();
+  EXPECT_EQ(u.at, 1793995200u);
+  EXPECT_EQ(u.rxMs, 5000u);
+  EXPECT_EQ(u.has, USAGE_H5 | USAGE_H5R | USAGE_H5O | USAGE_WK | USAGE_WKR);
+  EXPECT_EQ(u.h5, 82);
+  EXPECT_EQ(u.h5r, 1794004200u);
+  EXPECT_EQ(u.h5o, 1793998800u);
+  EXPECT_EQ(u.wk, 41);
+  EXPECT_EQ(u.wkr, 1794340800u);
+  EXPECT_NE(fx.link->usageVersion(), uv);
+  EXPECT_EQ(fx.link->version(), ver);
+  fx.deliver("ext/usage/usage_none");
+  EXPECT_EQ(u.has, 0);
+  EXPECT_EQ(u.at, 1793995200u);
+  EXPECT_EQ(u.h5, 0);
+}
+
+TEST(Folio, GraphIsKeptOnlyForTheSessionAskedFor) {
+  Fixture fx = folio();
+  fx.deliver("ext/graph/graph");  // sid 3, never asked: dropped
+  EXPECT_EQ(fx.link->graph().sid, 0u);
+  ASSERT_NE(fx.link->fetchGraph(3), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), vectorBody("ext/graph/cmd_graph"));
+  const uint32_t gv = fx.link->graphVersion();
+  const uint32_t ver = fx.link->version();
+  fx.deliver("ext/graph/graph");
+  const Graph& g = fx.link->graph();
+  EXPECT_EQ(g.sid, 3u);
+  ASSERT_EQ(g.count, 6);
+  EXPECT_EQ(g.nodes[2], 595);
+  EXPECT_EQ(graphKind(595), 3);  // shell
+  EXPECT_EQ(graphState(595), 1);
+  EXPECT_EQ(graphLane(595), 1);
+  EXPECT_TRUE(graphFork(595));
+  EXPECT_TRUE(graphMerge(1108));
+  EXPECT_EQ(g.lanes, 2);
+  EXPECT_EQ(g.la[1], 1);
+  EXPECT_EQ(g.drop, 3u);
+  EXPECT_EQ(g.gen, 42u);
+  EXPECT_NE(fx.link->graphVersion(), gv);
+  EXPECT_EQ(fx.link->version(), ver);
+  const uint32_t again = fx.link->graphVersion();
+  fx.deliver("ext/graph/graph");  // the same generation: nothing new
+  EXPECT_EQ(fx.link->graphVersion(), again);
+}
+
+TEST(Folio, GraphNeedsTheClaimAndADaemonOf022) {
+  Fixture old = folio(21);
+  EXPECT_EQ(old.link->fetchGraph(3), 0u);
+  EXPECT_TRUE(old.port.sent().empty());
+  Fixture unclaimed;
+  welcomeAt(unclaimed, 30);
+  EXPECT_EQ(unclaimed.link->fetchGraph(3), 0u);
+  Fixture ok = folio(22);
+  EXPECT_NE(ok.link->fetchGraph(3), 0u);
+}
+
+TEST(Folio, StopAndRerunEncodeLikeTheVectorsAndNeedAHold) {
+  Fixture fx = folio();
+  EXPECT_EQ(fx.link->cancel(3, 999), 0u);
+  EXPECT_EQ(fx.link->rerun(4, 999), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+  ASSERT_NE(fx.link->cancel(3, 1250), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), vectorBody("base/cmd_cancel"));
+  ASSERT_NE(fx.link->rerun(4, 1250), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), vectorBody("base/cmd_rerun"));
+}
+
+TEST(Folio, TypeReplyNamesTheSessionsOwnReply) {
+  Fixture fx = folio();
+  fx.deliver("base/session_ask");  // sid 1: two replies
+  fx.port.sent();
+  EXPECT_EQ(fx.link->typeReply(1, 2), 0u);  // past rp
+  EXPECT_EQ(fx.link->typeReply(9, 0), 0u);  // unknown session
+  ASSERT_NE(fx.link->typeReply(1, 1), 0u);
+  // cmd type as in base/cmd_type, with arg 100 + index (core SESSION_REPLY_BASE).
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3000b0101031865"));
+  const auto shape = vectorBody("base/cmd_type");
+  EXPECT_EQ(std::vector<uint8_t>(shape.begin(), shape.begin() + 3), unhex("a3000b"));
+}
+
+TEST(Folio, UnqueueEncodesLikeTheVectorOnlyWithAQueuedMessage) {
+  Fixture fx = folio();
+  fx.deliver("base/snapshot_two");
+  fx.sessionUpd(3, 4, "infra");
+  EXPECT_EQ(fx.link->unqueue(3), 0u);  // nothing queued
+  fx.deliver("base/session_queued");
+  ASSERT_NE(fx.link->unqueue(3), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), vectorBody("base/cmd_unqueue"));
+}
+
+TEST(Folio, SnoozeAndNotifyBodies) {
+  Fixture fx = folio();
+  ASSERT_NE(fx.link->snooze(3, 30), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a30002010303181e"));
+  ASSERT_NE(fx.link->notifyDone(3, true), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3000801030301"));
+  ASSERT_NE(fx.link->notifyDone(3, false), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3000801030300"));
+  EXPECT_EQ(fx.link->snooze(0, 30), 0u);
+}
+
+TEST(Folio, ADaemonOf029GetsNoReviewFetch) {
+  Fixture fx = folio(29);
+  EXPECT_EQ(fx.link->peerMinor(), 29u);
+  fx.deliver("base/attention_review_diff");  // as if the keys came anyway
+  ASSERT_NE(fx.link->model().attentionFor(21), nullptr);
+  fx.port.sent();
+  EXPECT_EQ(fx.link->fetchReview(21), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+  EXPECT_EQ(fx.link->detail().rid, 0u);
+}
+
+TEST(Folio, ReviewFetchEncodesLikeTheVectorAndAssembles) {
+  Fixture fx = folio();
+  fx.deliver("base/attention_approval");  // rid 7: no rv
+  EXPECT_EQ(fx.link->fetchReview(7), 0u);
+  fx.deliver("base/attention_review_diff");  // rid 21, sid 2
+  fx.port.sent();
+  const uint32_t id = fx.link->fetchReview(21);
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), vectorBody("base/cmd_review"));
+  EXPECT_TRUE(fx.link->detail().isReview(21));
+  fx.deliver("base/detail_review");
+  const Detail& d = fx.link->detail();
+  EXPECT_EQ(d.len, 161u);
+  EXPECT_EQ(d.total, 161u);
+  EXPECT_TRUE(d.done);
+  EXPECT_EQ(d.rv, AL_REVIEW_KIND_DIFF);
+  EXPECT_EQ(std::string(d.text).rfind("src/net/retry.rs\n@\n", 0), 0u);
+  fx.result(id, true);
+  EXPECT_TRUE(fx.link->detail().done);
+  EXPECT_FALSE(fx.link->detail().failed);
+}
+
+TEST(Folio, AReviewAndATextNeverShareChunks) {
+  Fixture fx = folio();
+  fx.deliver("base/attention_review_diff");
+  // A text fetch of rid 21 does not take the review's chunks (they carry rv).
+  ASSERT_NE(fx.link->fetchDetail(21), 0u);
+  fx.deliver("base/detail_review");
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  EXPECT_FALSE(fx.link->detail().failed);
+  // A review fetch does not take a chunk of the request's text (no rv).
+  ASSERT_NE(fx.link->fetchReview(21), 0u);
+  uint8_t b[48];
+  CborWriter w(b, sizeof(b));
+  w.map(5);
+  w.uint(0);
+  w.uint(21);
+  w.uint(1);
+  w.uint(2);
+  w.uint(2);
+  w.text("the request's own text");
+  w.uint(3);
+  w.uint(0);
+  w.uint(4);
+  w.uint(22);
+  ASSERT_TRUE(w.ok());
+  fx.envelope(AL_MT_DETAIL, {b, b + w.size()});
+  EXPECT_EQ(fx.link->detail().len, 0u);
+  fx.deliver("base/detail_review");
+  EXPECT_EQ(fx.link->detail().len, 161u);
+}
+
+TEST(Folio, AClearEndsTheReviewFetch) {
+  Fixture fx = folio();
+  fx.deliver("base/attention_review_diff");
+  ASSERT_NE(fx.link->fetchReview(21), 0u);
+  uint8_t b[8];
+  CborWriter w(b, sizeof(b));
+  w.map(1);
+  w.uint(0);
+  w.uint(21);
+  fx.envelope(AL_MT_CLEAR, {b, b + w.size()});
+  EXPECT_EQ(fx.link->detail().rid, 0u);
+  EXPECT_EQ(fx.link->detail().rv, 0);
+}
+
+TEST(Folio, AResetForgetsUsageAndGraph) {
+  Fixture fx = folio();
+  fx.deliver("ext/usage/usage_both");
+  ASSERT_NE(fx.link->fetchGraph(3), 0u);
+  fx.deliver("ext/graph/graph");
+  fx.link->reset();
+  EXPECT_EQ(fx.link->usage().at, 0u);
+  EXPECT_EQ(fx.link->graph().sid, 0u);
+  EXPECT_FALSE(fx.link->repliesOffered());
 }

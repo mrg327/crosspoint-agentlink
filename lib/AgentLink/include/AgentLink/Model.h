@@ -5,18 +5,28 @@
 
 #include "AgentLink/agentlink_names.h"
 
-// The device's copy of the daemon's state, bounded for the ESP32-C3: at most MAX_SESSIONS sessions and
-// MAX_ATTENTIONS waiting requests. String caps are the protocol's own limits (CDDL comments), plus
-// the terminator, so text from the daemon is normally kept whole; a longer one is cut on a UTF-8
-// boundary.
+// The device's copy of the daemon's state, bounded: at most MAX_SESSIONS sessions and MAX_ATTENTIONS
+// waiting requests (build flags: 8 and 2 by default, for a board without PSRAM; the X4 Pro sets 12 and 4). String caps
+// are the protocol's own limits (CDDL comments), plus the terminator, so text from the daemon is normally kept whole; a
+// longer one is cut on a UTF-8 boundary.
 namespace agentlink {
 
-constexpr size_t MAX_SESSIONS = 8;
-constexpr size_t MAX_ATTENTIONS = 2;
+#ifndef AGENTLINK_MAX_SESSIONS
+#define AGENTLINK_MAX_SESSIONS 8
+#endif
+#ifndef AGENTLINK_MAX_ATTENTIONS
+#define AGENTLINK_MAX_ATTENTIONS 2
+#endif
+constexpr size_t MAX_SESSIONS = AGENTLINK_MAX_SESSIONS;
+constexpr size_t MAX_ATTENTIONS = AGENTLINK_MAX_ATTENTIONS;
+static_assert(MAX_SESSIONS >= 1 && MAX_SESSIONS <= 32, "Model::ordered indexes sessions with a uint8_t");
 constexpr size_t MAX_OPTS = 4;
 constexpr size_t MAX_QUESTIONS = 4;
 constexpr size_t MAX_QUESTION_OPTS = 4;
 constexpr size_t DETAIL_MAX = 4096;
+constexpr size_t MAX_REPLIES = 3;  // session.rp: the agent's suggested answers to its question
+constexpr size_t GRAPH_MAX_NODES = 64;
+constexpr size_t GRAPH_MAX_LANES = 8;
 
 // Copies at most cap - 1 bytes, cut on a UTF-8 character boundary, always terminated.
 // Returns false when the text was cut.
@@ -27,14 +37,45 @@ enum class Step : uint8_t { None, Edit, Run, Read, Search, Web, Other };
 Step stepOf(const char* tool);
 constexpr size_t MAX_STEPS = 3;
 
+// A step's outcome (session key 16): absent while it runs.
+enum class StepOk : uint8_t { Running, Ok, Failed };
+
+// The turn's figures (session keys 30-34, DONE-SUMMARY.md): which of them the daemon knows.
+enum : uint8_t { TURN_FC = 1 << 0, TURN_LA = 1 << 1, TURN_LR = 1 << 2, TURN_TP = 1 << 3, TURN_DUR = 1 << 4 };
+struct TurnFigures {
+  uint8_t has = 0;   // TURN_* bits; 0 = no figures
+  bool tp = false;   // with TURN_TP: the last test run passed
+  uint16_t fc = 0;   // files changed
+  uint32_t la = 0;   // lines added
+  uint32_t lr = 0;   // lines removed
+  uint32_t dur = 0;  // seconds, prompt to stop
+  bool operator==(const TurnFigures& o) const {
+    return has == o.has && tp == o.tp && fc == o.fc && la == o.la && lr == o.lr && dur == o.dur;
+  }
+};
+
+constexpr uint8_t CTX_UNKNOWN = 255;
+constexpr int16_t EXIT_NONE = -1;
+
 struct Session {
   uint32_t sid = 0;
   uint32_t tst = 0;  // last state change (unix)
   uint8_t agent = AL_AGENT_OTHER;
   uint8_t state = AL_SESS_STATE_IDLE;
-  uint8_t sub = 0;  // input_sub when state == input
-  uint8_t ctx = 255;
-  uint16_t n = 0;  // tool steps in the current turn (key 15)
+  uint8_t sub = 0;                    // input_sub when state == input
+  uint8_t ctx = CTX_UNKNOWN;          // context window used, percent; CTX_UNKNOWN = none
+  uint8_t pm = AL_PERM_MODE_DEFAULT;  // permission mode (key 23)
+  uint8_t prs = AL_PR_STATE_NONE;     // the pull request's review state (key 25)
+  uint8_t rpCount = 0;                // suggested replies held in rp (key 18); 0 = none
+  StepOk ok = StepOk::Running;        // step n's outcome (key 16)
+  bool ntf = false;                   // notify when done armed (key 14)
+  int16_t exit = EXIT_NONE;           // a job's exit status (key 20); EXIT_NONE = none
+  uint16_t n = 0;                     // tool steps in the current turn (key 15)
+  uint32_t t0 = 0;                    // start (unix; key 7)
+  uint32_t snz = 0;                   // snoozed until (unix; key 13); 0 = not snoozed
+  uint32_t eta = 0;                   // a job's expected run time in s (key 19); 0 = unknown
+  uint32_t pr = 0;                    // the branch's open pull request (key 24); 0 = none
+  TurnFigures turn;                   // keys 30-34
   // The last steps, newest first, recorded on the device as tool calls arrive; stepAt is unix
   // seconds (0 = unknown).
   Step steps[MAX_STEPS] = {};
@@ -44,6 +85,10 @@ struct Session {
   char sum[81] = {};
   char q[121] = {};
   char hostName[17] = {};
+  char br[33] = {};               // branch (key 5)
+  char mdl[17] = {};              // the model's short name (key 22); "" = unknown
+  char rp[MAX_REPLIES][25] = {};  // suggested replies (key 18)
+  char qd[49] = {};               // the queued message's start (key 35); "" = none
   // The agent's last message (proto 0.18, keys 36-38): its id (0 = none), its length as cleaned
   // and its start (≤ 160 bytes; "" under privacy meta while ll still says one exists).
   uint32_t lm = 0;
@@ -85,6 +130,11 @@ struct Attention {
   uint8_t ruleScope = 0;
   bool hasRule = false;
   bool ruleWide = false;
+  uint8_t rv = 0;       // a review body to read (key 17): AL_REVIEW_KIND_*; 0 = none
+  uint32_t rl = 0;      // its length in bytes (key 18)
+  uint32_t addN = 0;    // lines the edit adds (key 20, with a diff)
+  uint32_t delN = 0;    // lines it removes (key 21)
+  char note[121] = {};  // the agent's own description of the call (key 19); "" = none
   char title[41] = {};
   char text[161] = {};
   char opts[MAX_OPTS][25] = {};

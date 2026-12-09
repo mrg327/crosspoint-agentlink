@@ -209,6 +209,18 @@ uint32_t Model::shownHash() const {
     h.add(s.lm);
     h.add(s.ll);
     h.add(s.lp);
+    // Folio's figures (proto 0.30 reader): not ctx, n, ok or t0, which change on every tool call.
+    h.add(s.br);
+    h.add(s.mdl);
+    h.add(s.qd);
+    const uint8_t marks[] = {s.pm,       s.prs,
+                             s.rpCount,  static_cast<uint8_t>(s.ntf ? 1 : 0),
+                             s.turn.has, static_cast<uint8_t>(s.turn.tp ? 1 : 0)};
+    h.add(marks, sizeof(marks));
+    for (uint8_t r = 0; r < s.rpCount && r < MAX_REPLIES; ++r) h.add(s.rp[r]);
+    const uint32_t figures[] = {s.pr,      s.snz,     s.eta,     static_cast<uint32_t>(static_cast<int32_t>(s.exit)),
+                                s.turn.fc, s.turn.la, s.turn.lr, s.turn.dur};
+    for (const uint32_t f : figures) h.add(f);
   }
   h.add(static_cast<uint32_t>(nAttentions));
   h.byte(overflow ? 1 : 0);
@@ -224,6 +236,11 @@ uint32_t Model::shownHash() const {
     h.add(a.title);
     h.add(a.text);
     h.add(a.rule);
+    h.byte(a.rv);
+    h.add(a.rl);
+    h.add(a.addN);
+    h.add(a.delN);
+    h.add(a.note);
     for (uint8_t o = 0; o < a.optCount && o < MAX_OPTS; ++o) h.add(a.opts[o]);
     for (uint8_t q = 0; q < a.questionCount && q < MAX_QUESTIONS; ++q) {
       const Question& qu = a.questions[q];

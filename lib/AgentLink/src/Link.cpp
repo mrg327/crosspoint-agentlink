@@ -21,9 +21,12 @@ constexpr uint8_t MT_FW_CHUNK = 25;
 constexpr uint8_t MT_FW_ACK = 26;
 // protocol/ext/power.cddl.
 constexpr uint8_t MT_POWER = 27;
+// protocol/ext/usage.cddl and graph.cddl.
+constexpr uint8_t MT_USAGE = 23;
+constexpr uint8_t MT_GRAPH = 28;
 
 // Presence bits for a session delta.
-enum : uint16_t {
+enum : uint32_t {
   P_AGENT = 1 << 0,
   P_STATE = 1 << 1,
   P_SUB = 1 << 2,
@@ -40,7 +43,23 @@ enum : uint16_t {
   P_LP = 1 << 13,
   P_SEEN = 1 << 14,
   P_HUSH = 1 << 15,
+  P_BR = 1 << 16,
+  P_T0 = 1 << 17,
+  P_SNZ = 1 << 18,
+  P_NTF = 1 << 19,
+  P_OK = 1 << 20,
+  P_RP = 1 << 21,
+  P_ETA = 1 << 22,
+  P_EXIT = 1 << 23,
+  P_MDL = 1 << 24,
+  P_PM = 1 << 25,
+  P_PR = 1 << 26,
+  P_PRS = 1 << 27,
+  P_QD = 1 << 28,
+  P_TURN = 1u << 29,  // any of keys 30-34: the turn's figures, replaced whole
 };
+
+uint8_t small8(const uint64_t v) { return static_cast<uint8_t>(v > 255 ? 255 : v); }
 
 void putLe16(uint8_t* p, const uint16_t v) {
   p[0] = static_cast<uint8_t>(v & 0xFF);
@@ -148,11 +167,17 @@ void Link::reset() {
   host[0] = '\0';
   minor = 0;
   welcomeKeys = false;
+  welcomeReplies = false;
   kbOpenKid = 0;
   kbSid = 0;
   kbCandsN = 0;
   kbLineText[0] = '\0';
   kbTilesN = 0;
+  use = Usage{};
+  ++usageVer;
+  grf = Graph{};
+  graphAsked = 0;
+  ++graphVer;
   if (fwHandler) fwHandler->fwLinked(false, now);
   changed();
 }
@@ -260,7 +285,8 @@ void Link::sendHello() {
   w.uint(3);
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
-  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (cfg.ota || cfg.power ? 1 : 0));
+  const size_t more = (cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0) + (cfg.graph ? 1 : 0) + (cfg.usage ? 1 : 0);
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0));
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -304,12 +330,15 @@ void Link::sendHello() {
     w.text("fw");
     w.uint(cfg.fwMinor);
   }
-  if (cfg.ota || cfg.power) {
-    // feats_more: ota (9) and power (10); the power extension is at the protocol minor.
+  if (more) {
+    // feats_more, ascending: ota (9), power (10), graph (12), usage (13); power, graph and usage are
+    // at the protocol minor.
     w.uint(10);
-    w.array((cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0));
+    w.array(more);
     if (cfg.ota) w.uint(AL_FEATURE_OTA);
     if (cfg.power) w.uint(AL_FEATURE_POWER);
+    if (cfg.graph) w.uint(AL_FEATURE_GRAPH);
+    if (cfg.usage) w.uint(AL_FEATURE_USAGE);
   }
   if (!w.ok()) return;
   uint32_t id;
@@ -473,6 +502,58 @@ uint32_t Link::fetchLastMessage(const uint32_t sid) {
   askLastMessage();
   changed();
   return detailCmdId;
+}
+
+uint32_t Link::fetchReview(const uint32_t rid) {
+  const Attention* a = mdl.attentionFor(rid);
+  // An older daemon does not know the op; a request without rv has no body to send.
+  if (!a || a->rv == 0 || minor < REVIEW_MINOR) return 0;
+  det = Detail{};
+  det.rid = rid;
+  det.rv = a->rv;
+  detailCmdId = sendCmd(AL_CMD_OP_REVIEW, a->sid, rid, 0, 0, 0, nullptr, 0);
+  if (!detailCmdId) det.failed = true;
+  changed();
+  return detailCmdId;
+}
+
+uint32_t Link::fetchGraph(const uint32_t sid) {
+  if (sid == 0 || !cfg.graph || minor < GRAPH_MINOR) return 0;
+  const uint32_t id = sendCmd(AL_CMD_OP_GRAPH, sid, 0, -1, 0, 0, nullptr, 0);
+  if (id) graphAsked = sid;
+  return id;
+}
+
+uint32_t Link::cancel(const uint32_t sid, const uint32_t holdMs) {
+  if (sid == 0 || holdMs < STOP_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_CANCEL, sid, 0, -1, holdMs, 0, nullptr, 0);
+}
+
+uint32_t Link::rerun(const uint32_t sid, const uint32_t holdMs) {
+  if (sid == 0 || holdMs < STOP_HOLD_MS) return 0;
+  return sendCmd(AL_CMD_OP_RERUN, sid, 0, -1, holdMs, 0, nullptr, 0);
+}
+
+uint32_t Link::snooze(const uint32_t sid, const uint32_t minutes) {
+  if (sid == 0) return 0;
+  return sendCmd(AL_CMD_OP_SNOOZE, sid, 0, minutes, 0, 0, nullptr, 0);
+}
+
+uint32_t Link::notifyDone(const uint32_t sid, const bool on) {
+  if (sid == 0) return 0;
+  return sendCmd(AL_CMD_OP_NOTIFY_DONE, sid, 0, on ? 1 : 0, 0, 0, nullptr, 0);
+}
+
+uint32_t Link::unqueue(const uint32_t sid) {
+  const Session* s = mdl.sessionFor(sid, false, 0);
+  if (!s || s->qd[0] == '\0') return 0;  // the daemon answers stale when nothing is queued
+  return sendCmd(AL_CMD_OP_UNQUEUE, sid, 0, -1, 0, 0, nullptr, 0);
+}
+
+uint32_t Link::typeReply(const uint32_t sid, const uint8_t index) {
+  const Session* s = mdl.sessionFor(sid, false, 0);
+  if (!s || index >= s->rpCount) return 0;
+  return sendCmd(AL_CMD_OP_TYPE, sid, 0, SESSION_REPLY_BASE + index, 0, 0, nullptr, 0);
 }
 
 void Link::askLastMessage() {
@@ -712,20 +793,16 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       break;
     case AL_MT_CFG: {
       CborReader b(body, bodyLen);
-      size_t fields;
-      if (!b.readMap(fields)) break;
-      for (size_t i = 0; i < fields; ++i) {
-        uint64_t k, v;
-        if (!b.readUint(k)) break;
-        if (k == 0 && b.readUint(v)) {
-          privacyLevel = static_cast<uint8_t>(v);
-          changed();
-        } else if (k != 0 && !b.skip()) {
-          break;
-        }
-      }
+      decodeCfg(b);
+      changed();
       break;
     }
+    case MT_USAGE:
+      decodeUsage(body, bodyLen);  // usageVersion(), not version()
+      break;
+    case MT_GRAPH:
+      decodeGraph(body, bodyLen);  // graphVersion(), not version()
+      break;
     case AL_MT_PING:
       sendPong(small(id));
       break;
@@ -850,12 +927,48 @@ void Link::decodeFwChunk(const uint8_t* body, const size_t len, const uint32_t i
   fwHandler->fwChunk(off, data, dataLen, id, now);
 }
 
+bool Link::decodeCfg(CborReader& r) {
+  size_t n;
+  if (!r.readMap(n)) return false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t k, v;
+    if (!r.readUint(k)) return false;
+    bool ok = true;
+    switch (k) {
+      case 0:
+        ok = r.readUint(v);
+        if (ok) privacyLevel = small8(v);
+        break;
+      case 1:
+        ok = r.readUint(v);
+        if (ok) alert = small8(v);
+        break;
+      case 2:
+        ok = readSmall(r, quietUnix);
+        break;
+      case 5:
+        ok = r.readUint(v);
+        if (ok) doneBuzzMode = small8(v);
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
 bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
   CborReader r(body, len);
   size_t n;
   if (!r.readMap(n)) return false;
   bool sawProto = false;
   bool keys = false;
+  bool replies = false;
+  // A new welcome starts from the defaults; its cfg says what differs.
+  alert = AL_ALERT_MODE_FULL;
+  quietUnix = 0;
+  doneBuzzMode = AL_DONE_BUZZ_ARMED;
   for (size_t i = 0; i < n; ++i) {
     uint64_t key;
     if (!r.readUint(key)) return false;
@@ -875,35 +988,39 @@ bool Link::decodeWelcome(const uint8_t* body, const size_t len) {
           if (!r.readUint(v)) return false;
           syncUnix = static_cast<uint32_t>(v);
           syncMs = now;
+        } else if (fk == 1) {
+          int64_t off;
+          if (!r.readInt(off)) return false;
+          tzOff = static_cast<int16_t>(off < -1440 ? -1440 : off > 1440 ? 1440 : off);
         } else if (!r.skip()) {
           return false;
         }
       }
-    } else if (key == 1 || key == 3) {
+    } else if (key == 1) {
       size_t fields;
       if (!r.readMap(fields)) return false;
       for (size_t f = 0; f < fields; ++f) {
         uint64_t fk;
         if (!r.readUint(fk)) return false;
-        bool ok;
-        if (key == 1 && fk == 1) {
-          ok = readTextInto(r, host, sizeof(host));
-        } else if (key == 3 && fk == 0) {
-          uint64_t v;
-          ok = r.readUint(v);
-          privacyLevel = static_cast<uint8_t>(v);
-        } else {
-          ok = r.skip();
-        }
-        if (!ok) return false;
+        if (!(fk == 1 ? readTextInto(r, host, sizeof(host)) : r.skip())) return false;
       }
+    } else if (key == 3) {
+      if (!decodeCfg(r)) return false;
+    } else if (key == 4) {
+      // replies: present = the daemon types into terminals (stop, typed replies). The texts are
+      // the daemon's; the device names a suggested reply by its session's rp instead.
+      if (!r.skip()) return false;
+      replies = true;
     } else if (key == 6) {
       if (!r.readBool(keys)) return false;
     } else if (!r.skip()) {
       return false;
     }
   }
-  if (sawProto) welcomeKeys = keys;
+  if (sawProto) {
+    welcomeKeys = keys;
+    welcomeReplies = replies;
+  }
   return sawProto;
 }
 
@@ -936,7 +1053,7 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
   size_t n;
   if (!r.readMap(n)) return false;
   Session in;
-  uint16_t present = 0;
+  uint32_t present = 0;
   bool hasSid = false;
   for (size_t i = 0; i < n; ++i) {
     uint64_t key, v;
@@ -1016,6 +1133,100 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
         ok = readTextInto(r, in.lp, sizeof(in.lp));
         present |= P_LP;
         break;
+      case 5:
+        ok = readTextInto(r, in.br, sizeof(in.br));
+        present |= P_BR;
+        break;
+      case 7:
+        ok = readSmall(r, in.t0);
+        present |= P_T0;
+        break;
+      case 13:
+        ok = readSmall(r, in.snz);
+        present |= P_SNZ;
+        break;
+      case 14:
+        ok = r.readBool(in.ntf);
+        present |= P_NTF;
+        break;
+      case 16: {
+        bool stepOk = false;
+        ok = r.readBool(stepOk);
+        in.ok = stepOk ? StepOk::Ok : StepOk::Failed;
+        present |= P_OK;
+        break;
+      }
+      case 18: {
+        size_t count;
+        ok = r.readArray(count);
+        for (size_t k = 0; ok && k < count; ++k) {
+          if (k < MAX_REPLIES) {
+            ok = readTextInto(r, in.rp[k], sizeof(in.rp[k]));
+            if (ok) in.rpCount = static_cast<uint8_t>(k + 1);
+          } else {
+            ok = r.skip();
+          }
+        }
+        present |= P_RP;
+        break;
+      }
+      case 19:
+        ok = readSmall(r, in.eta);
+        present |= P_ETA;
+        break;
+      case 20:
+        ok = r.readUint(v);
+        in.exit = static_cast<int16_t>(v > 255 ? 255 : v);
+        present |= P_EXIT;
+        break;
+      case 22:
+        ok = readTextInto(r, in.mdl, sizeof(in.mdl));
+        present |= P_MDL;
+        break;
+      case 23:
+        ok = r.readUint(v);
+        in.pm = small8(v);
+        present |= P_PM;
+        break;
+      case 24:
+        ok = readSmall(r, in.pr);
+        present |= P_PR;
+        break;
+      case 25:
+        ok = r.readUint(v);
+        in.prs = small8(v);
+        present |= P_PRS;
+        break;
+      case 30:
+        ok = r.readUint(v);
+        in.turn.fc = static_cast<uint16_t>(v > 0xFFFF ? 0xFFFF : v);
+        in.turn.has |= TURN_FC;
+        present |= P_TURN;
+        break;
+      case 31:
+        ok = readSmall(r, in.turn.la);
+        in.turn.has |= TURN_LA;
+        present |= P_TURN;
+        break;
+      case 32:
+        ok = readSmall(r, in.turn.lr);
+        in.turn.has |= TURN_LR;
+        present |= P_TURN;
+        break;
+      case 33:
+        ok = r.readBool(in.turn.tp);
+        in.turn.has |= TURN_TP;
+        present |= P_TURN;
+        break;
+      case 34:
+        ok = readSmall(r, in.turn.dur);
+        in.turn.has |= TURN_DUR;
+        present |= P_TURN;
+        break;
+      case 35:
+        ok = readTextInto(r, in.qd, sizeof(in.qd));
+        present |= P_QD;
+        break;
       default:
         ok = r.skip();
     }
@@ -1032,8 +1243,8 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
   Session* slot = mdl.sessionFor(in.sid, true, sessionRank(in));
   if (!slot) return false;
   // A new tool call (the step count moved, or another tool) goes to the front of the history.
-  const bool newStep =
-      (present & P_TOOL) && in.tool[0] && (((present & P_N) && in.n != slot->n) || strcmp(in.tool, slot->tool) != 0);
+  const bool nMoved = (present & P_N) && in.n != slot->n;
+  const bool newStep = (present & P_TOOL) && in.tool[0] && (nMoved || strcmp(in.tool, slot->tool) != 0);
   if (full) {
     Step steps[MAX_STEPS];
     uint32_t stepAt[MAX_STEPS];
@@ -1061,6 +1272,30 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (present & P_LL) slot->ll = in.ll;
     if (present & P_LP) memcpy(slot->lp, in.lp, sizeof(in.lp));
     if (present & P_SEEN) slot->seen = in.seen;
+    if (present & P_BR) memcpy(slot->br, in.br, sizeof(in.br));
+    if (present & P_T0) slot->t0 = in.t0;
+    if (present & P_SNZ) slot->snz = in.snz;
+    if (present & P_NTF) slot->ntf = in.ntf;
+    if (present & P_RP) {
+      memcpy(slot->rp, in.rp, sizeof(in.rp));
+      slot->rpCount = in.rpCount;
+    }
+    if (present & P_ETA) slot->eta = in.eta;
+    if (present & P_EXIT) slot->exit = in.exit;
+    if (present & P_MDL) memcpy(slot->mdl, in.mdl, sizeof(in.mdl));
+    if (present & P_PM) slot->pm = in.pm;
+    if (present & P_PR) slot->pr = in.pr;
+    if (present & P_PRS) slot->prs = in.prs;
+    if (present & P_QD) memcpy(slot->qd, in.qd, sizeof(in.qd));
+    // A step's outcome is absent while it runs: a new step without one is running.
+    if (present & P_OK) {
+      slot->ok = in.ok;
+    } else if (newStep || nMoved) {
+      slot->ok = StepOk::Running;
+    }
+    // The turn's figures: a state change clears them, a delta carrying any of them replaces all five.
+    if ((present & P_STATE) && in.state != wasState) slot->turn = TurnFigures{};
+    if (present & P_TURN) slot->turn = in.turn;
   }
   // hush is never stored by the daemon: it holds here only for the finish it came with.
   slot->finished = 0;
@@ -1202,10 +1437,30 @@ bool Link::decodeAttention(const uint8_t* body, const size_t len) {
         }
         break;
       }
+      case 17:
+        ok = r.readUint(v);
+        a->rv = small8(v);
+        break;
+      case 18:
+        ok = readSmall(r, a->rl);
+        break;
+      case 19:
+        ok = readTextInto(r, a->note, sizeof(a->note));
+        break;
+      case 20:
+        ok = readSmall(r, a->addN);
+        break;
+      case 21:
+        ok = readSmall(r, a->delN);
+        break;
       default:
         ok = r.skip();
     }
   }
+  // A review kind this device does not know costs the review, not the request.
+  if (a->rv != AL_REVIEW_KIND_DIFF && a->rv != AL_REVIEW_KIND_PLAN) a->rv = 0;
+  if (a->rv != AL_REVIEW_KIND_DIFF) a->addN = a->delN = 0;
+  if (a->rv == 0) a->rl = 0;
   // A rule this device could not keep whole would hash wrong: offer it only when intact.
   if (a->hasRule && (a->ruleScope > AL_RULE_SCOPE_PROJECT || strlen(a->rule) >= sizeof(a->rule) - 1)) {
     a->hasRule = false;
@@ -1221,7 +1476,7 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
   CborReader r(body, len);
   size_t n;
   if (!r.readMap(n)) return false;
-  uint32_t rid = 0, sid = 0, lm = 0, off = 0, total = 0;
+  uint32_t rid = 0, sid = 0, lm = 0, off = 0, total = 0, rv = 0;
   const char* text = nullptr;
   size_t textLen = 0;
   for (size_t i = 0; i < n; ++i) {
@@ -1247,12 +1502,17 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
       case 5:
         ok = readSmall(r, lm);
         break;
+      case 6:
+        ok = readSmall(r, rv);
+        break;
       default:
         ok = r.skip();
     }
     if (!ok) return false;
   }
   if (!text || det.done || det.failed) return false;
+  // A review body's chunks carry rv, a text's do not: never mix the two in one buffer.
+  if ((rv != 0) != (det.rv != 0)) return false;
   const bool lastMessage = rid == 0 && lm != 0 && det.isLastMessage(sid, lm);
   if (!lastMessage && (rid == 0 || rid != det.rid)) return false;
   if (lastMessage && total) det.total = total;
@@ -1276,6 +1536,108 @@ bool Link::decodeDetail(const uint8_t* body, const size_t len) {
   det.len += static_cast<uint32_t>(textLen);
   det.text[det.len] = '\0';
   if (det.total && det.len >= det.total) det.done = true;
+  return true;
+}
+
+bool Link::decodeUsage(const uint8_t* body, const size_t len) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  Usage u;  // a full replacement: what is absent is unknown
+  bool sawAt = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t k, v;
+    if (!r.readUint(k)) return false;
+    bool ok = true;
+    switch (k) {
+      case 0:
+        ok = readSmall(r, u.at);
+        sawAt = ok;
+        break;
+      case 1:
+      case 4:
+        ok = r.readUint(v);
+        (k == 1 ? u.h5 : u.wk) = static_cast<uint8_t>(v > 100 ? 100 : v);
+        u.has |= k == 1 ? USAGE_H5 : USAGE_WK;
+        break;
+      case 2:
+        ok = readSmall(r, u.h5r);
+        u.has |= USAGE_H5R;
+        break;
+      case 3:
+        ok = readSmall(r, u.h5o);
+        u.has |= USAGE_H5O;
+        break;
+      case 5:
+        ok = readSmall(r, u.wkr);
+        u.has |= USAGE_WKR;
+        break;
+      case 6:
+        ok = readSmall(r, u.wko);
+        u.has |= USAGE_WKO;
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (!sawAt) return false;
+  u.rxMs = now;
+  use = u;
+  ++usageVer;
+  return true;
+}
+
+bool Link::decodeGraph(const uint8_t* body, const size_t len) {
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  Graph g;
+  bool sawNodes = false;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t k, v;
+    if (!r.readUint(k)) return false;
+    bool ok = true;
+    switch (k) {
+      case 0:
+        ok = readSmall(r, g.sid);
+        break;
+      case 1:
+      case 2: {
+        size_t count;
+        ok = r.readArray(count);
+        const size_t cap = k == 1 ? GRAPH_MAX_NODES : GRAPH_MAX_LANES;
+        for (size_t e = 0; ok && e < count; ++e) {
+          ok = r.readUint(v);
+          if (!ok || e >= cap) continue;
+          if (k == 1) {
+            g.nodes[e] = static_cast<uint16_t>(v & 0x07FF);
+            g.count = static_cast<uint8_t>(e + 1);
+          } else {
+            g.la[e] = small8(v);
+            g.lanes = static_cast<uint8_t>(e + 1);
+          }
+        }
+        if (k == 1) sawNodes = ok;
+        break;
+      }
+      case 3:
+        ok = readSmall(r, g.drop);
+        break;
+      case 4:
+        ok = readSmall(r, g.gen);
+        g.hasGen = ok;
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  // Only the session last asked for; the same generation again changes nothing.
+  if (!sawNodes || g.sid == 0 || g.sid != graphAsked) return false;
+  if (grf.sid == g.sid && g.hasGen && grf.hasGen && grf.gen == g.gen) return false;
+  grf = g;
+  ++graphVer;
   return true;
 }
 

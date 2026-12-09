@@ -11,8 +11,10 @@
 // the session model and the device's commands. Single-threaded: call everything from one task.
 namespace agentlink {
 
+class CborReader;
+
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 29;
+constexpr uint32_t PROTO_MINOR = 30;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -64,6 +66,15 @@ constexpr size_t KB_TILE_ID_MAX = 12;  // kb_tile.g: the glyph id, also the word
 // result (re = its id).
 constexpr uint32_t POWER_MINOR = 19;
 constexpr uint32_t POWER_SPAN_MINOR = 29;
+// The agent graph (ext/graph.cddl, cmd graph): a daemon of proto >= 0.22.
+constexpr uint32_t GRAPH_MINOR = 22;
+// Review bodies (core REVIEW.md, cmd review, attention keys 17-21): a daemon of proto >= 0.30.
+constexpr uint32_t REVIEW_MINOR = 30;
+// cmd type: an arg from this value up names the session's own suggested reply (session.rp); below
+// it, the welcome's replies (core device.rs SESSION_REPLY_BASE).
+constexpr uint32_t SESSION_REPLY_BASE = 100;
+// The daemon refuses a stop (cmd cancel) or a rerun with a shorter hold (MIN_APPROVE_HOLD_MS).
+constexpr uint32_t STOP_HOLD_MS = 1000;
 
 // What kb_del erases.
 enum class KbDel : uint8_t { Char, Word };
@@ -109,7 +120,47 @@ struct LinkConfig {
   uint8_t fwMinor = 15;
   // Power reports (feature_power, ext/power.cddl): claimed in feats_more.
   bool power = false;
+  // The agent graph (feature_graph, ext/graph.cddl) and plan usage (feature_usage, ext/usage.cddl):
+  // claimed in feats_more; each extension at the protocol minor.
+  bool graph = false;
+  bool usage = false;
 };
+
+// Plan usage (ext/usage.cddl, type 23): a full replacement; a window absent from the last message is
+// unknown, never zero.
+enum : uint8_t {
+  USAGE_H5 = 1 << 0,
+  USAGE_H5R = 1 << 1,
+  USAGE_H5O = 1 << 2,
+  USAGE_WK = 1 << 3,
+  USAGE_WKR = 1 << 4,
+  USAGE_WKO = 1 << 5
+};
+struct Usage {
+  uint32_t rxMs = 0;                            // the device clock when it came; 0 with at = 0: none came
+  uint32_t at = 0;                              // when the daemon read the figures (unix); 0 = no usage yet
+  uint8_t has = 0;                              // USAGE_* bits
+  uint8_t h5 = 0;                               // 5-hour window used, percent
+  uint8_t wk = 0;                               // weekly window used, percent
+  uint32_t h5r = 0, h5o = 0, wkr = 0, wko = 0;  // resets at / runs out at (unix)
+};
+
+// One session's agent graph (ext/graph.cddl, type 28): kept for the session last asked for.
+struct Graph {
+  uint32_t sid = 0;   // 0 = none yet
+  uint32_t drop = 0;  // older calls of the turn not in nodes
+  uint32_t gen = 0;
+  uint8_t count = 0;  // nodes held
+  uint8_t lanes = 0;  // la entries held
+  bool hasGen = false;
+  uint16_t nodes[GRAPH_MAX_NODES] = {};  // oldest first; bits 0-3 kind, 4-5 state, 6-8 lane, 9 fork, 10 merge
+  uint8_t la[GRAPH_MAX_LANES] = {};      // per lane, the sub-agent's kind
+};
+inline uint8_t graphKind(const uint16_t node) { return node & 0x0F; }
+inline uint8_t graphState(const uint16_t node) { return (node >> 4) & 0x03; }
+inline uint8_t graphLane(const uint16_t node) { return (node >> 6) & 0x07; }
+inline bool graphFork(const uint16_t node) { return (node >> 9) & 1; }
+inline bool graphMerge(const uint16_t node) { return (node >> 10) & 1; }
 
 // One power message (ext/power.cddl). Keys 0-14 go to a daemon of proto >= 0.19, the span keys from
 // `hi` on only to one of >= 0.29.
@@ -135,9 +186,11 @@ struct CmdOutcome {
 };
 
 // One full text fetched with cmd detail: an open request's (rid), or a session's last message
-// (sid and lm, proto 0.18). One at a time: a new fetch replaces the old one.
+// (sid and lm, proto 0.18); or a request's review body fetched with cmd review (rid and rv, proto
+// 0.30). One at a time: a new fetch replaces the old one.
 struct Detail {
   uint32_t rid = 0;  // the request; 0 = none, or a last message
+  uint8_t rv = 0;    // a review body: its kind (AL_REVIEW_KIND_*); 0 = the request's text or a message
   uint32_t sid = 0;  // a last message: its session; 0 = none
   uint32_t lm = 0;   // a last message: its id
   uint32_t total = 0;
@@ -150,6 +203,7 @@ struct Detail {
   char text[DETAIL_MAX + 1] = {};
 
   bool isLastMessage(const uint32_t s, const uint32_t m) const { return rid == 0 && sid == s && lm == m && s != 0; }
+  bool isReview(const uint32_t r) const { return rv != 0 && rid == r && r != 0; }
 };
 
 // A key of the keyboard as the device draws it: top-left rectangle in display px.
@@ -204,6 +258,20 @@ class Link {
   const char* hostName() const { return host; }
   uint32_t peerMinor() const { return minor; }
   uint8_t privacy() const { return privacyLevel; }
+  // From the welcome: whether the daemon types into terminals (replies present: stop and typed
+  // replies work), its time zone offset in minutes, and from its cfg (welcome and cfg messages):
+  // the alert mode, quiet until (unix, 0 = none) and which finishes buzz (AL_DONE_BUZZ_*).
+  bool repliesOffered() const { return welcomeReplies; }
+  int16_t tzOffsetMin() const { return tzOff; }
+  uint8_t alertMode() const { return alert; }
+  uint32_t quietUntil() const { return quietUnix; }
+  uint8_t doneBuzz() const { return doneBuzzMode; }
+  // Plan usage and the graph: kept with their own counters, which move on each one that came (a
+  // graph only when it changed); version() does not move for them.
+  const Usage& usage() const { return use; }
+  uint32_t usageVersion() const { return usageVer; }
+  const Graph& graph() const { return grf; }
+  uint32_t graphVersion() const { return graphVer; }
   uint32_t lastRxMs() const { return lastRx; }
   // The daemon's clock (unix seconds) from the welcome's time sync, run forward on the device
   // clock; 0 before a welcome.
@@ -216,8 +284,8 @@ class Link {
     atMs = syncMs;
     return true;
   }
-  // Bumped when something the screens show may have changed; not by session tool, tst, sub or ctx
-  // alone, nor by a request re-sent unchanged.
+  // Bumped when something the screens show may have changed; not by session tool, tst, sub, ctx, n,
+  // ok or t0 alone, nor by a request re-sent unchanged, nor by usage or a graph (their own counters).
   uint32_t version() const { return ver; }
   uint32_t badFrames() const { return bad; }
   // Welcomes received: a screen that opened something on the daemon (the keyboard) re-opens it
@@ -240,6 +308,25 @@ class Link {
   // without a rid. Chunks of another session or message are dropped; a missing chunk is asked for
   // again; a new lm mid-fetch restarts it (lm 0: fails as stale). 0 when not sent.
   uint32_t fetchLastMessage(uint32_t sid);
+  // Starts fetching request `rid`'s review body into detail() (cmd review from byte 0): only a
+  // request with rv, to a daemon of proto >= 0.30. Chunks carry rv; a chunk without it is not
+  // taken for a review, nor one with it for a text.
+  uint32_t fetchReview(uint32_t rid);
+  // Asks for session `sid`'s agent graph (cmd graph); the answer replaces graph(). Only to a daemon
+  // of proto >= 0.22, and only when this device claims the graph.
+  uint32_t fetchGraph(uint32_t sid);
+
+  // Session commands (Folio). Stop the running turn and run a finished job again take a hold of at
+  // least STOP_HOLD_MS.
+  uint32_t cancel(uint32_t sid, uint32_t holdMs);
+  uint32_t rerun(uint32_t sid, uint32_t holdMs);
+  uint32_t snooze(uint32_t sid, uint32_t minutes);
+  uint32_t notifyDone(uint32_t sid, bool on);
+  // Drops the session's queued message; 0 when the model holds none for it.
+  uint32_t unqueue(uint32_t sid);
+  // Types the session's suggested reply `index` (session.rp) and Enter: cmd type with arg
+  // SESSION_REPLY_BASE + index. 0 for an index past the replies held.
+  uint32_t typeReply(uint32_t sid, uint8_t index);
 
   // The keyboard (proto 0.7, feature_keys). Offered when the welcome said keys.
   bool keysOffered() const { return welcomeKeys; }
@@ -303,6 +390,10 @@ class Link {
   void changed() { ++ver; }
 
   bool decodeWelcome(const uint8_t* body, size_t len);
+  // device_cfg (welcome key 3 and the cfg message): keys present replace, absent ones stay.
+  bool decodeCfg(CborReader& r);
+  bool decodeUsage(const uint8_t* body, size_t len);
+  bool decodeGraph(const uint8_t* body, size_t len);
   bool decodeSnapshot(const uint8_t* body, size_t len);
   bool decodeSession(const uint8_t* body, size_t len, bool full);
   bool decodeAttention(const uint8_t* body, size_t len);
@@ -323,6 +414,16 @@ class Link {
   CmdOutcome outcome;
   uint32_t detailCmdId = 0;
   bool welcomeKeys = false;
+  bool welcomeReplies = false;
+  uint8_t alert = AL_ALERT_MODE_FULL;
+  uint8_t doneBuzzMode = AL_DONE_BUZZ_ARMED;
+  int16_t tzOff = 0;
+  uint32_t quietUnix = 0;
+  Usage use;
+  uint32_t usageVer = 0;
+  Graph grf;
+  uint32_t graphAsked = 0;  // the session whose graph was asked for last
+  uint32_t graphVer = 0;
   uint32_t kbOpenKid = 0;
   uint32_t kbSid = 0;
   uint32_t kbCandsN = 0;
