@@ -26,7 +26,7 @@ Serial console: `CMD:TAP fx fy`, `CMD:SWIPE ms x1 y1 x2 y2`, `CMD:SCREENSHOT`, `
 Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 
 - [ ] Book still opens, turns pages, sleeps and wakes as before.
-- [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0 fun 2 home 1`. `agentlink trace` shows `proto [0,30]`.
+- [ ] `CMD:ALINK STATUS`: `linked 1`, ends `pips 1 glow 1 desk 0 fun 2 home 1`. `agentlink trace` shows `proto [0,31]`.
 - [ ] Home: agents card, book, dock; book tap `0.5 0.714` opens the book; 10 min idle with agents working: no `ALINK ui home` line; a request: one paint within 3 s. `CMD:ALINK HOME 0` gives the classic Home. (H11)
 - [ ] Deck: Home's agents card `0.5 0.169` (classic Home: Agents), **one fast refresh**. 5 min of agent work, nothing urgent: no repaint. (H4)
 - [ ] A request: hero frames it within 3 s, one paint. Answer on PC: one more paint. (H4)
@@ -36,14 +36,15 @@ Watch `ALINK ui <screen> draw=<ms> mode=fast|half`: one line per paint.
 - [ ] Now tab `0.743 0.116`: bell, snooze, stop (hold), queued-message cross each act in one paint. (H7)
 - [ ] Trail tab: calls map matches the session. (H7)
 - [ ] Dock `0.5 0.956` opens Gauges; numbers match Claude Code's usage. With no usage yet the dock shows empty tracks and a plug, and a tap does nothing (set-up step below). (H4, H10)
-- [ ] Legend mark `0.835 0.046`; last page toggles pips `0.5 0.616` and glow `0.5 0.706`. (H1, H8)
+- [ ] Legend mark `0.835 0.046`; last page toggles pips `0.5 0.121` and glow `0.5 0.201`. (H1, H8)
 - [ ] In a book: request banner after 2 s, light pulses and goes back to your brightness; swipe it away, pip stays; corner `0.92 0.05` opens it. (H8)
 - [ ] Light off mid-pulse, then sleep: light comes back at your level, not the pulse's. (H8 step 4)
 - [ ] Desk pin `0.72 0.046` on USB: fills, stays awake; off the cable it sleeps as before. (H8)
-- [ ] After a few finished turns, sleep from Home or the Deck: the Colophon, with no more flashes than the usual sleep screen; wake: no ghost. From a book: the book's own sleep screen. Legend row `0.5 0.796` or `CMD:ALINK FUN 0|1|2` switches it. (H9)
+- [ ] After a few finished turns, sleep from Home or the Deck: the Colophon, with no more flashes than the usual sleep screen; wake: no ghost. From a book: the book's own sleep screen. Legend row `0.5 0.281` or `CMD:ALINK FUN 0|1|2` switches it. (H9)
 - [ ] Unplug USB with BLE paired: link moves to BLE. `agentlink power` still lists spans.
 - [ ] No ghosting after an hour of use; count full refreshes in the log.
 - [ ] The audit fixes: NOTES.md H10. Home in full: H11.
+- [ ] User-test fixes (NOTES H12, 0.31 daemon): hold words on the first early release; countdown `1m` then 15 s steps; Open on PC shows the PC 2 s; expired and failed cards; form summary and back; book text below the pips' band. (H12)
 
 ## 3. Not done, or risky
 
@@ -76,6 +77,7 @@ Final, clean build of `exp/overhaul`:
 | With the fun (FUN.md), on top of the rows above | `pio run`: RAM 117 940 B (+144), flash 5 567 738 B (85.0%, +11 504); `firmware.bin` 5 573 120 B, 980 480 B free. `pio check`: no defects. `build/aui` 127 / 127, `build/al` 144 / 144, `test/` 1478 / 1478. clang-format 21 clean |
 | With the audit fixes (AUDIT.md, NOTES H10) | `pio run`: RAM 117 964 B (36.0%), flash 5 573 094 B (85.0%); `firmware.bin` 5 578 464 B, 975 136 B free. `pio check`: no defects. `build/aui` 135 / 135, `build/al` 148 / 148, `test/` 1490 / 1490. clang-format 21 clean |
 | With Home (HOME.md, NOTES H11) | `pio run`: RAM 117 964 B (36.0%, +0), flash 5 585 354 B (85.2%, +12 260); `firmware.bin` 5 590 736 B, 962 864 B (14.7%) free. `pio check`: no defects. `build/aui` 150 / 150, `build/al` 148 / 148, `test/` 1505 / 1505. clang-format 21 clean |
+| With the user-test fixes (NOTES H12) | `pio run`: RAM 118 044 B (36.0%, +80), flash 5 591 942 B (85.3%, +6 588); `firmware.bin` 5 597 312 B, 956 288 B (14.6%) free. `build/aui` 160 / 160, `build/al` 150 / 150. clang-format 21 clean |
 | Core `scripts/check --changed` | every area passes but `commits` (old `12f4a36`) |
 | Core `scripts/check daemon protocol` | PASS (cargo tests, device / USB / OTA e2e) |
 | Core `lint_rust.py` | 574 findings, baseline 574 |

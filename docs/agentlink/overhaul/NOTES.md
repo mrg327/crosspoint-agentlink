@@ -674,7 +674,7 @@ needs you rid <rid>` when they change (no refresh: the next page turn draws them
 changed (now …)` when you interrupt one. `CMD:ALINK STATUS` ends with `pips <n> glow <n> desk <n>`.
 Taps (fractions of the screen): the banner `CMD:TAP 0.5 0.056`; the pips' corner `CMD:TAP 0.92
 0.05`; a banner swipe `CMD:SWIPE 250 0.25 0.06 0.75 0.06`; the Legend's last page, marks row `CMD:TAP
-0.5 0.616`, glow row `CMD:TAP 0.5 0.706`; the Deck's pin `CMD:TAP 0.72 0.046`.
+0.5 0.121`, glow row `CMD:TAP 0.5 0.201`; the Deck's pin `CMD:TAP 0.72 0.046`.
 
 1. **The done banner in the new look.** [MVP.md, "Hardware test: the done banner"](../MVP.md#hardware-test-the-done-banner),
    all ten steps, rewritten there for Folio: a 2 px card with the done glyph, the project and the
@@ -741,8 +741,8 @@ may add a refresh**; count the `ALINK ui` lines and the sleep path's paints.
 
 1. **The switch.** `CMD:ALINK STATUS` ends `fun 2`. Legend, last page: a third row, Blot's mark and
    "Blot", three values (cross, Blot, Blot with the dial), the third inverted. Tap the row
-   (`CMD:TAP 0.5 0.796`): `ALINK fun 0`, the cross inverted, **one fast refresh**; twice more:
-   `fun 1`, `fun 2`. The rows above still work (`0.5 0.616`, `0.5 0.706`). `CMD:ALINK FUN 3`
+   (`CMD:TAP 0.5 0.281`): `ALINK fun 0`, the cross inverted, **one fast refresh**; twice more:
+   `fun 1`, `fun 2`. The rows above still work (`0.5 0.121`, `0.5 0.201`). `CMD:ALINK FUN 3`
    answers `ALINK_ERR`.
 2. **Blot on the quiet Deck.** Linked, no agent sessions (close them, or link to a PC with none):
    Home > Agents shows Blot asleep in the middle, the rail and the dock as before, **one fast
@@ -900,14 +900,58 @@ Folio's Home ([HOME.md](HOME.md)): the agents' card above the book's, a dock of 
 12. **Panel.** No area of Home is solid black wider than a frame line. After an hour on Home with
     requests coming and going: no ghosting; half refreshes arrive every few fast ones.
 13. **Back to classic.** `CMD:ALINK HOME 0`: the classic Home shows at once, with its Agents line.
-    `HOME 1`: Folio's again. The same from the Legend's last page, fourth row `0.5 0.851`; the
-    three rows above still answer at `0.616`, `0.706`, `0.796`. The choice survives a reboot.
+    `HOME 1`: Folio's again. The same from the Legend's last page, fourth row `0.5 0.361`; the
+    three rows above still answer at `0.121`, `0.201`, `0.281`. The choice survives a reboot.
 14. **Keys** (a board with front keys, if one is at hand): left and right move an outline along the
     dock, one paint each; confirm opens the mark; with none chosen, confirm opens the waiting
     request, else the book.
 
 Without a device: `ctest --test-dir build/aui -R Home` (geometry, tap sizes, the fold, the link
 states, the hits, the urgent set and the gate each have a test).
+
+### H12. User-test fixes
+
+The blind user test's findings (the bench's two fixes included: its branch was not pushed, so they
+were redone here). Needs a 0.31 daemon (core `3d7a4d4`) for steps 4 and 5; an older one works
+without the error text. Watch `ALINK focus repaint` and `ALINK ui` lines.
+
+1. **Hold, at once.** In Focus tap Allow (or Stop on Now) and let go at once: nothing is sent; on
+   the **first** release the hold mark inverts and "Hold to confirm" shows over the bar (Request: in
+   the context row; Review: in the page dots' row). One paint. Hold properly: it sends as before.
+2. **Countdown.** Leave a request open in Focus with 3 min left: the timer reads `3m`, `2m`, `1m`,
+   then `45s`, `30s`, `15s`: one paint per step, none between (count the `focus repaint` lines:
+   at most one a minute, then one per 15 s). The hourglass now means time left only: turn
+   durations show a clock.
+3. **Open on PC.** On a request tap the monitor: within a moment the PC with a check and "Answer on
+   PC" fill the screen for 2 s (a tap skips it), then the next request or back where you came from.
+   The Deck's spine and hero, and the agent's Now leaf, mark the agent as waiting on the PC
+   (monitor, "Answer on PC").
+4. **Expired.** Let a request run out on the reader: the card keeps "!", the Now leaf shows the PC
+   card with a struck hourglass, and the rail shows the struck hourglass where the time was. The
+   Deck's spine shows the same marks.
+5. **A failed turn.** Make a turn fail (an API error, or `/exit` mid-tool with Copilot): the banner
+   in a book shows the error's start where the figures were (no flask), a tap opens Focus on the
+   agent: the cross and the error's text in a card under the meta line. Idle afterwards still shows
+   the failed mark; the next prompt clears it. Review of that agent with no message shows the error.
+6. **The form.** AskUserQuestion with three questions: a pick shows checked for about 0.7 s, then
+   the next question. Swipe right or Back: the question before, picks kept. After the last, a
+   summary (each header and its pick) with Send. Leave with Back on the first question and reopen
+   from the banner: the picks and the page are still there. Side tabs never cover an option row.
+7. **The book's band.** With marks on (Legend), a book's text starts below a 52 px band; the pips
+   and the banner sit in it and never cover a line. A page turn with the banner up draws both in one
+   pass. Swipe up on a done or failed banner: it goes (a request's banner does not).
+8. **Words under marks.** The Now bar reads Type, On PC, Stop, Notify, Snooze under its marks. Tap
+   the bell: a heavier frame, the filled bell, "Notify on". Tap the moon: a heavier frame and
+   "Snoozed". Each one paint.
+9. **Trail.** Tap a call: a ring round it, and the footer shows its kind, how it went (working,
+   done, failed), its sub-agent and a monitor (its detail is on the PC). Tap it again: the counts.
+10. **The Legend.** A grid mark on Folio's Home rail (`0.835 0.046`) opens it. It now also explains
+    expired, the hold, the dock's `5h` and `wk` bars and the pace tick. The settings have a page of
+    their own: rows at `0.5 0.121`, `0.201`, `0.281`, `0.361`. Classic Home's Agents line has a mark.
+11. **Deck hero.** A request or a new agent: the hero's first content after it showed empty
+    repaints once (within 3 s), not at the next unrelated paint.
+
+Without a device: `ctest --test-dir build/aui -R "UserTest|Countdown|Format"`.
 
 ## 7. If something looks wrong
 
