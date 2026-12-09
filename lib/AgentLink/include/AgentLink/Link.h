@@ -14,7 +14,7 @@ namespace agentlink {
 class CborReader;
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 30;
+constexpr uint32_t PROTO_MINOR = 31;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.

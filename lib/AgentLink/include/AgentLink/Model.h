@@ -103,7 +103,20 @@ struct Session {
   // terminal). Both are kept while the session stays in done / error and reset when it leaves.
   uint32_t finished = 0;
   bool hush = false;
+  // The error that ended the turn (proto 0.31, key 39): kept through the ack's idle until the next
+  // prompt clears it; "" = none ("…" under privacy meta).
+  char er[121] = {};
+  // Device-side. `failedTurn`: this link saw the turn end in error (state error, or `er`), kept until a
+  // new turn starts (state work or start), so an acknowledged failure still shows. `pcWhy`: the last
+  // request of this session left the device because it expired (AL_CLEAR_WHY_EXPIRED) or was handed
+  // to the PC (AL_CLEAR_WHY_HANDED_BACK); 0 otherwise. Kept while the session stays in input.
+  bool failedTurn = false;
+  uint8_t pcWhy = 0;
 };
+
+// The session waits on its terminal with nothing to answer here: in input, no request of it held
+// (handed back, expired, or never held). The owner answers on the PC.
+inline bool waitsOnPc(const Session& s, const bool hasRequest) { return s.state == AL_SESS_STATE_INPUT && !hasRequest; }
 
 inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE || state == AL_SESS_STATE_ERROR; }
 

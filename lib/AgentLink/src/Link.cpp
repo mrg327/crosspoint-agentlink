@@ -57,6 +57,7 @@ enum : uint32_t {
   P_PRS = 1 << 27,
   P_QD = 1 << 28,
   P_TURN = 1u << 29,  // any of keys 30-34: the turn's figures, replaced whole
+  P_ER = 1u << 30,
 };
 
 uint8_t small8(const uint64_t v) { return static_cast<uint8_t>(v > 255 ? 255 : v); }
@@ -761,17 +762,26 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       CborReader b(body, bodyLen);
       size_t fields;
       uint32_t rid = 0;
+      uint64_t why = AL_CLEAR_WHY_ANSWERED_PC;
       if (!b.readMap(fields)) break;
       for (size_t i = 0; i < fields; ++i) {
         uint64_t k;
         if (!b.readUint(k)) break;
         if (k == 0) {
           readSmall(b, rid);
+        } else if (k == 1) {
+          if (!b.readUint(why)) break;
         } else if (!b.skip()) {
           break;
         }
       }
       if (!rid) break;
+      // Expired, or handed to the PC: the terminal asks now. The session remembers why while it waits.
+      if (const Attention* a = mdl.attentionFor(rid)) {
+        if (Session* s = mdl.sessionFor(a->sid, false, 0)) {
+          s->pcWhy = why == AL_CLEAR_WHY_EXPIRED || why == AL_CLEAR_WHY_HANDED_BACK ? static_cast<uint8_t>(why) : 0;
+        }
+      }
       mdl.clearAttention(rid);
       if (det.rid == rid) det = Detail{};
       // A request that did not fit is still open on the PC: a re-handshake re-sends it.
@@ -1133,6 +1143,10 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
         ok = readTextInto(r, in.lp, sizeof(in.lp));
         present |= P_LP;
         break;
+      case 39:
+        ok = readTextInto(r, in.er, sizeof(in.er));
+        present |= P_ER;
+        break;
       case 5:
         ok = readTextInto(r, in.br, sizeof(in.br));
         present |= P_BR;
@@ -1251,10 +1265,14 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     memcpy(steps, slot->steps, sizeof(steps));
     memcpy(stepAt, slot->stepAt, sizeof(stepAt));
     const bool same = slot->sid == in.sid;
+    const bool failedTurn = same && slot->failedTurn;
+    const uint8_t pcWhy = same ? slot->pcWhy : 0;
     *slot = in;
     if (same) {
       memcpy(slot->steps, steps, sizeof(steps));
       memcpy(slot->stepAt, stepAt, sizeof(stepAt));
+      slot->failedTurn = failedTurn;
+      slot->pcWhy = pcWhy;
     }
   } else {
     if (present & P_AGENT) slot->agent = in.agent;
@@ -1287,6 +1305,7 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if (present & P_PR) slot->pr = in.pr;
     if (present & P_PRS) slot->prs = in.prs;
     if (present & P_QD) memcpy(slot->qd, in.qd, sizeof(in.qd));
+    if (present & P_ER) memcpy(slot->er, in.er, sizeof(in.er));
     // A step's outcome is absent while it runs: a new step without one is running.
     if (present & P_OK) {
       slot->ok = in.ok;
@@ -1297,6 +1316,11 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     if ((present & P_STATE) && in.state != wasState) slot->turn = TurnFigures{};
     if (present & P_TURN) slot->turn = in.turn;
   }
+  // The last turn failed: shown until a new one starts. A request handed to the PC or expired is
+  // remembered while the session still waits on its terminal.
+  if (slot->state == AL_SESS_STATE_ERROR || slot->er[0]) slot->failedTurn = true;
+  if (slot->state == AL_SESS_STATE_WORK || slot->state == AL_SESS_STATE_START) slot->failedTurn = false;
+  if (slot->state != AL_SESS_STATE_INPUT) slot->pcWhy = 0;
   // hush is never stored by the daemon: it holds here only for the finish it came with.
   slot->finished = 0;
   slot->hush = false;

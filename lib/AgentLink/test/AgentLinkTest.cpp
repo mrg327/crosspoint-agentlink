@@ -479,10 +479,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 30], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 31], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1e"
+      "1f"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -508,7 +508,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0885"
       "0001020308");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181e"));  // [0, 30]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181f"));  // [0, 31]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1066,6 +1066,56 @@ TEST(LastMessage, SessionKeysDecode) {
   // A new prompt clears it.
   fx.sessionUpd(3, 36, nullptr, 0);
   EXPECT_EQ(s->lm, 0u);
+}
+
+// Proto 0.31: a failed turn's text, and the failure kept through the ack's idle until a new turn.
+TEST(LastMessage, ErrorTextAndAFailedTurnLast) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");
+  fx.deliver("base/session_error_text");  // sid 3: error, er
+  const Model& m = fx.link->model();
+  const Session* s = nullptr;
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    if (m.session(i).sid == 3) s = &m.session(i);
+  }
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(s->state, AL_SESS_STATE_ERROR);
+  EXPECT_STREQ(s->er, "API Error: 529 Overloaded");
+  EXPECT_TRUE(s->failedTurn);
+  const uint32_t v = fx.link->version();
+  fx.sessionUpd(3, 2, nullptr, AL_SESS_STATE_IDLE);  // the ack
+  EXPECT_TRUE(s->failedTurn);
+  EXPECT_STREQ(s->er, "API Error: 529 Overloaded");
+  EXPECT_NE(fx.link->version(), v);
+  fx.sessionUpd(3, 2, nullptr, AL_SESS_STATE_WORK);  // a new prompt
+  fx.sessionUpd(3, 39, "");
+  EXPECT_FALSE(s->failedTurn);
+  EXPECT_STREQ(s->er, "");
+}
+
+// A request that expired or was handed to the PC: the session remembers why while it waits there.
+TEST(Link, ARequestLeftForThePcIsRemembered) {
+  Fixture fx;
+  fx.linkUp();
+  fx.deliver("base/snapshot_two");
+  fx.sessionUpd(2, 2, nullptr, AL_SESS_STATE_INPUT);
+  fx.deliver("base/attention_window");  // rid 10, sid 2
+  const Model& m = fx.link->model();
+  ASSERT_NE(m.attentionFor(10), nullptr);
+  const Session* s = nullptr;
+  for (size_t i = 0; i < m.sessionCount(); ++i) {
+    if (m.session(i).sid == 2) s = &m.session(i);
+  }
+  ASSERT_NE(s, nullptr);
+  EXPECT_FALSE(agentlink::waitsOnPc(*s, true));
+  fx.deliver("base/clear_expired");  // rid 10
+  EXPECT_EQ(m.attentionFor(10), nullptr);
+  EXPECT_EQ(s->pcWhy, AL_CLEAR_WHY_EXPIRED);
+  EXPECT_TRUE(agentlink::waitsOnPc(*s, false));
+  fx.sessionUpd(2, 2, nullptr, AL_SESS_STATE_WORK);  // answered on the PC
+  EXPECT_EQ(s->pcWhy, 0);
+  EXPECT_FALSE(agentlink::waitsOnPc(*s, false));
 }
 
 TEST(LastMessage, FetchAssemblesFourChunks) {
@@ -1763,7 +1813,7 @@ Fixture folio(const uint32_t minor = 30) {
 TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
   EXPECT_EQ(MAX_SESSIONS, 12u);
   EXPECT_EQ(MAX_ATTENTIONS, 4u);
-  EXPECT_EQ(PROTO_MINOR, 30u);
+  EXPECT_EQ(PROTO_MINOR, 31u);
 }
 
 TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
@@ -1773,11 +1823,11 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
   fx.link = std::make_unique<Link>(fx.port, fx.cfg);
   fx.link->tick(fx.now);
   const auto body = bodyOf(fx.port.sent()[0]);
-  // proto [0, 30]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
+  // proto [0, 31]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
   // feats [focus, ack, approve, reply], feats_more [graph, usage]}
   const char* want =
       "a3"
-      "008200181e"
+      "008200181f"
       "01a4000101"
       "69787465696e6b2d7834"
       "0265312e302e30"
@@ -2073,7 +2123,7 @@ TEST(Folio, WelcomeKeepsRepliesZoneAndCfg) {
   fx.deliver("base/welcome_done_buzz");
   EXPECT_FALSE(fx.link->repliesOffered());
   EXPECT_EQ(fx.link->doneBuzz(), AL_DONE_BUZZ_ARMED);
-  EXPECT_EQ(fx.link->peerMinor(), 30u);
+  EXPECT_EQ(fx.link->peerMinor(), 31u);
 }
 
 TEST(Folio, CfgMessagesChangeOnlyWhatTheyCarry) {

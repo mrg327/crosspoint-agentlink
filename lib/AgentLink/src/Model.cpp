@@ -213,6 +213,8 @@ uint32_t Model::shownHash() const {
     h.add(s.br);
     h.add(s.mdl);
     h.add(s.qd);
+    h.add(s.er);
+    h.byte(static_cast<uint8_t>((s.failedTurn ? 1 : 0) | s.pcWhy << 1));
     const uint8_t marks[] = {s.pm,       s.prs,
                              s.rpCount,  static_cast<uint8_t>(s.ntf ? 1 : 0),
                              s.turn.has, static_cast<uint8_t>(s.turn.tp ? 1 : 0)};
