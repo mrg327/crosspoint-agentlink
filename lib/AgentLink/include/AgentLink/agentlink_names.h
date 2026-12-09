@@ -124,6 +124,12 @@ typedef enum {
   AL_INPUT_SUB_QUESTION = 1,
 } al_input_sub_t;
 
+/** CDDL `review_kind` (base). */
+typedef enum {
+  AL_REVIEW_KIND_DIFF = 1,
+  AL_REVIEW_KIND_PLAN = 2,
+} al_review_kind_t;
+
 /** CDDL `rule_scope` (base). */
 typedef enum {
   AL_RULE_SCOPE_SESSION = 0,
@@ -172,6 +178,7 @@ typedef enum {
   AL_CMD_OP_ANSWER = 19,
   AL_CMD_OP_POINTER = 20,
   AL_CMD_OP_GRAPH = 21,
+  AL_CMD_OP_REVIEW = 22,
   AL_CMD_OP_KB_REPLY = 32,
 } al_cmd_op_t;
 
