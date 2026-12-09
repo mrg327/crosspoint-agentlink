@@ -387,14 +387,25 @@ TEST(Focus, UrgentHashFollowsWhatIsUrgent) {
   const uint32_t all = allHash(base);
   EXPECT_EQ(urgentHash(base), u);
 
-  // Not urgent: the countdown, the age, the battery, the selection.
+  // Not urgent: the age, the battery, the selection, the countdown within the step it shows.
   FocusView v = base;
-  v.leftS = 3;
   snprintf(v.age, sizeof(v.age), "%s", "9m");
   v.battery = 1;
   v.selected = 2;
   EXPECT_EQ(urgentHash(v), u);
   EXPECT_NE(allHash(v), all);
+  FocusView a = base;
+  FocusView b = base;
+  a.leftS = 170;
+  b.leftS = 125;  // both "2m"
+  EXPECT_EQ(urgentHash(a), urgentHash(b));
+  EXPECT_EQ(allHash(a), allHash(b));
+  // Urgent on the request: the countdown stepping (a minute, then 15 s in the last one).
+  b.leftS = 119;  // "1m"
+  EXPECT_NE(urgentHash(a), urgentHash(b));
+  a.leftS = 44;
+  b.leftS = 31;  // the same 15 s step
+  EXPECT_EQ(urgentHash(a), urgentHash(b));
 
   // Urgent: the request clearing, its body arriving, a result, an armed hold, a pick, the link.
   v = base;
@@ -521,4 +532,65 @@ TEST(Focus, TabsKeepTheirCells) {
   EXPECT_EQ(nowBox(a).x, nowBox(b).x);
   EXPECT_EQ(nowBox(a).w, nowBox(b).w);
   for (int i = 0; i < a.tabCount; ++i) EXPECT_EQ(a.tabs[i].w, a.tabRow.w / FOCUS_TAB_CELLS);
+}
+
+TEST(Focus, HoldHintMovesNothing) {
+  // On the Now leaf the hint is the inverted mark only: its acts keep their place.
+  for (const char* name : {"focus-now-done-ask", "focus-now-working", "focus-now-queued"}) {
+    auto sc = scene(name);
+    FocusLayout before;
+    layoutFocus(scenes::X4PRO_AREA, sc->view, before);
+    for (int i = 0; i < sc->view.actCount; ++i) {
+      FocusView v = sc->view;
+      v.holdHint = static_cast<int8_t>(i);
+      v.holdText = "Hold to confirm";
+      FocusLayout after;
+      layoutFocus(scenes::X4PRO_AREA, v, after);
+      EXPECT_TRUE(after.reason.empty()) << name;
+      for (int j = 0; j < v.actCount; ++j) {
+        EXPECT_EQ(after.acts[j].x, before.acts[j].x) << name;
+        EXPECT_EQ(after.acts[j].y, before.acts[j].y) << name;
+        EXPECT_EQ(after.acts[j].h, before.acts[j].h) << name;
+      }
+    }
+  }
+}
+
+TEST(Focus, HoldHintSaysToHoldAndARefusalWins) {
+  auto sc = scene("focus-request-diff");
+  sc->view.holdHint = 0;
+  sc->view.holdText = "Hold to confirm";
+  auto says = [](const RecordCanvas& c, const std::string& t) {
+    for (const auto& op : c.ops())
+      if (op.kind == RecordCanvas::Kind::Text && op.text == t) return true;
+    return false;
+  };
+  {
+    RecordCanvas canvas;
+    scenes::drawFocusScene(*sc, canvas);
+    EXPECT_TRUE(says(canvas, "Hold to confirm"));
+  }
+  sc->view.refused = 0;
+  snprintf(sc->view.reason, sizeof(sc->view.reason), "%s", "not now");
+  RecordCanvas canvas;
+  scenes::drawFocusScene(*sc, canvas);
+  EXPECT_FALSE(says(canvas, "Hold to confirm"));
+  EXPECT_TRUE(says(canvas, "not now"));
+}
+
+TEST(Focus, CountdownStepsAsItIsDrawn) {
+  // From a day it is drawn in hours ("1d2h"): no repaint within an hour.
+  FocusView a = scene("focus-request-diff")->view;
+  FocusView b = a;
+  a.leftS = 93600 + 3500;
+  b.leftS = 93600 + 100;
+  EXPECT_EQ(urgentHash(a), urgentHash(b));
+  b.leftS = 93600 - 100;
+  EXPECT_NE(urgentHash(a), urgentHash(b));
+  // Under a day, minutes ("2h05").
+  a.leftS = 7500;
+  b.leftS = 7530;
+  EXPECT_EQ(urgentHash(a), urgentHash(b));
+  b.leftS = 7440;
+  EXPECT_NE(urgentHash(a), urgentHash(b));
 }

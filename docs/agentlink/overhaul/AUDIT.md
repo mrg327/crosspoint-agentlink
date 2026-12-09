@@ -280,7 +280,8 @@ Fix: wait 1.5 s on BLE, or let a fetch this screen asked for bypass the floor on
 ### Interaction
 
 **P1-8. Nothing says a button needs a hold, and a short hold gives nothing back.**
-**Status: fixed** in `dafd38ed` (a ring per hold button; inverted after two early releases).
+**Status: fixed** in `dafd38ed` (a ring per hold button; inverted after two early releases). Since then: inverted, with
+"Hold to confirm", after the first early release.
 Allow, Always, Send, Stop, Run again and the reply rows look like tap buttons. A press let go
 early sends nothing and paints nothing (`AgentDetailActivity.cpp:385-390`,
 `AgentMessageActivity.cpp:366`). The armed cue is a repaint, so it shows about 1.5 s after the
@@ -301,6 +302,8 @@ the daemon's known reasons to glyphs (hold: the hold mark; stale: `hourglass20`;
 `monitor20`) and keep text only for unknown ones, in `Label`. Size: S.
 
 **P1-10. The countdown is frozen, and an expired request just vanishes (Focus, Deck, Review).**
+**Status: partly fixed**: Focus repaints the countdown as it steps (hours from a day, then minutes,
+then 15 s in the last minute). The Deck and Review countdowns and the expiry state are not done.
 The hourglass shows the seconds left when the frame was painted and never moves
 ([focus-request-diff.png](preview/focus-request-diff.png), "46s"). On the Request leaf, when the
 window ends the screen jumps to the next request or closes (`AgentDetailActivity.cpp:643-649`),

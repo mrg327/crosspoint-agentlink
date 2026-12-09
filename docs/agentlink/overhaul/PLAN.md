@@ -162,7 +162,8 @@ Rules that hold everywhere:
   the hold time is reached the button is armed: on a board with a vibration motor it buzzes; on the
   X4 Pro, which has none, the frontlight ticks once (if Glow is on) and the button repaints
   inverted. Lifting the finger on the button sends the command. Sliding off, or lifting early,
-  sends nothing.
+  sends nothing. The first early lift inverts the hold mark and says "Hold to confirm" (one
+  repaint).
 - **After an answer** the next waiting request opens, from any agent. When none waits, the screen
   closes and you are back where you came from. An accepted answer paints nothing of its own.
 - **A refused command** shows a cross on its button and the daemon's short reason under the action
@@ -323,8 +324,9 @@ bypass is `warn20`. The default mode shows nothing.
   everything, repaints by itself for an urgent change at most every 3 s, and lets the rest ride
   along. Each screen's urgent set is in §7 and §11.1.
 - **Results fold.** A command waits up to 300 ms for its result so that an answer costs one repaint.
-- **No animation.** Nothing ticks, pulses or counts down on the panel. A countdown shows the
-  seconds left when it was painted.
+- **No animation.** Nothing ticks or pulses on the panel. Focus repaints a request's countdown
+  when it steps as drawn (hours from a day, then minutes, then 15 s in the last minute); elsewhere a countdown shows the
+  time left when it was painted.
 
 ## 7. Screens
 
@@ -782,7 +784,8 @@ one is inverted. Options that grant a permission still take the hold. *Send* is 
 with a 1 s hold.
 
 **Repaints by itself for:** its request appearing or clearing, the review body or the full text
-arriving, the result of a command, and a hold becoming armed on a board without a motor.
+arriving, the result of a command, a hold becoming armed on a board without a motor, and the
+countdown as it steps.
 
 ### 7.7 Focus: the Now leaf
 
@@ -1441,7 +1444,7 @@ build to, not measurements. Each stream measures and writes its own numbers into
 | Deck | fast | link, sessions coming or going, requests coming or going, a new hero (3 s floor). Desk mode: anything, 60 s floor | 40 ms | 4 KB | none |
 | Gauges | fast | nothing | 25 ms | 1 KB | none |
 | Legend | fast | nothing | 30 ms | 0.5 KB | none |
-| Focus, Request | fast | its request, the review or full text arriving, a result, an armed hold | 35 ms | 5 KB | none (the link's one `Detail`) |
+| Focus, Request | fast | its request, the review or full text arriving, a result, an armed hold, the countdown's step | 35 ms | 5 KB | none (the link's one `Detail`) |
 | Focus, Now | fast | state into input, done or error; a new last message; a result | 35 ms | the same object | none |
 | Focus, Trail | fast | nothing | 45 ms | the same object | none |
 | Review | fast, after at most 700 ms of waiting for the text | the text arriving, once; its request clearing | 30 ms | 1 KB | 8.5 KB in one PSRAM block: the text (4.1 KB) and 700 line spans (4.2 KB) |

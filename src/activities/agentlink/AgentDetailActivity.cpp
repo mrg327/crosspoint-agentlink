@@ -269,13 +269,14 @@ void AgentDetailActivity::rebuild() {
   }
   v.selected = mappedInput.hasTouch() ? -1 : static_cast<int8_t>(selected);
   v.holdHint = -1;
-  for (int i = 0; shortPresses >= 2 && i < buttonCount; ++i) {
+  for (int i = 0; shortPress && i < buttonCount; ++i) {
     if (sameButton(buttons[i], shortPressed)) v.holdHint = static_cast<int8_t>(i);
   }
   v.armed = hold.armed() && selected < buttonCount ? static_cast<int8_t>(selected) : -1;
   const bool refused = feedback == tr(STR_AGENTS_REFUSED) && feedbackAct >= 0 && feedbackAct < buttonCount;
   v.refused = refused ? static_cast<int8_t>(feedbackAct) : -1;
   agentlink::copyText(v.reason, sizeof(v.reason), refused ? feedbackMsg : "", refused ? strlen(feedbackMsg) : 0);
+  v.holdText = v.holdHint >= 0 ? tr(STR_AGENTS_HOLD_HINT) : nullptr;
 }
 
 // Lays out the view and indexes its content box with the panel's metrics.
@@ -337,7 +338,7 @@ void AgentDetailActivity::hashScreen() {
 }
 
 // A command just went out: hold the repaint briefly so its result folds into it. Nothing sent, and
-// nothing changed (a tap let go too early), paints nothing.
+// nothing changed (a repeated early release: its hint already shows), paints nothing.
 void AgentDetailActivity::repaintAfterActivate() {
   if (pendingCmd) {
     foldUntil = millis() + (agentlinksvc::transport() == agentlink::Transport::Ble ? CMD_FOLD_BLE_MS : CMD_FOLD_MS);
@@ -449,16 +450,15 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     return true;
   }
   if (button.holdMs && heldMs < button.holdMs) {
-    // Let go too early: nothing is sent. The second time in a row on the same button, its hold mark
-    // shows inverted (one repaint) to say it wants a hold (audit P1-8).
+    // Let go too early: nothing is sent. Its hold mark shows inverted and, on a request, the row
+    // under the answers says to hold (one repaint).
     feedback = tr(STR_AGENTS_HOLD);
     feedbackMsg[0] = '\0';
-    if (!sameButton(button, shortPressed)) shortPresses = 0;
+    shortPress = true;
     shortPressed = button;
-    if (shortPresses < 2) ++shortPresses;
     return false;
   }
-  shortPresses = 0;
+  shortPress = false;
   uint32_t id = 0;
   switch (button.kind) {
     case Kind::Approve:
@@ -770,6 +770,12 @@ void AgentDetailActivity::loop() {
   if (link->version() != scannedVersion || agentscreens::linkLost() != view.lost) {
     refresh();
     hashScreen();
+  } else if (view.leftS && millis() - countdownCheckedAt >= COUNTDOWN_CHECK_MS) {
+    // A request's time left counts down: rebuild the view every few seconds. It paints only when
+    // the countdown's step changes (the urgent hash).
+    countdownCheckedAt = millis();
+    refresh();
+    hashScreen();
   }
   // An accepted Now command's effect came: the held repaint shows it.
   if (effectCmd != agentui::FocusCmd::None && foldUntil && effectShown()) repaint();
@@ -800,7 +806,8 @@ void AgentDetailActivity::loop() {
   }
   // While a command's result or the request's clear is awaited, its repaint is held (foldUntil).
   // While the graph asked for is awaited, its repaint is held too (graphWaitUntil).
-  if (!foldUntil && !graphWaitUntil && gate.due(wantUrgent, wantAll, millis())) repaint();
+  // Never during a hold: its armed mark must not wait behind a repaint.
+  if (!foldUntil && !graphWaitUntil && !hold.active() && gate.due(wantUrgent, wantAll, millis())) repaint();
 
   if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.rail.back))) {
     finish();

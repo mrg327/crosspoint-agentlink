@@ -166,6 +166,9 @@ class AgentDetailActivity final : public Activity {
   // Over BLE a result takes longer: waiting for it saves the refresh that un-arms the button (audit P1-5).
   static constexpr unsigned long CMD_FOLD_BLE_MS = 800;
   unsigned long foldUntil = 0;
+  // While a request counts down, how often to look at its time left (refresh(); paints only a step).
+  static constexpr unsigned long COUNTDOWN_CHECK_MS = 5000;
+  unsigned long countdownCheckedAt = 0;
   const char* feedback = nullptr;  // a tr() string, or nullptr; a refusal is drawn on its button
   char feedbackMsg[48] = {};
   int feedbackAct = -1;  // the button the feedback is about
@@ -182,8 +185,8 @@ class AgentDetailActivity final : public Activity {
   Button pressed;
   bool stillPressed(const Button& now) const;
   static bool sameButton(const Button& x, const Button& y);
-  // Presses on a hold button let go too early, in a row on the same button (shortPressed).
-  uint8_t shortPresses = 0;
+  // The last press on a hold button was let go too early (on shortPressed).
+  bool shortPress = false;
   Button shortPressed;
 
   // A press on a button, by finger or by Confirm; hold buttons arm after their time.

@@ -119,7 +119,7 @@ struct ReviewView {
   bool lost = false;       // the link is down: buttons off, the struck PC
   bool keys = false;       // Message: the keyboard can type into the session
   bool hasCounts = false;  // Diff: added and removed lines are known
-  bool holdHint = false;   // Allow was let go too early twice: its hold mark drawn inverted
+  bool holdHint = false;   // Allow was let go too early: its hold mark inverted, `holdText` instead of the dots
   uint8_t tool = 0;        // CallKind of a Text or Command request
   int8_t battery = -1;
   ReviewButton armed = ReviewButton::None;    // a hold reached its time: drawn inverted
@@ -130,6 +130,7 @@ struct ReviewView {
   uint16_t page = 0;
   uint16_t pages = 1;
   char name[33] = {};
+  const char* holdText = nullptr;  // with holdHint, from tr(): what to do
   char reason[48] = {};
   const ReviewText* body = nullptr;  // Ready: the indexed text (the caller's block)
 };

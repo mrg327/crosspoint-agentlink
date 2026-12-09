@@ -376,26 +376,34 @@ void AgentMessageActivity::act(const ReviewHit hit, const uint32_t heldMs) {
     case ReviewHit::Allow:
       // A request that cleared mid-hold (on the PC, or its window) takes no answer.
       if (view.cleared) return;
-      // Let go before the hold time: nothing is sent and nothing is painted, but the second time in a
-      // row the hold mark shows inverted (one repaint) to say Allow wants a hold (audit P1-8).
+      // Let go before the hold time: nothing is sent. The first time, the hold mark shows inverted
+      // and the page dots say to hold (one repaint); a new press ends a refusal's showing.
       if (heldMs < agentlink::APPROVE_HOLD_MS) {
-        if (shortAllows < 2 && ++shortAllows == 2) {
+        if (!view.holdHint) {
           {
             RenderLock lock(*this);
             view.holdHint = true;
+            view.holdText = tr(STR_AGENTS_HOLD_HINT);
+            view.refused = ReviewButton::None;
+            view.reason[0] = '\0';
           }
           show();
         }
         return;
       }
-      shortAllows = 0;
-      view.holdHint = false;
+      {
+        RenderLock lock(*this);
+        view.holdHint = false;
+      }
       button = ReviewButton::Allow;
       id = link->approve(rid, heldMs);
       break;
     case ReviewHit::Deny:
       if (view.cleared) return;
-      shortAllows = 0;
+      {
+        RenderLock lock(*this);
+        view.holdHint = false;
+      }
       button = ReviewButton::Deny;
       id = link->deny(rid);
       break;

@@ -75,7 +75,6 @@ class AgentMessageActivity final : public Activity {
   Asked asked = Asked::None;
   bool denied = false;  // the daemon withholds the text (privacy meta)
   uint8_t refetches = 0;
-  uint8_t shortAllows = 0;  // Allow let go too early, in a row: the second shows the hold mark inverted
   unsigned long enteredAt = 0;
   bool painted = false;
   bool presented = false;                                    // render task: the first paint is drawn

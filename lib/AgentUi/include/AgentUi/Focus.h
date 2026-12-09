@@ -152,7 +152,8 @@ struct FocusView {
   uint8_t actCount = 0;
   int8_t armed = -1;     // an act whose hold reached its time: drawn inverted
   int8_t refused = -1;   // an act the daemon refused: its warning and dashed frame, `reason` under the actions
-  int8_t holdHint = -1;  // an act let go too early twice in a row: its hold mark inverted
+  int8_t holdHint = -1;  // an act let go too early: its hold mark inverted
+  const char* holdText = nullptr;  // with holdHint, from tr(): what to do, in the Request leaf's context row
   char reason[48] = {};
 
   // The Now leaf.
@@ -356,8 +357,9 @@ enum class FocusHit : uint8_t { None, Back, Pill, Tab, QuestionPill, Content, Ac
 FocusHit hitFocus(const FocusLayout& layout, const FocusView& view, int x, int y, int* index = nullptr);
 
 // What the repaint gate compares: urgent is the request appearing or clearing, its content arriving,
-// its answers and their picks, an armed hold, a refusal, the link, and the Now leaf's state into
-// needs you, done or failed and its message; never the countdown or an age. All is everything drawn.
+// its answers and their picks and its countdown's step, an armed hold, a refusal, the link, and the
+// Now leaf's state into needs you, done or failed and its message; never an age. All is everything
+// drawn.
 uint32_t urgentHash(const FocusView& view);
 uint32_t allHash(const FocusView& view);
 
