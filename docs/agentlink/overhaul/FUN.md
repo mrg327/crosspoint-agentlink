@@ -2,11 +2,11 @@
 
 Two features that do nothing for the work and make the reader feel lived in ([PLAN.md](PLAN.md)
 is the rest of Folio). Built and host-tested only: **nothing here has run on a panel yet**. The
-hardware test is H9 in [NOTES.md](NOTES.md).
+hardware tests are H9 and H14 (Blot II) in [NOTES.md](NOTES.md).
 
 | | What | Where | Refreshes it adds |
 | --- | --- | --- | --- |
-| **Blot** | A drop of ink with two eyes. Its face is how the agents are doing. | The quiet Deck; the hub of the Colophon | 0 |
+| **Blot** | A drop of ink with a face. His face and the state mark at his shoulder are how the agents are doing; his body grows with the days you use him. | Home's agents card; the quiet Deck; the hub of the Colophon | 0 |
 | **The Colophon** | The day's closing page: a 24-hour dial of finished turns, the day's figures, the last seven days. | The sleep screen, when the reader is put down outside a book | 0 |
 
 One switch: the Legend's last page, row **Blot** (off, Blot, Blot and the Colophon), or
@@ -23,7 +23,7 @@ and the sleep screen, which the reader paints every time it is put down.
 | Idea | Verdict |
 | --- | --- |
 | Sleep-screen "day in agents" poster | **Built: the Colophon.** The sleep screen is painted anyway and then stays for hours: the one place a picture costs nothing and is looked at most. |
-| Living mascot | **Built: Blot.** Five faces, 5.8 KB, drawn only inside paints that happen anyway. |
+| Living mascot | **Built: Blot**, redrawn as Blot II in the second pass (section 2): three bodies, six faces and the state marks, about 5.3 KB, drawn only inside paints that happen anyway. |
 | Sundial / agent clock face | **Folded into the Colophon**: its dial is a 24-hour clock, with a bead where the day stood when the page was made. A live clock face would repaint on a timer. |
 | Streak / garden | **Folded into the Colophon**: the row of seven days and the run's length. |
 | Generative art from the day's work | **Folded into the Colophon**: the dial is drawn from the day and looks different every day. |
@@ -33,30 +33,60 @@ and the sleep screen, which the reader paints every time it is put down.
 
 Neither feature needs a protocol change: the daemon, the link and the model are untouched.
 
-## 2. Blot
+## 2. Blot II
 
-A drop of ink (the reader is an ink screen) with a curl on top, two feet and a face. One body,
-five moods; the eyes and mouth are holes in the mask, so they are paper. Blot always shows the most
-pressing thing (`agentui::moodOf`):
+A drop of ink (the reader is an ink screen) with a leaning tip, two feet and a face. The second
+pass ([REFINE.md](REFINE.md) §5) redrew him in layers, so he is one creature with the rest of the
+screen and costs a third of what he did:
 
-| Mood | When | Face |
-| --- | --- | --- |
-| Alert | a request or a question waits | wide eyes, a "!" |
-| Sad | a turn failed | brows down, a frown, a cross |
-| Busy | an agent works | eyes on the job, three dots of thought |
-| Happy | a turn finished, nothing else is going on | smiling eyes, a spark |
-| Asleep | nothing | eyes shut, two "z" |
+1. **A body** for his age, 96 px, solid ink.
+2. **A face** for his mood, a 48 px mask drawn in white over the body at (24, 40) of his box, so the
+   eyes and mouth are paper.
+3. **A mark**: the 24 px state glyph of his mood at his upper left (2, 2), the same ring, half,
+   check and discs every other screen draws for an agent (§4.4 of REFINE.md). His private marks of
+   the first pass (a bang, dots, a cross, a plus, "zZ") are gone.
 
-Where it lives:
+`v2::drawPet(canvas, box, mood, stage, waking)` draws the three. He always shows the most pressing
+thing (`agentui::moodOf`):
 
+| Mood | When | Face | Mark |
+| --- | --- | --- | --- |
+| Alert | a request or a question waits | wide eyes, a small round mouth | needs you (solid disc, paper bang) |
+| Sad | a turn failed | lids sloping down, a frown | failed (solid disc, paper cross) |
+| Busy | an agent works | eyes to the side, a flat mouth | working (half-filled ring) |
+| Happy | a turn finished, nothing else is going on | smiling lids, a smile | done (ring and check) |
+| Asleep | nothing | lids down | none |
+
+### His touches
+
+The tamagotchi part. Each rides a paint that happens for another reason; none asks for one, starts
+a timer or is read by a repaint hash (`PetTest` holds that).
+
+| Touch | When | What changes | State |
+| --- | --- | --- | --- |
+| Growing | his age is the number of days on which a turn finished | three bodies: a droplet (days 0 to 6), Blot (7 to 29), Blot with a curl and a drop (30 on) | NVS `alink` / `age`, 2 bytes, raised when the day ledger rolls on from a day with a finished turn: written at most once a day |
+| Waking | the reader wakes from sleep onto Home | the first paint of Home shows his waking face (one eye open, a yawn); the next paint, whenever it comes, his mood | a flag in RAM, used by that first paint |
+| Thanks | you answered a request on the reader (allow, always, deny, an option or a form) | he is happy on the next paint of Home or the Deck that shows him, once, even while agents work | a flag in RAM, cleared by the paint that shows it |
+
+A touch never hides a request that waits or a turn that failed: with the mood Alert or Sad he shows
+that mood, and thanks waits for a paint where he can be happy. He never announces that he grew: one
+morning he is different. `CMD:ALINK AGE <n>` sets his age, for the hardware test (H14).
+
+Where he lives:
+
+- **Home**, the picture of the agents card ([home-request](preview/home-request.png)). With the fun
+  off his place shows the mood's 52 px state glyph, so nothing moves.
 - **The quiet Deck.** Linked, no agents: Blot sleeps where the PC-with-a-check mark was
   ([deck-blot](preview/deck-blot.png); with the fun off it is the old mark,
   [deck-empty](preview/deck-empty.png)). It tells the same thing, "all is well, nothing runs".
-- **The hub of the Colophon**, with the mood of the moment the reader was put down. A reader left
-  face up on the desk says at a glance whether something waited when you walked away.
-- The Legend's settings row, at 28 px.
+- **The hub of the Colophon**, with the mood of the moment the reader was put down and the body of
+  his age. A reader left face up on the desk says at a glance whether something waited when you
+  walked away.
+- The Legend's settings row, at 28 px: one small mask of him whole, until the Legend is rebuilt
+  (R7).
 
-Blot never moves and never repaints. A change of mood is seen the next time something else paints.
+Blot never moves and never repaints by himself. A change of mood, of age or a touch is seen the next
+time something else paints.
 
 ## 3. The Colophon
 
@@ -130,8 +160,10 @@ sleep (an update, a crash) loses what was counted since the last sleep.
 - The ledger scan runs inside `agentlinksvc::tick()` while a link exists: under 200 comparisons
   every 2 s on a loop that runs anyway.
 - One NVS write of 128 bytes per sleep, and only when the day changed.
-- Drawing the Colophon is about 900 small fills and a 96 px mask, once, in a sleep path that
+- Drawing the Colophon is about 900 small fills and Blot's three masks, once, in a sleep path that
   already clears and paints the screen.
+- Blot's age: one NVS write of 2 bytes on the first ledger roll of a day after a day with a finished
+  turn. The touches are two flags in RAM.
 
 ### Flash and RAM
 
@@ -142,7 +174,10 @@ sleep (an update, a crash) loses what was counted since the last sleep.
 | Heap | none |
 | Stack | the page's view and layout, about 120 bytes, in the sleep path |
 
-Blot's five faces are 1 152 bytes each; the two 28 px marks 112 bytes each.
+Blot II: three bodies of 1 152 bytes, six faces of 288 bytes and the 28 px whole mask of the
+Legend (112 bytes), about 5.3 KB; the first pass's five whole faces were 5.8 KB. His marks are the
+24 px state glyphs, shared with every screen. R2 (the glyph set and Blot II) came to +1 428 B of
+flash and +8 B of static RAM over R1 (REFINE.md §10).
 
 ## 5. Turning it off
 
@@ -160,13 +195,15 @@ still counted (it costs nothing and the page is right the day the switch goes ba
 
 | | |
 | --- | --- |
-| `lib/AgentUi/include/AgentUi/Colophon.h`, `src/Colophon.cpp` | `Mood`, `moodOf`, `blotGlyph`; `DayLedger`, `ledgerRoll`, `ledgerNote`, `ledgerScan`, `ledgerStreak`; `ColophonView`, `layoutColophon`, `drawColophon`, `colophonDue`. Pure, as the rest of AgentUi. |
-| `scripts/gen_agent_glyphs.py` | Blot's five faces at 96 px, `blot_happy28`, `dial28` |
-| `lib/AgentUi/src/Deck.cpp`, `Legend.cpp` | `DeckView::blot`; the third settings row |
-| `src/agentlink/AgentDay.*` | the ledger on the device: load, count, store, draw, `CMD:ALINK DAY` |
-| `src/agentlink/AgentLinkService.*` | `funMode()`, `setFun()`, `CMD:ALINK FUN` |
+| `lib/AgentUi/include/AgentUi/Colophon.h`, `src/Colophon.cpp` | `Mood`, `moodOf`; Blot II's `petStage`, `petBody`, `petFace`, `petMark`, `PetTouch`, `petMood`, `petWaking`; `DayLedger`, `ledgerRoll`, `ledgerNote`, `ledgerScan`, `ledgerStreak`, `ledgerDayCounts`; `ColophonView`, `layoutColophon`, `drawColophon`, `colophonDue`. Pure, as the rest of AgentUi. |
+| `lib/AgentUi/src/Parts.cpp` | `v2::drawPet`: body, face in white, mark |
+| `scripts/gen_agent_glyphs.py` | Blot's three bodies (`pet_body1_96` to `pet_body3_96`), six faces (`pet_asleep48` to `pet_waking48`; it fails if a face has ink outside its mask), `pet28`, `dial28` |
+| `lib/AgentUi/src/Home.cpp`, `Deck.cpp`, `Legend.cpp` | `HomeView::pet` and `DeckView::pet` (last, read by no hash), `deckShowsPet`; the third settings row |
+| `src/agentlink/AgentDay.*` | the ledger on the device: load, count, store, draw, `CMD:ALINK DAY`; Blot's age and the two touches (`petTouch`, `petWake`, `petThank`, `petShown`, `setPetAge`) |
+| `src/agentlink/AgentLinkService.*` | `funMode()`, `setFun()`, `CMD:ALINK FUN`, `CMD:ALINK AGE` |
+| `src/activities/agentlink/` | Home and the Deck put the touches into the view before they draw and clear what they showed; Focus and Review raise thanks when an answer is sent; `main.cpp` raises waking on a wake onto Home |
 | `src/activities/boot_sleep/SleepActivity.cpp` | nine lines: the Colophon in place of the sleep screen when it is due |
-| `lib/AgentUi/test/ColophonTest.cpp`, `ColophonScenes.*` | 18 tests, 5 scenes, plus `deck-blot` |
+| `lib/AgentUi/test/ColophonTest.cpp`, `ColophonScenes.*`, `PetTest.cpp` | the ledger and the page; Blot's moods, stages, faces, marks, touches and hashes; 5 scenes, plus `deck-blot` |
 
 ## 7. Not built, and limits
 
@@ -174,6 +211,9 @@ still counted (it costs nothing and the page is right the day the switch goes ba
   protocol change, left out on purpose.
 - Away from the PC the page uses the reader's own clock and the last zone a PC sent; Blot is then
   asleep, whatever the agents do.
-- Blot shows on the quiet Deck and the Colophon only. A mood in the Deck's rail was left out: the
+- Blot shows on Home, the quiet Deck and the Colophon. A mood in the Deck's rail was left out: the
   rail is full, and a mark that changes there would ask for repaints.
+- His age counts days the reader saw a turn finish while linked, so a reader that stays away from
+  the PC does not age him. A reboot that is not a sleep keeps his age (it is written when it
+  grows) but forgets the two touches.
 - No words means no date on the page. The bead says when; the week row says which day.

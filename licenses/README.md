@@ -47,7 +47,7 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | Copied utilities, browser code, and Unicode data | `borrowed-code.txt`. |
 | Built-in fonts and SD card fonts | `fonts.txt`. |
 | Hyphenation data | `hyphenation.txt`. |
-| Lucide and Feather icons | `freeink-sdk/libs/assets/Icons/lucide/LICENSE`. |
+| Lucide and Feather icons | `freeink-sdk/libs/assets/Icons/lucide/LICENSE`; the drawings Folio's glyphs are made from, `lib/AgentUi/tools/lucide/LICENSE`. |
 
 The release file includes the notices from the installed dependency versions.
 Keep original notices when you update or copy third-party code.

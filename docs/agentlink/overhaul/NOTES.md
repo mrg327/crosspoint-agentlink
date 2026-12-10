@@ -277,6 +277,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | --- | --- | --- |
 | before R1 (`024c0d6d`, after the bench merge) | 118 044 | 5 591 898 |
 | R1 Foundation and sheets: Kit II and the v2 tokens, linked into no screen | 118 044 (+0) | 5 591 898 (+0) |
+| R2 The glyph set and Blot II: the house line from Lucide, the five states in ink, Blot's layers, age and touches | 118 052 (+8) | 5 593 326 (+1 428) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -983,6 +984,40 @@ and passes its host tests; on the panel nothing should differ.
 Without a device: `ctest --test-dir build/aui -R "Calm|Parts"` (19 tests). The pictures of every
 scene other than `kit2` are unchanged byte for byte; `python3 lib/AgentUi/tools/explore.py pairs
 home-request` draws one beside its `ad8123fe` picture.
+
+### H14. One hand
+
+R2 of the second pass ([REFINE.md](REFINE.md) §8) redraws every glyph from Lucide, the source of the
+reader's own menu icons, in a line measured in pixels (2 px up to 36 px, 4 px from 44 px), makes the
+five states one ink family and replaces Blot with Blot II (FUN.md §2). No layout moves. It builds
+and passes its host tests. Flash 5 593 326 B, static RAM 118 052 B.
+
+1. Open the reader's own Settings, then Folio's Home (`CMD:ALINK HOME 1`). The gear and the folder
+   of Home's dock and the Bluetooth mark of its head (on BLE) are the same drawings as the reader's
+   own: thin, round ends.
+2. Walk Home, the Deck, Focus on a request and the Legend. Every line glyph is thin and round; none
+   is cut at its edge. The five states are a ring (idle), a ring with its right half filled
+   (working), a ring with a check (done), a solid disc with a white bang (needs you) and a solid
+   disc with a white cross (failed). The first-pass screens keep their sizes and places.
+3. With a request waiting, Home shows Blot wide-eyed with the solid "needs you" disc at his upper
+   left. No bang, dots, cross, plus or "zZ" of his own anywhere (Home, the quiet Deck, the
+   Colophon).
+4. With nothing waiting and nothing failed, put the reader to sleep from Home and wake it with the
+   power button: Home's first paint shows him with one eye open and a yawn. The next paint that
+   comes for another reason (an agent starts, a tap) shows his mood. Count the `ALINK ui home`
+   lines: one for the wake, none added for him. With a request waiting at the wake he is wide-eyed
+   at once.
+5. Answer a request on the reader (allow, deny or an option), then go back to Home: he is happy on
+   that paint even while an agent works, and his usual face on the next. On the quiet Deck the
+   same thanks shows once instead.
+6. `CMD:ALINK AGE 1`, then leave Home and open it again: a droplet without feet. `CMD:ALINK AGE 7`,
+   the same: Blot. `CMD:ALINK AGE 30`: Blot with a curl at his tip and a drop beside it. Each
+   answers `ALINK_OK` and logs `ALINK blot: day <n>, stage <s>`; the value survives a sleep. On the
+   first day roll after a day with a finished turn the log says `ALINK blot: day <n+1>`, once.
+
+Without a device: `ctest --test-dir build/aui -R "Pet|Kinds"` (15 tests).
+`python3 lib/AgentUi/tools/explore.py pairs home-request deck-request focus-request-command
+colophon-day` draws the first pass beside R2.
 
 ## 7. If something looks wrong
 
