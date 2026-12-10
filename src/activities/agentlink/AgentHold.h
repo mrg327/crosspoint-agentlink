@@ -15,9 +15,13 @@
 // once the hold time is reached the hold is armed (cue: armedCue()); lifting on the button ends it,
 // and the caller sends the command with heldMs(). A finger that slid off ends it with onTarget()
 // false, and nothing is sent. A tap is a hold of 0 ms that never arms. Shared by the agent screens
-// (Review, the request screen).
+// (Review, the request screen). A finger that moves more than a tap's slop (kSlopPx, the SDK's
+// TOUCH_TAP_SLOP_PX) is a swipe, not a press: it stays off target until it lifts, even when it ends on
+// the button, so a swipe across a full-width option row never picks it (usertest 2).
 class AgentHold {
  public:
+  static constexpr int kSlopPx = 28;
+
   enum class Event : uint8_t {
     None,
     Down,   // a press began on button target()
@@ -36,10 +40,21 @@ class AgentHold {
       const int i = hit(x, y);
       if (i < 0) return Event::None;
       begin(i, holdOf(i), false, now);
+      downX = x;
+      downY = y;
       return Event::Down;
     }
-    if (in.isScreenTouchHeld(x, y)) on = hit(x, y) == tgt;
-    if (in.wasScreenTouchReleased()) return end(now);
+    if (in.isScreenTouchHeld(x, y)) {
+      const int dx = x - downX, dy = y - downY;
+      if (dx * dx + dy * dy > kSlopPx * kSlopPx) moved = true;
+      on = !moved && hit(x, y) == tgt;
+    }
+    if (in.wasScreenTouchReleased()) {
+      // A flick can lift before a held sample passes the slop: the SDK's swipe decode catches it.
+      if (in.wasSwipe() != MappedInputManager::SwipeDir::None) moved = true;
+      if (moved) on = false;
+      return end(now);
+    }
     return arm(now);
   }
 
@@ -93,6 +108,7 @@ class AgentHold {
     on = true;
     isArmed = false;
     tgt = index;
+    moved = false;
     need = holdMs;
     start = now;
     held = 0;
@@ -114,6 +130,8 @@ class AgentHold {
   bool byKey = false;
   bool on = false;
   bool isArmed = false;
+  bool moved = false;  // went past kSlopPx since Down: a swipe, never a press
+  int downX = 0, downY = 0;
   int tgt = -1;
   uint32_t need = 0;
   uint32_t held = 0;
