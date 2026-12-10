@@ -2,12 +2,14 @@
 
 #include <AgentLink/Repaint.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <type_traits>
 
 #include "AgentUi/Format.h"
+#include "AgentUi/Parts.h"
 #include "AgentUi/Text.h"
 
 namespace agentui {
@@ -386,8 +388,9 @@ uint32_t urgentHash(const DeckView& v) {
 }
 
 uint32_t allHash(const DeckView& v) {
+  // Every byte up to the pet: his stage and touches never ask for a paint.
   agentlink::Fnv h;
-  h.add(&v, sizeof(v));
+  h.add(&v, offsetof(DeckView, pet));
   return h.value();
 }
 
@@ -862,6 +865,8 @@ void drawHero(Canvas& c, const Box& head, const Box& body, const HeroView& h, co
   drawHeroBody(c, body, h, tall);
 }
 
+bool deckShowsPet(const DeckView& v) { return v.link == DeckLink::Live && !v.hasHero && v.blot; }
+
 void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   RailView rail;
   rail.titleGlyph = &linkGlyph(v);
@@ -893,10 +898,14 @@ void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
   }
 
   if (!v.hasHero) {
-    // Linked and nothing to show: Blot sleeps, or the PC's mark without Blot.
-    const ag::Glyph& g = !live ? ag::monitor_off_thin120 : v.blot ? ag::blot_sleep96 : ag::monitor_ok120;
-    const Box gb = l.empty.centred(g.size, g.size);
-    c.glyph(g, gb.x, gb.y);
+    // Linked and nothing to show: Blot sleeps (happy once after an answer), or the PC's mark without him.
+    if (deckShowsPet(v)) {
+      v2::drawPet(c, l.empty.centred(BLOT, BLOT), petMood(Mood::Asleep, v.pet), v.pet.stage, false);
+    } else {
+      const ag::Glyph& g = live ? ag::monitor_ok120 : ag::monitor_off_thin120;
+      const Box gb = l.empty.centred(g.size, g.size);
+      c.glyph(g, gb.x, gb.y);
+    }
   } else {
     const HeroView& h = v.hero;
     const bool waits = h.look == Look::NeedsYou || h.look == Look::Asks;

@@ -70,3 +70,26 @@ TEST(Kinds, ModesAndAgents) {
   EXPECT_EQ(&agentGlyph<28>(AL_AGENT_CLAUDE), &agentglyph::spark28);
   EXPECT_EQ(&agentGlyph<20>(AL_AGENT_COPILOT), &agentglyph::bot20);
 }
+
+TEST(Kinds, FiveStatesForTheRebuiltScreens) {
+  // A waiting question is "needs you": the kind glyph beside it says it is a question.
+  EXPECT_EQ(stateOf(Look::NeedsYou), State::Wait);
+  EXPECT_EQ(stateOf(Look::Asks), State::Wait);
+  EXPECT_EQ(stateOf(Look::Working), State::Work);
+  EXPECT_EQ(stateOf(Look::Done), State::Done);
+  EXPECT_EQ(stateOf(Look::Failed), State::Error);
+  EXPECT_EQ(stateOf(Look::Idle), State::Idle);
+  EXPECT_EQ(&stateGlyph<16>(State::Wait), &agentglyph::wait16);
+  EXPECT_EQ(&stateGlyph<24>(State::Done), &agentglyph::done24);
+  EXPECT_EQ(&stateGlyph<32>(State::Work), &agentglyph::work32);
+  EXPECT_EQ(&stateGlyph<48>(State::Error), &agentglyph::error48);
+  EXPECT_EQ(&stateGlyph<52>(State::Idle), &agentglyph::idle52);
+  const State all[] = {State::Idle, State::Work, State::Done, State::Wait, State::Error};
+  for (const State s : all) {
+    EXPECT_EQ(stateGlyph<16>(s).size, 16);
+    EXPECT_EQ(stateGlyph<24>(s).size, 24);
+    EXPECT_EQ(stateGlyph<32>(s).size, 32);
+    EXPECT_EQ(stateGlyph<48>(s).size, 48);
+    EXPECT_EQ(stateGlyph<28>(s).size, 28);
+  }
+}

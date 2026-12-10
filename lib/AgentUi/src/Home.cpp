@@ -2,9 +2,11 @@
 
 #include <AgentLink/Repaint.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
+#include "AgentUi/Parts.h"
 #include "AgentUi/Text.h"
 
 namespace agentui {
@@ -144,8 +146,9 @@ uint32_t urgentHash(const HomeView& v) {
 }
 
 uint32_t allHash(const HomeView& v) {
+  // Every byte up to the pet: his stage and touches never ask for a paint.
   agentlink::Fnv h;
-  h.add(&v, sizeof(v));
+  h.add(&v, offsetof(HomeView, pet));
   return h.value();
 }
 
@@ -364,7 +367,11 @@ void drawAgents(Canvas& c, const HomeLayout& l, const HomeView& v) {
   const bool live = v.link == HomeLink::Live;
   // The frame says whether something waits. No corner tab here: Blot's face carries the "!".
   c.roundFrame(l.agents, R_CARD, live && v.heroWaits ? W_HEAVY : W_RULE);
-  glyphCentred(c, v.blot ? blotGlyph(v.mood) : moodGlyph(v.mood), l.blot);
+  if (v.blot) {
+    v2::drawPet(c, l.blot, petMood(v.mood, v.pet), v.pet.stage, petWaking(v.mood, v.pet));
+  } else {
+    glyphCentred(c, moodGlyph(v.mood), l.blot);
+  }
   glyphCentred(c, ag::next28, l.open);
   switch (v.link) {
     case HomeLink::Off:

@@ -141,6 +141,22 @@ Look sessionLook(const uint8_t state, const bool waiting, const bool asks) {
   }
 }
 
+State stateOf(const Look look) {
+  switch (look) {
+    case Look::NeedsYou:
+    case Look::Asks:
+      return State::Wait;
+    case Look::Working:
+      return State::Work;
+    case Look::Done:
+      return State::Done;
+    case Look::Failed:
+      return State::Error;
+    default:
+      return State::Idle;
+  }
+}
+
 const agentglyph::Glyph* modeGlyph(const uint8_t permMode) {
   switch (permMode) {
     case AL_PERM_MODE_PLAN:

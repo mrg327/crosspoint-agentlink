@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include "ColophonScenes.h"
-#include "DeckScenes.h"
 #include "RecordCanvas.h"
 #include "Scenes.h"
 
@@ -38,37 +37,6 @@ void dayWithATurn(DayLedger& l, const uint32_t sid, const int ago) {
 }
 
 }  // namespace
-
-TEST(Blot, MoodIsTheMostPressingThing) {
-  Model m;
-  EXPECT_EQ(moodOf(m), Mood::Asleep);
-  put(m, 1, AL_SESS_STATE_IDLE, 100);
-  EXPECT_EQ(moodOf(m), Mood::Asleep);
-  put(m, 2, AL_SESS_STATE_DONE, 100);
-  EXPECT_EQ(moodOf(m), Mood::Happy);
-  put(m, 3, AL_SESS_STATE_WORK, 100);
-  EXPECT_EQ(moodOf(m), Mood::Busy);
-  put(m, 4, AL_SESS_STATE_ERROR, 100);
-  EXPECT_EQ(moodOf(m), Mood::Sad);
-  put(m, 5, AL_SESS_STATE_INPUT, 100);
-  EXPECT_EQ(moodOf(m), Mood::Alert);
-  Model n;
-  put(n, 1, AL_SESS_STATE_WORK, 100);
-  n.addAttention(7)->sid = 1;
-  EXPECT_EQ(moodOf(n), Mood::Alert);
-}
-
-TEST(Blot, EveryMoodHasItsFace) {
-  const Mood moods[] = {Mood::Asleep, Mood::Happy, Mood::Busy, Mood::Alert, Mood::Sad};
-  for (const Mood a : moods) {
-    EXPECT_EQ(blotGlyph(a).size, BLOT);
-    for (const Mood b : moods) {
-      if (a != b) {
-        EXPECT_NE(blotGlyph(a).bits, blotGlyph(b).bits);
-      }
-    }
-  }
-}
 
 TEST(Ledger, AFinishCountsOnceInItsLocalHour) {
   DayLedger l;
@@ -295,23 +263,4 @@ TEST(Colophon, AFigureNobodySentIsLeftOut) {
   const auto texts = c.texts();
   ASSERT_EQ(texts.size(), 1u);  // one turn; no chips, no run yet
   EXPECT_EQ(texts[0], "1");
-}
-
-TEST(Deck, BlotSleepsOnTheQuietDeck) {
-  const auto plain = scenes::makeDeckScene("deck-empty");
-  const auto fun = scenes::makeDeckScene("deck-blot");
-  RecordCanvas a, b;
-  scenes::drawDeckScene(*plain, a);
-  scenes::drawDeckScene(*fun, b);
-  const auto has = [](const RecordCanvas& c, const agentglyph::Glyph& g) {
-    for (const auto& op : c.ops()) {
-      if (op.kind == RecordCanvas::Kind::Glyph && op.glyph == &g) return true;
-    }
-    return false;
-  };
-  EXPECT_TRUE(has(a, agentglyph::monitor_ok120));
-  EXPECT_FALSE(has(a, agentglyph::blot_sleep96));
-  EXPECT_TRUE(has(b, agentglyph::blot_sleep96));
-  EXPECT_FALSE(has(b, agentglyph::monitor_ok120));
-  EXPECT_TRUE(b.inside(scenes::X4PRO_AREA));
 }

@@ -100,7 +100,7 @@ struct RowLayout {
   Box line;  // empty in a one-line row
   Box tag;   // empty without one
 };
-// The row of `h` (ROW_H or ROW1_H) at the top of `box`, with a tag box of FIGURE_W at the right.
+// The row of `h` (ROW_H or ROW1_H) at the top of `box`, with a tag box of TAG_W at the right.
 void layoutRow(const Box& box, int h, bool tag, RowLayout& out);
 struct RowView {
   const Glyph* glyph = nullptr;
@@ -242,8 +242,9 @@ void drawDogEar(Canvas& canvas, const Box& ear);
 // width drawn.
 int drawTag(Canvas& canvas, const Box& box, const Glyph* glyph, const char* word);
 
-// ---- Pet: Blot in a PET box at the top left of `zone`. Until the glyph set of stream R2 he is
-// today's mood mask, its mark included; `stage` (1..3) and `waking` take effect with R2.
+// ---- Pet: Blot II in a PET box at the top left of `zone`: the body of `stage` (1..3, petStage()),
+// the face of `mood` in white over it (the waking face with `waking`), and the mood's 24 px state
+// glyph at his upper left (none asleep). The caller applies the touches first (petMood, petWaking).
 Box petBox(const Box& zone);
 void drawPet(Canvas& canvas, const Box& box, Mood mood, uint8_t stage, bool waking);
 

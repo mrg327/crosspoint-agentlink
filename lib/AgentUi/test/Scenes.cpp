@@ -248,10 +248,10 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     v2::HeadLayout head;
     v2::layoutHead(zone, spec, head);
     v2::HeadView view;
-    view.back = &ag::back28;
-    view.glyph = &ag::run28;
+    view.back = &ag::back24;
+    view.glyph = &ag::run24;
     view.name = "infra";
-    view.timerGlyph = &ag::hourglass20;
+    view.timerGlyph = &ag::hourglass24;
     view.timer = "1m";
     view.page = 0;
     view.pages = 3;
@@ -273,9 +273,9 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     spec.pips = true;
     v2::HeadLayout head;
     v2::layoutHead(zone, spec, head);
-    const ag::Glyph* pips[] = {&ag::spark20, &ag::check20, &ag::check20};
+    const ag::Glyph* pips[] = {&ag::work16, &ag::done16, &ag::done16};
     v2::HeadView view;
-    view.glyph = &ag::wait28;
+    view.glyph = &ag::wait24;
     view.name = "webapp";
     view.title = "Run shell command";
     view.pips = pips;
@@ -294,8 +294,8 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     v2::HeadLayout head;
     v2::layoutHead(zone, spec, head);
     v2::HeadView view;
-    view.glyph = &ag::bt28;
-    view.marks[0] = &ag::legend28;
+    view.glyph = &ag::bt24;
+    view.marks[0] = &ag::legend24;
     view.battery = 4;
     p.begin();
     v2::drawHead(canvas, head, view);
@@ -312,10 +312,10 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     v2::RowLayout row;
     v2::layoutRow(Box{col.x, zone.y, col.w, zone.h}, v2::ROW_H, true, row);
     v2::RowView view;
-    view.glyph = &ag::work28;
+    view.glyph = &ag::work32;
     view.name = "infra";
     view.line = "Build the release";
-    view.tagGlyph = &ag::hourglass20;
+    view.tagGlyph = &ag::hourglass24;
     view.tag = "12m";
     view.chosen = true;
     p.begin();
@@ -323,7 +323,7 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     p.end("row", row.row);
     v2::layoutRow(Box{col.x, zone.y + v2::ROW_H, col.w, v2::ROW1_H}, v2::ROW1_H, false, row);
     v2::RowView one;
-    one.glyph = &ag::done28;
+    one.glyph = &ag::done32;
     one.name = "webapp";
     p.begin();
     v2::drawRow(canvas, row, one);
@@ -344,7 +344,7 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     b.text = "SQLite";
     b.line = "One file, no server";
     b.picked = true;
-    b.check = &ag::check36;
+    b.check = &ag::check24;
     p.begin();
     v2::drawOption(canvas, picked, b);
     p.end("option", picked);
@@ -355,9 +355,9 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     const Box zone = take(2 * v2::CELL_H + v2::GAP);
     const int w = 136;
     const v2::CellView states[3] = {
-        {&ag::cross44, nullptr, nullptr, false, false},
-        {&ag::check44, nullptr, nullptr, true, false},
-        {&ag::keyboard36, nullptr, nullptr, false, true},
+        {&ag::cross48, nullptr, nullptr, false, false},
+        {&ag::check48, nullptr, nullptr, true, false},
+        {&ag::keyboard32, nullptr, nullptr, false, true},
     };
     for (int i = 0; i < 3; ++i) {
       const Box cell{col.x + i * (w + v2::GAP), zone.y, w, v2::CELL_H};
@@ -368,11 +368,11 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     const int y2 = zone.y + v2::CELL_H + v2::GAP;
     const Box word{col.x, y2, 216, v2::CELL_H};
     p.begin();
-    v2::drawCell(canvas, word, v2::CellView{&ag::keyboard36, "Type", nullptr, false, false});
+    v2::drawCell(canvas, word, v2::CellView{&ag::keyboard32, "Type", nullptr, false, false});
     p.end("cell", word);
     const Box held{word.right() + v2::GAP, y2, col.right() - word.right() - v2::GAP, v2::CELL_H};
     p.begin();
-    v2::drawCell(canvas, held, v2::CellView{&ag::check44, nullptr, &ag::hold20, false, false});
+    v2::drawCell(canvas, held, v2::CellView{&ag::check48, nullptr, &ag::hold24, false, false});
     p.end("cell", held);
   }
 
@@ -394,8 +394,8 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
   // Pips (eight agents: six and "+2"), page dots for three pages and for nine.
   {
     const Box zone = take(v2::FOOT_H);
-    const ag::Glyph* pips[] = {&ag::warn20,  &ag::spark20, &ag::spark20, &ag::check20,
-                               &ag::cross20, &ag::check20, &ag::spark20, &ag::check20};
+    const ag::Glyph* pips[] = {&ag::wait16,  &ag::work16, &ag::work16, &ag::done16,
+                               &ag::error16, &ag::done16, &ag::work16, &ag::done16};
     const Box pb{col.x, zone.y, 208, zone.h};
     p.begin();
     v2::drawPips(canvas, pb, pips, 8);
@@ -438,7 +438,7 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     p.begin();
     canvas.text(agentui::Font::ReadBold, x, zone.y + v2::UNIT, "webapp", 6, true);
     canvas.text(agentui::Font::Read, x, zone.y + v2::UNIT + v2::PITCH_READ, "Run shell command", 17, true);
-    const ag::Glyph* others[] = {&ag::spark20, &ag::spark20, &ag::check20};
+    const ag::Glyph* others[] = {&ag::work16, &ag::work16, &ag::done16};
     v2::drawPips(canvas, Box{x, zone.y + 128, col.right() - x, v2::PIP}, others, 3);
     p.end("agents", Box{col.x, zone.y, col.w, zone.h});
   }
@@ -448,7 +448,7 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     const Box zone = take(v2::DOCK_H);
     v2::DockLayout dock;
     v2::layoutDock(zone, 4, dock);
-    const ag::Glyph* glyphs[] = {&ag::library36, &ag::spark36, &ag::transfer36, &ag::gear36};
+    const ag::Glyph* glyphs[] = {&ag::library32, &ag::folder32, &ag::transfer32, &ag::gear32};
     p.begin();
     v2::drawDock(canvas, dock, glyphs, 0);
     p.end("dock", dock.dock);
@@ -459,14 +459,14 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     const Box zone = take(v2::FOOT_H + v2::GAP + v2::CELL_H);
     const Box notice = v2::noticeLine(zone);
     p.begin();
-    v2::drawNotice(canvas, notice, &ag::hold20, "Hold to confirm");
+    v2::drawNotice(canvas, notice, &ag::hold24, "Hold to confirm");
     p.end("notice", notice);
     v2::BarLayout bar;
     v2::layoutBar(zone, bar);
     v2::BarView view;
-    view.cells[0] = v2::CellView{&ag::cross44, nullptr, nullptr, false, false};
-    view.cells[1] = v2::CellView{&ag::other36, nullptr, nullptr, false, false};
-    view.cells[2] = v2::CellView{&ag::check44, nullptr, &ag::hold20, false, false};
+    view.cells[0] = v2::CellView{&ag::cross48, nullptr, nullptr, false, false};
+    view.cells[1] = v2::CellView{&ag::more32, nullptr, nullptr, false, false};
+    view.cells[2] = v2::CellView{&ag::check48, nullptr, &ag::hold24, false, false};
     view.present[0] = view.present[1] = view.present[2] = true;
     p.begin();
     v2::drawBar(canvas, bar, view);
@@ -482,14 +482,14 @@ void drawKit2(RecordCanvas& canvas, const Box& area, std::vector<KitPart>* parts
     v2::SheetLayout sheet;
     v2::layoutSheet(zone, 3, tall, sheet);
     v2::SheetRow rows[3];
-    rows[0].glyph = &ag::always36;
+    rows[0].glyph = &ag::always32;
     rows[0].text = "Always allow";
     rows[0].lines[0] = "Bash(cargo build:*)";
     rows[0].lines[1] = "this project, this command";
-    rows[0].hold = &ag::hold_long20;
-    rows[1].glyph = &ag::monitor36;
+    rows[0].hold = &ag::hold_long24;
+    rows[1].glyph = &ag::monitor32;
     rows[1].text = "Answer on the PC";
-    rows[2].glyph = &ag::eye36;
+    rows[2].glyph = &ag::eye32;
     rows[2].text = "Read it all";
     p.begin();
     v2::drawSheet(canvas, sheet, rows, 0);

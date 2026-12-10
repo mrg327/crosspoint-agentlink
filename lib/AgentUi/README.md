@@ -10,14 +10,14 @@ canvas is `GfxCanvas` (`src/activities/agentlink/AgentCanvas.*`), the PC's is `R
 | `Box.h` | a rectangle and its cuts |
 | `Canvas.h` | the eight type roles (with the second pass's names `Read`, `ReadBold`, `Fine`, `FineBold`) and the canvas interface |
 | `Tokens.h` | geometry (PLAN §6.1) and the roles' line heights; the second pass's tokens in `agentui::v2` (REFINE §3.8) |
-| `Glyphs.h` | generated masks: `python3 scripts/gen_agent_glyphs.py` |
+| `Glyphs.h` | generated masks: `python3 scripts/gen_agent_glyphs.py` (needs Pillow). The house line of REFINE §4.4: Lucide drawings from `tools/lucide/` in a 2 px line up to 36 px and a 4 px line from 44 px, the five states in ink, and Blot II's parts (three bodies, six faces) |
 | `Text.h` | `fitText` (end, middle, start cuts), `wrapText` (prose, code) |
 | `Format.h` | ages, durations, time left, counts, clock times |
-| `Kinds.h` | tool name to call kind; kind, state, mode and agent to glyph |
+| `Kinds.h` | tool name to call kind; kind, state, mode and agent to glyph; the five states (`State`, `stateGlyph`) for the rebuilt screens |
 | `Kit.h` | rail, battery, card, buttons, bar, chip, pill, page dots, hatch, tabs, pips, ribbon (the first pass) |
 | `Parts.h` | Kit II, the second pass's sixteen parts in `agentui::v2` (REFINE §3.6): head and slim head, lost band, rule, row, option row, cell, bar, dock, sheet, gauge, pips, page dots, notice line, dog-ear, tag, pet |
 | `Legend.h` | the Legend screen |
-| `Colophon.h` | Blot's moods, the day's ledger, the Colophon (the sleep screen; `docs/agentlink/overhaul/FUN.md`) |
+| `Colophon.h` | Blot's moods, his stages, faces, marks and touches; the day's ledger; the Colophon (the sleep screen; `docs/agentlink/overhaul/FUN.md`) |
 
 ## The second pass
 
@@ -58,7 +58,8 @@ Two more tools draw pictures that are not scenes:
   `icon-direction-{1,2,3}.png`): the pet and icon directions of REFINE §4 and §5, each pet also at
   home in Home's agents zone. `explore.py pairs <scene>...` writes `pair-<scene>.png`: the scene at
   `ad8123fe`, the first pass's last commit, beside today's.
-- `tools/svgline.py` strokes the Lucide drawings in `tools/lucide/` at a line width in panel pixels.
+- `tools/svgline.py` strokes the Lucide drawings in `tools/lucide/` at a line width in panel pixels;
+  the glyph generator uses it for every line glyph.
 
 The PNGs use the repo's TTFs at the firmware's pixel sizes; text metrics for the tests come from
 `test/HostMetrics.inc` (`python3 lib/AgentUi/tools/gen_host_metrics.py`). A line may break a word

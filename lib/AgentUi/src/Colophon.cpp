@@ -4,29 +4,68 @@
 #include <cstring>
 
 #include "AgentUi/Format.h"
+#include "AgentUi/Kinds.h"
 #include "AgentUi/Kit.h"
+#include "AgentUi/Parts.h"
 #include "AgentUi/Tokens.h"
 
 namespace agentui {
 
 namespace ag = agentglyph;
 
-// ---- Blot
+// ---- Blot II
 
-const ag::Glyph& blotGlyph(const Mood mood) {
-  switch (mood) {
-    case Mood::Happy:
-      return ag::blot_happy96;
-    case Mood::Busy:
-      return ag::blot_busy96;
-    case Mood::Alert:
-      return ag::blot_alert96;
-    case Mood::Sad:
-      return ag::blot_sad96;
+uint8_t petStage(const uint16_t ageDays) { return ageDays < PET_STAGE2_DAYS ? 1 : ageDays < PET_STAGE3_DAYS ? 2 : 3; }
+
+const ag::Glyph& petBody(const uint8_t stage) {
+  switch (stage) {
+    case 1:
+      return ag::pet_body1_96;
+    case 3:
+      return ag::pet_body3_96;
     default:
-      return ag::blot_sleep96;
+      return ag::pet_body2_96;
   }
 }
+
+const ag::Glyph& petFace(const Mood mood, const bool waking) {
+  if (waking) return ag::pet_waking48;
+  switch (mood) {
+    case Mood::Happy:
+      return ag::pet_happy48;
+    case Mood::Busy:
+      return ag::pet_busy48;
+    case Mood::Alert:
+      return ag::pet_alert48;
+    case Mood::Sad:
+      return ag::pet_sad48;
+    default:
+      return ag::pet_asleep48;
+  }
+}
+
+const ag::Glyph* petMark(const Mood mood) {
+  switch (mood) {
+    case Mood::Happy:
+      return &stateGlyph<24>(State::Done);
+    case Mood::Busy:
+      return &stateGlyph<24>(State::Work);
+    case Mood::Alert:
+      return &stateGlyph<24>(State::Wait);
+    case Mood::Sad:
+      return &stateGlyph<24>(State::Error);
+    default:
+      return nullptr;
+  }
+}
+
+namespace {
+bool pressing(const Mood mood) { return mood == Mood::Alert || mood == Mood::Sad; }
+}  // namespace
+
+Mood petMood(const Mood mood, const PetTouch& touch) { return touch.thanks && !pressing(mood) ? Mood::Happy : mood; }
+
+bool petWaking(const Mood mood, const PetTouch& touch) { return touch.waking && !pressing(mood); }
 
 Mood moodOf(const agentlink::Model& model) {
   if (model.waitingCount() > 0) return Mood::Alert;
@@ -175,6 +214,8 @@ bool ledgerScan(DayLedger& l, const agentlink::Model& model, const uint32_t nowU
   return changed;
 }
 
+bool ledgerDayCounts(const DayLedger& l) { return l.day != 0 && (l.done > 0 || l.failed > 0 || (l.days & 1)); }
+
 uint32_t ledgerStreak(const DayLedger& l) {
   uint32_t n = 0;
   uint32_t bits = l.days;
@@ -195,9 +236,10 @@ bool colophonDue(const DayLedger& l, const uint32_t nowUnix, const int offsetMin
 }
 
 void buildColophon(ColophonView& v, const DayLedger& l, const uint32_t nowUnix, const int offsetMinutes,
-                   const Mood mood) {
+                   const Mood mood, const uint8_t petStage) {
   v = ColophonView{};
   v.mood = mood;
+  v.petStage = petStage;
   if (nowUnix) v.minute = static_cast<uint16_t>((localSeconds(nowUnix, offsetMinutes) % DAY_S) / 60);
   memcpy(v.hours, l.hours, sizeof(v.hours));
   v.figs = l.figs;
@@ -279,7 +321,7 @@ void drawDial(Canvas& c, const Box& box, const ColophonView& v) {
     disc(c, x, y, 14);
     disc(c, x, y, 6, false);
   }
-  c.glyph(blotGlyph(v.mood), cx - BLOT / 2, cy - BLOT / 2);
+  v2::drawPet(c, Box{cx - BLOT / 2, cy - BLOT / 2, BLOT, BLOT}, v.mood, v.petStage, false);
 }
 
 // A 44 px mark and its count in Title; returns the width (measure only without a canvas to draw on).

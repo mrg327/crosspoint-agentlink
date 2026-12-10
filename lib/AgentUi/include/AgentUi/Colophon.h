@@ -15,10 +15,36 @@
 // Neither paints by itself: both are drawn on a refresh that happens anyway.
 namespace agentui {
 
-// ---- Blot.
+// ---- Blot II (FUN.md, REFINE.md 5.4): a body for his age, a face for his mood drawn in white over
+// it, and his mood's state glyph at his upper left. v2::drawPet (Parts.h) draws the three layers.
 enum class Mood : uint8_t { Asleep, Happy, Busy, Alert, Sad };
 constexpr int BLOT = 96;
-const agentglyph::Glyph& blotGlyph(Mood mood);
+constexpr int BLOT_FACE_X = 24;  // the 48 px face's place in his box
+constexpr int BLOT_FACE_Y = 40;
+constexpr int BLOT_MARK_AT = 2;  // the 24 px mark's place in his box, from its top left
+// His age is the count of days on which a turn finished (NVS "alink", key "age"). Stage 1, a
+// droplet, below PET_STAGE2_DAYS; stage 2, Blot, below PET_STAGE3_DAYS; stage 3, Blot with a curl
+// and a drop, from then on.
+constexpr uint16_t PET_STAGE2_DAYS = 7;
+constexpr uint16_t PET_STAGE3_DAYS = 30;
+uint8_t petStage(uint16_t ageDays);
+const agentglyph::Glyph& petBody(uint8_t stage);
+// The face of a mood; `waking`: the waking face (one eye open, a yawn) instead.
+const agentglyph::Glyph& petFace(Mood mood, bool waking);
+// The mark of a mood: the 24 px state glyph every other screen draws for it. Null asleep.
+const agentglyph::Glyph* petMark(Mood mood);
+// What the pet shows beside the model's mood: his stage and the two touches of FUN.md, flags in RAM
+// that the paint showing them clears. Never in a hash: none of it asks for a paint.
+struct PetTouch {
+  uint8_t stage = 2;
+  bool waking = false;  // the first paint of Home after the reader woke
+  bool thanks = false;  // an answer was sent from the reader
+};
+// The mood he shows: happy for thanks, unless a request waits or a turn failed. A touch never hides
+// either of those.
+Mood petMood(Mood mood, const PetTouch& touch);
+// He shows the waking face: the flag is set and nothing waits or failed.
+bool petWaking(Mood mood, const PetTouch& touch);
 // The most pressing thing in the model: a request or a question waits (Alert), a turn failed (Sad),
 // an agent works (Busy), one finished (Happy), nothing (Asleep).
 Mood moodOf(const agentlink::Model& model);
@@ -59,6 +85,8 @@ bool ledgerNote(DayLedger& ledger, const agentlink::Session& session, int offset
 bool ledgerScan(DayLedger& ledger, const agentlink::Model& model, uint32_t nowUnix, int offsetMinutes);
 // Days in a row with a finished turn, today included; a day not over yet does not break the run.
 uint32_t ledgerStreak(const DayLedger& ledger);
+// A turn finished on the ledger's day: when the ledger rolls on from it, Blot's age grows by one.
+bool ledgerDayCounts(const DayLedger& ledger);
 
 // ---- The Colophon.
 constexpr int COLOPHON_DAYS = 7;
@@ -72,6 +100,7 @@ constexpr int DIAL_R = DIAL_SPOKE_R + DIAL_SPOKE_MIN + (DIAL_SPOKE_TURNS - 1) * 
 
 struct ColophonView {
   Mood mood = Mood::Asleep;
+  uint8_t petStage = 2;         // petStage() of his age
   uint16_t minute = NO_MINUTE;  // the local minute of the day the page was made at
   uint8_t hours[24] = {};
   uint8_t figs = 0;
@@ -92,7 +121,8 @@ struct ColophonLayout {
   Box week;     // the last seven days
 };
 
-void buildColophon(ColophonView& view, const DayLedger& ledger, uint32_t nowUnix, int offsetMinutes, Mood mood);
+void buildColophon(ColophonView& view, const DayLedger& ledger, uint32_t nowUnix, int offsetMinutes, Mood mood,
+                   uint8_t petStage = 2);
 void layoutColophon(const Box& area, ColophonLayout& out);
 void drawColophon(Canvas& canvas, const ColophonLayout& layout, const ColophonView& view);
 // Whether the Colophon has a day to show: the ledger is for the day of `nowUnix` and a turn finished

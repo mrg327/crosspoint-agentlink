@@ -145,7 +145,7 @@ void layoutRow(const Box& box, const int h, const bool tag, RowLayout& out) {
   const int textX = box.x + INDENT_GLYPH;
   int textW = box.right() - textX;
   if (tag) {
-    out.tag = Box{box.right() - FIGURE_W, box.y + UNIT, FIGURE_W, PITCH_LABEL};
+    out.tag = Box{box.right() - TAG_W, box.y + UNIT, TAG_W, PITCH_LABEL};
     textW = out.tag.x - GAP - textX;
   }
   if (h >= ROW_H) {
@@ -368,7 +368,7 @@ int drawPips(Canvas& canvas, const Box& box, const Glyph* const* pips, const int
              const bool right) {
   if (count <= 0) return box.x;
   const int n = count > max ? max : count;
-  // A mask wider than PIP (the first pass's 20 px marks) overhangs its slot evenly; keep it in `box`.
+  // A mask wider than PIP (a first-pass 20 px mark) overhangs its slot evenly; keep it in `box`.
   int over = 0;
   for (int i = 0; i < n; ++i) {
     if (pips[i] && pips[i]->size > PIP + 2 * over) over = (pips[i]->size - PIP + 1) / 2;
@@ -477,9 +477,10 @@ int drawTag(Canvas& canvas, const Box& box, const Glyph* glyph, const char* word
 Box petBox(const Box& zone) { return Box{zone.x, zone.y, PET, PET}; }
 
 void drawPet(Canvas& canvas, const Box& box, const Mood mood, const uint8_t stage, const bool waking) {
-  (void)stage;  // one body until R2
-  (void)waking;
-  glyphCentred(canvas, blotGlyph(mood), box);
+  // Three layers: the body for his age, the face in white over it, the mood's mark at his upper left.
+  canvas.glyph(petBody(stage), box.x, box.y);
+  canvas.glyph(petFace(mood, waking), box.x + BLOT_FACE_X, box.y + BLOT_FACE_Y, false);
+  if (const Glyph* mark = petMark(mood)) canvas.glyph(*mark, box.x + BLOT_MARK_AT, box.y + BLOT_MARK_AT);
 }
 
 }  // namespace agentui::v2

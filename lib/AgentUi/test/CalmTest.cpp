@@ -78,12 +78,14 @@ bool within(const std::vector<Box>& boxes, const Box& b) {
 }
 bool overlapY(const Box& a, const Box& b) { return a.y < b.bottom() && b.y < a.bottom(); }
 
-// The state glyphs of the first pass (R2 adds its own): one agent shows each at most once.
+// The state glyphs, the first pass's sizes and the second's: one agent shows each at most once.
 bool isStateGlyph(const ag::Glyph* g) {
   static const ag::Glyph* const STATES[] = {
-      &ag::wait28,  &ag::wait36,  &ag::wait44, &ag::wait52, &ag::work28, &ag::work36,  &ag::work44,
-      &ag::work52,  &ag::done28,  &ag::done36, &ag::done44, &ag::done52, &ag::error28, &ag::error36,
-      &ag::error44, &ag::error52, &ag::idle28, &ag::idle36, &ag::idle44, &ag::idle52,
+      &ag::wait28,  &ag::wait36,  &ag::wait44,  &ag::wait52,  &ag::work28,  &ag::work36,  &ag::work44,  &ag::work52,
+      &ag::done28,  &ag::done36,  &ag::done44,  &ag::done52,  &ag::error28, &ag::error36, &ag::error44, &ag::error52,
+      &ag::idle28,  &ag::idle36,  &ag::idle44,  &ag::idle52,  &ag::wait16,  &ag::wait24,  &ag::wait32,  &ag::wait48,
+      &ag::work16,  &ag::work24,  &ag::work32,  &ag::work48,  &ag::done16,  &ag::done24,  &ag::done32,  &ag::done48,
+      &ag::error16, &ag::error24, &ag::error32, &ag::error48, &ag::idle16,  &ag::idle24,  &ag::idle32,  &ag::idle48,
   };
   for (const ag::Glyph* s : STATES) {
     if (s == g) return true;
@@ -97,7 +99,8 @@ struct Stats {
   int frames = 0;
   int hatches = 0;
   int marks = 0;                   // C2: text runs and glyphs outside the content, the pet as three
-  int large = 0;                   // glyphs of the answer size (44 to 52 px in the first pass, 48 in the second)
+  int large = 0;                   // glyphs of the answer size (44 to 52 px in the first pass, 48 in the second;
+                                   // the pet's face is part of him)
   int heavy = 0;                   // 4 px frames and underlines
   std::vector<std::string> style;  // weights, radii, fonts, hatches (REFINE.md 3.2 to 3.5, C5)
   std::vector<std::string> calm;   // C1, C3, C5, C6, C8, C9
@@ -136,7 +139,7 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
         ++s.marks;
       }
     }
-    if (isLarge(op)) large.push_back(&op);
+    if (isLarge(op) && !within(pets, op.box)) large.push_back(&op);  // not the pet's face
     if ((isFrame(op) && op.weight == v2::W_HEAVY) || isUnderline(op)) ++s.heavy;
 
     // Style: two weights, one radius, three sizes.
@@ -173,7 +176,7 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
     // C1: a 4 px line is never a stroke of its own.
     if (op.kind == Kind::Line && op.weight == v2::W_HEAVY) fault(s.calm, "C1", op, "a 4 px line");
     // C3: a state glyph once an agent.
-    if (op.kind == Kind::Glyph && isStateGlyph(op.glyph)) {
+    if (op.kind == Kind::Glyph && isStateGlyph(op.glyph) && !within(pets, op.box)) {  // not the pet's mark
       for (size_t a = 0; a < z.agents.size(); ++a) {
         if (z.agents[a].encloses(op.box) && ++statesSeen[{static_cast<int>(a), op.glyph}] == 2) {
           fault(s.calm, "C3", op, "the same state twice for one agent");

@@ -87,6 +87,7 @@ constexpr int PET = 96;
 constexpr int PIP = 16;
 constexpr int PIP_GAP = 8;
 constexpr int FIGURE_W = 72;  // "100%" in Label is 65 px
+constexpr int TAG_W = 96;     // a row's tag: a 24 px glyph, GAP and a Fine word ("12m", "fix/a")
 constexpr int TOUCH_MIN = 56;
 
 // The three type sizes' line pitches: Read (Noto Sans 14), Label (Ubuntu Sans 12), Fine (Ubuntu Sans 10).

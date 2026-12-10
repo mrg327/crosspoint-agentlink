@@ -57,22 +57,7 @@ MOOD_STATE = {"asleep": None, "happy": "done", "busy": "work", "alert": "wait", 
 
 
 # ------------------------------------------------------------------------------------- shapes
-def hull(a, b, steps=48):
-    """The convex hull of two discs (cx, cy, r): a tapered capsule."""
-    (ax, ay, ar), (bx, by, br) = a, b
-
-    def f(x, y):
-        for i in range(steps + 1):
-            t = i / steps
-            if math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay))) <= ar + t * (br - ar):
-                return True
-        return False
-
-    return f
-
-
-def chain(*discs):
-    return union(*[hull(discs[i], discs[i + 1]) for i in range(len(discs) - 1)])
+hull, chain = gen.hull, gen.chain
 
 
 def round_rect(x0, y0, w, h, r):
@@ -86,56 +71,12 @@ def round_rect(x0, y0, w, h, r):
 
 
 # ------------------------------------------------------------- A: Blot II, the refined ink drop
-# One body per life stage and one face per mood. The face is a second mask drawn in white over the
-# body, so five moods cost five small masks and a stage costs one body (REFINE.md 5.1).
-EYE_L, EYE_R, EYE_Y = 8.8, 15.2, 14.6
-BELLY = ellipse(12, 15.4, 7.8, 6.9)
-TIP = chain((12, 14.8, 7.2), (12.3, 10.6, 4.7), (12.9, 7.6, 2.8), (13.9, 5.0, 1.5), (14.9, 3.2, 0.8))
-FEET = union(ellipse(8.6, 22.5, 2.0, 1.0), ellipse(15.4, 22.5, 2.0, 1.0))
-BLOT_BODY = {
-    1: union(
-        ellipse(12, 16.0, 7.4, 6.5), chain((12, 15.6, 6.2), (12.2, 11.4, 3.0), (12.7, 8.6, 1.0))
-    ),  # a droplet: no feet yet
-    2: union(BELLY, TIP, FEET),
-    3: union(
-        BELLY,
-        TIP,
-        FEET,
-        chain((14.9, 3.2, 0.9), (16.6, 2.0, 0.9), (18.3, 2.5, 0.9), (18.9, 4.1, 0.85)),
-        disc(20.6, 7.6, 1.2),
-    ),
-}
-
-
-def _eye(cx, r, pupil, dx=0.0, dy=0.0):
-    return minus(disc(cx, EYE_Y, r), disc(cx + dx, EYE_Y + dy, pupil))
-
-
-def _lid(cx, smiling):
-    return (arc_up if smiling else arc_down)(cx, EYE_Y + (0.9 if smiling else -0.5), 1.9, 1.0)
-
-
-def _brow_eye(cx, inner):  # a half-shut eye, the lid sloping down to the outside
-    def lid(x, y):
-        outside = cx + 2.4 - x if inner > 0 else x - (cx - 2.4)
-        return y < EYE_Y - 2.4 + outside * 0.5
-
-    return minus(disc(cx, EYE_Y, 2.4), disc(cx + 0.2 * inner, EYE_Y + 1.0, 1.1), lid)
-
-
-BLOT_FACE = {
-    "asleep": union(_lid(EYE_L, False), _lid(EYE_R, False)),
-    "happy": union(_lid(EYE_L, True), _lid(EYE_R, True), arc_down(12, 17.6, 1.9, 1.0)),
-    "busy": union(_eye(EYE_L, 2.4, 1.2, 0.9, 0.5), _eye(EYE_R, 2.4, 1.2, 0.9, 0.5), seg(10.9, 18.9, 13.1, 18.9, 0.9)),
-    "alert": union(_eye(EYE_L, 2.9, 1.0), _eye(EYE_R, 2.9, 1.0), disc(12, 19.2, 0.95)),
-    "sad": union(_brow_eye(EYE_L, 1), _brow_eye(EYE_R, -1), arc_up(12, 20.0, 1.8, 0.9)),
-    # The first paint after the reader wakes: one eye open, a yawn.
-    "waking": union(_eye(EYE_L, 2.4, 1.2, 0.3, 0.2), _lid(EYE_R, False), ellipse(12, 19.0, 1.2, 1.5)),
-}
-
-
-def blot(stage, mood):
-    return minus(BLOT_BODY[stage], BLOT_FACE[mood])
+# One body per life stage and one face per mood, as the generator draws them (REFINE.md 5.4). The
+# face is a second mask drawn in white over the body, so five moods cost five small masks and a
+# stage costs one body.
+BLOT_BODY = gen.PET_BODY
+BLOT_FACE = gen.PET_FACE
+blot = gen.pet
 
 
 # ------------------------------------------------------------------ B: Leaf, the page creature
@@ -315,28 +256,16 @@ SAMPLES = [
 ]
 STATES = SAMPLES[:5]
 V1 = dict(zip(SAMPLES, SAMPLES), agent="bot", more="other")  # the first pass's names for the same things
-CIRCLE = svgline.circle(12, 12, 10)
-HALF = [(12 + 10 * math.sin(math.radians(a)), 12 - 10 * math.cos(math.radians(a))) for a in range(0, 181, 6)]
-CHECK = [(8.2, 12.3), (10.9, 15.0), (15.8, 9.6)]
-BANG = [[(12, 6.8), (12, 12.8)], [(12, 16.6), (12, 16.7)]]
-CROSS = [[(8.6, 8.6), (15.4, 15.4)], [(15.4, 8.6), (8.6, 15.4)]]
 
 
 def lucide(name):
     return svgline.svg_polylines(os.path.join(LUCIDE, name + ".svg"))
 
 
-def ink_state(name):
-    """The state family both recommended directions share: ring, half, ring and check, solid discs.
-
-    Returns (polylines, fills, knockout polylines)."""
-    return {
-        "idle": ([CIRCLE], [], []),
-        "work": ([CIRCLE], [HALF], []),
-        "done": ([CIRCLE, CHECK], [], []),
-        "wait": ([CIRCLE], [CIRCLE], BANG),
-        "error": ([CIRCLE], [CIRCLE], CROSS),
-    }[name]
+# The state family both recommended directions share, as the generator draws it: ring, half, ring
+# and check, solid discs. Returns (polylines, fills, knockout polylines).
+ink_state = gen.ink_state
+CIRCLE, HALF, CHECK, BANG, CROSS = gen.CIRCLE, gen.HALF, gen.CHECK, gen.BANG, gen.CROSS
 
 
 # Direction 2, the house line: the reader's own drawings (Lucide) for every thing, ink for the states.
@@ -668,6 +597,16 @@ def pet_sheets(out):
         )
 
 
+def first_pass():
+    """The first pass's generator, read from its last commit: its shapes are no longer in today's."""
+    shown = subprocess.run(
+        ["git", "-C", ROOT, "show", f"{BASE}:scripts/gen_agent_glyphs.py"], capture_output=True, check=True, text=True
+    )
+    module = type(sys)("gen_agent_glyphs_first_pass")
+    exec(compile(shown.stdout, "gen_agent_glyphs.py@" + BASE, "exec"), module.__dict__)  # noqa: S102 (our own file)
+    return module
+
+
 def icon_sheets(out):
     own = [
         ("folder", "folder"),
@@ -680,7 +619,8 @@ def icon_sheets(out):
         ("rotate-cw", "refresh"),
     ]
     device = [(label, tile(svgline.stroke_rows(lucide(name), 24, 2), 4)) for name, label in own]
-    first = [(name, tile(gen.raster(gen.SHAPES[V1[name]], 28), 4)) for name in SAMPLES]
+    old = first_pass()
+    first = [(name, tile(old.raster(old.SHAPES[V1[name]], 28), 4)) for name in SAMPLES]
     directions = [
         (
             "1",

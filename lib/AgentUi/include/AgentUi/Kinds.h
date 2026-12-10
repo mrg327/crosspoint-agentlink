@@ -157,6 +157,53 @@ const agentglyph::Glyph& lookGlyph(const Look look) {
 #undef AGENTUI_LOOK
 }
 
+// The second pass's five states (REFINE.md 4.4), one ink family at every size: a ring (Idle), a
+// ring with its right half filled (Work), a ring with a check (Done), a solid disc with a paper bang
+// (Wait: needs you) and one with a paper cross (Error). A waiting question is Wait: the kind glyph
+// beside it says it is a question. The rebuilt screens use these; the first-pass screens keep
+// Look and lookGlyph() until they are rebuilt.
+enum class State : uint8_t { Idle, Work, Done, Wait, Error };
+State stateOf(Look look);
+
+// A state's glyph at 16 (the pips), 24, 32 or 48 px, or at a first-pass size (28, 36, 44, 52).
+template <int PX>
+const agentglyph::Glyph& stateGlyph(const State state) {
+  static_assert(PX == 16 || PX == 24 || PX == 32 || PX == 48 || PX == 28 || PX == 36 || PX == 44 || PX == 52,
+                "states come at 16, 24, 32 and 48 px, and at the first pass's 28, 36, 44 and 52");
+  using namespace agentglyph;
+#define AGENTUI_STATE(px) \
+  switch (state) {        \
+    case State::Work:     \
+      return work##px;    \
+    case State::Done:     \
+      return done##px;    \
+    case State::Wait:     \
+      return wait##px;    \
+    case State::Error:    \
+      return error##px;   \
+    default:              \
+      return idle##px;    \
+  }
+  if constexpr (PX == 16) {
+    AGENTUI_STATE(16)
+  } else if constexpr (PX == 24) {
+    AGENTUI_STATE(24)
+  } else if constexpr (PX == 32) {
+    AGENTUI_STATE(32)
+  } else if constexpr (PX == 48) {
+    AGENTUI_STATE(48)
+  } else if constexpr (PX == 28) {
+    AGENTUI_STATE(28)
+  } else if constexpr (PX == 36) {
+    AGENTUI_STATE(36)
+  } else if constexpr (PX == 44) {
+    AGENTUI_STATE(44)
+  } else {
+    AGENTUI_STATE(52)
+  }
+#undef AGENTUI_STATE
+}
+
 // The mark of a permission mode at 20 px: plan, accept edits, auto and don't ask (bolt), bypass
 // (warning). The default mode has none (null).
 const agentglyph::Glyph* modeGlyph(uint8_t permMode);

@@ -8,6 +8,7 @@
 
 #include "Box.h"
 #include "Canvas.h"
+#include "Colophon.h"
 #include "Kinds.h"
 #include "Kit.h"
 #include "Tokens.h"
@@ -162,6 +163,8 @@ struct DeckView {
   // Words from the activity (DeckInputs).
   const char* searching = nullptr;  // "Waiting for the PC"
   const char* windowLabel[2] = {};  // "5h", "wk"
+  // Last, and read by no hash: Blot's stage and touches, set by the activity before each paint.
+  PetTouch pet;
 };
 
 struct DeckInputs {
@@ -223,6 +226,9 @@ struct DeckLayout {
 
 void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out);
 void drawDeck(Canvas& canvas, const DeckLayout& layout, const DeckView& view);
+// Blot is on this Deck: linked, nothing to show and the fun on. The paint that shows him clears the
+// touch he showed.
+bool deckShowsPet(const DeckView& view);
 
 // What a tap at (x, y) opens.
 enum class DeckHit : uint8_t { None, Back, Legend, Hero, Spine, Dock, Pin };

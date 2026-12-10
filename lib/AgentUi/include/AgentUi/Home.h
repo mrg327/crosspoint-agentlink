@@ -83,6 +83,8 @@ struct HomeView {
   const char* searching = nullptr;  // "Waiting for the PC"
   const char* noBook = nullptr;     // "No open book"
   const char* windowLabel[2] = {};
+  // Last, and read by no hash: Blot's stage and touches, set by the activity before each paint.
+  PetTouch pet;
 };
 
 struct HomeInputs {
@@ -137,7 +139,7 @@ HomeHit hitHome(const HomeLayout& layout, int x, int y, int* index = nullptr);
 // What the repaint gate compares. Urgent, stricter than the Deck's: which requests wait, the hero
 // when it waits, whether there is an agent to show at all (the card folds), and the link lost under
 // agents that are shown. The link coming or going with nothing to show, the other agents, states,
-// ages, counts, usage and Blot's mood ride along.
+// ages, counts, usage and Blot's mood ride along. Neither reads `pet`.
 uint32_t urgentHash(const HomeView& view);
 uint32_t allHash(const HomeView& view);
 
