@@ -117,7 +117,7 @@ saying so.
 | # | Rule | Measure |
 | --- | --- | --- |
 | C1 | **One focal point.** A screen has at most one heavy group: the pet (in an empty state with one 48 px glyph beside him), one 48 px glyph, or one answer pair. Everything else is drawn in the 2 px line | T: a scene draws at most two 48 px glyphs, both in one zone, and beside the pet at most one; a 4 px stroke is drawn only inside a 48 px glyph and as the frame or underline of the chosen thing |
-| C2 | **A budget of marks.** A mark is a text run or a glyph outside the content block (a message, a command, code, a book, the map). The pet is three | T: Home 28, Deck 12 + 3 a row, Focus Request 14, Focus Now 20, Details 22, Review 12, Pulse 8, Gauges 10 + 2 a row, Legend 22 a page. On Home, the Deck and Focus that is a third to a half of the first pass |
+| C2 | **A budget of marks.** A mark is a text run or a glyph outside the content block (a message, a command, code, a book, the map, the Legend's rows). The pet is three | T: Home 28, Deck 12 + 3 a row, Focus Request 14, Focus Now 20, Details 22, Review 12, Pulse 8, Gauges 10 + 2 a row, Legend 8 beside its rows. On Home, the Deck and Focus that is a third to a half of the first pass |
 | C3 | **A fact once.** A screen says a thing one way. "Needs you" is one mark. Usage is one bar | T: no scene draws the same state glyph twice for one agent; reviewed by eye |
 | C4 | **Three levels.** Glance (Home, Pulse) answers "does anything need me?". List (Deck) answers "which one, doing what?". Detail (Focus, Review, Gauges) answers the rest. A level adds to the one above and does not repeat it | the tables in §6 name the level of every fact |
 | C5 | **Quiet defaults.** Zero, idle, unknown and "not possible now" draw nothing. No hatched button, no "0", no empty row with a rule | T: no `hatch` op except the lost band and a bar's tail |
@@ -214,7 +214,7 @@ styles, chips, pills, tabs, ribbon and spine go when their last user is rebuilt.
 | **Row** | A list row: a 32 px glyph in the glyph column, a LabelBold name, and in the 72 px row one Fine line under it. No frame. A one-line row is 56 px |
 | **Option row** | A row in a 2 px frame, 56 or 72 px. Picked: a 4 px frame and a check at its right |
 | **Cell** | One button of a bar: a 2 px frame, 72 px high, a glyph (32 px, or 48 px for an answer), optionally one whole Label word beside it. Held: black, glyph white. The hold mark (§6.5) sits at its right end |
-| **Bar** | A row of two or three cells at the bottom of the column, 8 px apart. Deny is always left, Allow always right |
+| **Bar** | Three slots at the bottom of the column, 8 px apart: a left cell, More in the middle (72 px wide), a right cell. Deny is always left, Allow always right, and an act that must be held is always in the right cell. An act that is absent leaves its slot empty, so no cell moves |
 | **Dock** | A row of unframed 32 px glyphs in 72 px cells at the bottom of Home and the Deck |
 | **Sheet** | A panel over the lower part of the column: 2 px frame, white, option rows of 72 px with whole words (§6.5) |
 | **Gauge** | The one bar: a 2 px track, an 8 px solid fill, a pace tick 16 px high, a hatched tail for the projection, and a 72 px figure box |
@@ -261,7 +261,14 @@ them is rebuilt (R9 removes them).
 | `TOUCH_MIN` | 56 | unchanged |
 
 `Font` gains the names `Read`, `ReadBold`, `Fine` and `FineBold` for `Body`, `BodyBold`, `Code`
-and `CodeBold`. `Title` and `Tiny` stay in the enum for the older screens until R9.
+and `CodeBold` (the same values, so the metrics do not move). `Title` and `Tiny` stay in the enum
+for the older screens until R9.
+
+While both generations exist, the second pass's tokens and parts live in the namespace
+`agentui::v2` (`v2::ROW_H`, `v2::drawHead`), because some names are taken with other values
+(`DOCK_H` 64, `W_HEAVY` 6) or by the first Kit (its bar, pips and page dots). A screen is
+converted when it uses nothing of the first generation. R9 deletes the first generation and
+lifts `v2` out.
 
 ## 4. Iconography that belongs to the device
 
@@ -351,9 +358,10 @@ Directions 1 and 3 stay as sheets. `lib/AgentUi/tools/explore.py` keeps them dra
 ### 4.4 The set
 
 Sizes: every glyph exists at 24 px. The ones a row, a cell or the dock draws also at 32 px. The
-states, check, cross, Bluetooth, monitor-check, book and download also at 48 px. The five states
-also at 16 px. A 24 px mask is 72 B, 32 px 128 B, 48 px 288 B: about 66 + 28 + 11 masks and the
-pips come to 11.7 KB, and with the pet (5.2 KB) to 16.9 KB. The first pass's list is 36.2 KB.
+states, check, cross, Bluetooth and Bluetooth off, monitor-check and monitor-off, and download
+also at 48 px. The five states also at 16 px. A 24 px mask is 72 B, 32 px 128 B, 48 px 288 B:
+about 66 + 28 + 12 masks and the pips come to 12.0 KB, and with the pet (5.2 KB) to 17.1 KB. The
+first pass's list is 36.2 KB.
 Both figures leave out the passkey digits (8 KB), which do not change.
 
 Lucide file names (`lib/AgentUi/tools/lucide/`, version 1.89.0, with its licence):
@@ -398,16 +406,18 @@ Kit), the Colophon's dial, the passkey digits, and the pet.
 
 The states, on the 24-unit grid (as `ink_state` in `explore.py` draws them):
 
-| State | Drawing |
+| State (glyph name) | Drawing |
 | --- | --- |
-| idle | a circle of radius 10 at 12, 12, stroked |
-| working | the same, and the half disc right of x = 12 filled |
-| done | the same, and the stroke 8.2, 12.3 to 10.9, 15.0 to 15.8, 9.6 |
-| needs you | the disc filled; in paper a stroke 12, 6.8 to 12, 12.8 and a dot at 12, 16.6 |
-| failed | the disc filled; in paper the strokes 8.6, 8.6 to 15.4, 15.4 and 15.4, 8.6 to 8.6, 15.4 |
+| idle (`idle`) | a circle of radius 10 at 12, 12, stroked |
+| working (`work`) | the same, and the half disc right of x = 12 filled |
+| done (`done`) | the same, and the stroke 8.2, 12.3 to 10.9, 15.0 to 15.8, 9.6 |
+| needs you (`wait`) | the disc filled; in paper a stroke 12, 6.8 to 12, 12.8 and a dot at 12, 16.6 |
+| failed (`error`) | the disc filled; in paper the strokes 8.6, 8.6 to 15.4, 15.4 and 15.4, 8.6 to 8.6, 15.4 |
 
-The first pass has a sixth state glyph, "question". It goes: a waiting question is "needs you",
-and the kind glyph beside it says it is a question. Five states, five moods of the pet.
+The first pass has a sixth state glyph, `question`, a disc with a question mark. It goes: a
+waiting question is "needs you" (`wait`), and the kind glyph beside it says it is a question.
+Five states, five moods of the pet. Until its last first-pass user is rebuilt, `question` at the
+state sizes is the `circle-question-mark` drawing.
 
 ## 5. The pet
 
@@ -435,7 +445,7 @@ asleep). All four are drawn by `explore.py`.
   tallies and the heavy frame that said the same are gone. A tap on him opens the Deck.
 - Deck: he is not on a Deck that has agents. On an empty or quiet Deck he sits in the lead's
   place, asleep. He also draws every empty state with one glyph beside him: never paired
-  (Bluetooth), Bluetooth off, no book yet, handed to the PC, an update running.
+  (Bluetooth), Bluetooth off, no PC, handed to the PC, an update running.
 - Colophon: he sleeps on the sleep page, with his age under him ("day 12").
 - Cost: three bodies and six faces, 5.2 KB (today: five moods, 5.9 KB). About 3 200 black
   pixels (3 400 full grown), under 0.9% of the panel.
@@ -649,7 +659,8 @@ After (12 marks and 3 a row: 27 here):
   eight on the next, so twelve agents take two pages where they took three.
 - **Zones:** head 0, lead 64 to 232, rule 240, rows from 248, foot 680 to 712, dock 716 to 788.
 - **Empty states:** no live agent: the pet asleep in the lead's place. Never paired, or Bluetooth
-  off: the pet and one 48 px glyph. No sentence.
+  off: the pet and one 48 px glyph. No sentence. With the Fun setting off the 48 px glyph stands
+  alone (linked and quiet: the monitor with a check).
 
 ### 6.3 Desk mode (list, on a stand)
 
@@ -670,8 +681,8 @@ After:
 
 - Desk mode is the Deck with one-line rows of 56 px and the pin in the dock underlined. Nothing
   else differs.
-- No age is drawn, so the Desk hash changes only with a state, a name or a line of the lead. On a
-  quiet desk the panel is not refreshed at all. The 5 min cosmetic floor stays in the code as the
+- No age is drawn, so the Desk hash changes only with a state, a name, a row's line or a usage
+  bar that moved by a 5% step. On a quiet desk the panel is not refreshed at all. The 5 min cosmetic floor stays in the code as the
   upper bound, and PLAN.md 7.11 is corrected to say 5 min.
 
 ### 6.4 Gauges (detail)
@@ -754,7 +765,7 @@ After (at most 14 marks; 56 px of chrome, 72 px of answers):
 |  >_    Run shell command                     |  title 56
 |        Build the release and run it with the |  the agent's note, Fine
 |  cargo build --release --locked --target     |  the content, no box: 21 lines of
-|   x86_64-unknown-linux-gnu &&                |    Fine where 11 fitted
+|   x86_64-unknown-linux-gnu &&                |    Fine where 10 to 15 fitted
 |   RUST_LOG=agentlink=debug ./target/         |
 |   x86_64-unknown-linux-gnu/release/          |
 |   agentlinkd --trace /tmp/t                  |
@@ -794,7 +805,7 @@ The sheet, after a tap on More:
   press.
 - **Several requests:** a "1/3" tag at the right of the title row, tap for the next, as today.
 - **Options and questions:** option rows of 56 px in the content block; picked is a 4 px frame and
-  a check, not a black row. The bar keeps today's acts in today's order.
+  a check, not a black row. Send takes the bar's right cell once a form is complete.
 - **Zones:** head 0, title 64 to 120, note 120 to 152 (kept empty when there is none), content
   160 to 668, notice 676 to 708, bar 716 to 788. The sheet is anchored at 788 and is 264 px high
   with three rows (the Always row is 104).
@@ -803,6 +814,26 @@ The sheet, after a tap on More:
   down closes it and does nothing else. Side keys move the 4 px frame; Confirm acts on the
   framed row (a hold where the row needs one). A change of request, session or rule closes it and
   drops any hold.
+
+Where each act of the first pass lives (`FocusAct`; the Now page's acts are built in R6):
+
+| Act | Second pass |
+| --- | --- |
+| Allow (hold 1 s), Send (hold 1 s) | the bar's right cell |
+| Deny, Dismiss | the bar's left cell |
+| Option, Toggle | option rows in the content block; an option that grants holds 1.5 s, as today |
+| Always (hold 1.5 s) | the sheet's first row |
+| On PC | the sheet: "Answer on the PC" |
+| Review | the sheet: "Read it all"; a tap on the content |
+| Keys | the Now bar's left cell: Type |
+| Stop (hold 1 s) | the Now bar's right cell, while the agent works |
+| Reply (hold 1 s) | reply rows in the Now page's content block |
+| Message | a tap on the message opens it in Review |
+| Unqueue | the cross of the queued row |
+| Bell, Snooze, On PC, Rerun (hold 1 s) | the Now page's sheet |
+
+An act that the request or the PC does not offer has no cell and no row: its slot stays empty
+and the other cells do not move. More is drawn only when the sheet has a row.
 
 ### 6.6 Focus: the Now page (detail)
 
@@ -843,9 +874,9 @@ After (at most 20 marks):
 |  doublings. The tests pass.                  |
 |                                              |
 |                                              |  notice line
-| +----------------+ +---------------+ +------+|
-| | [kb]  Type     | | [st]  Stop  o | | ...  ||  type, stop (hold 1 s), more
-| +----------------+ +---------------+ +------+|
+| +----------------+ +------+ +---------------+|
+| | [kb]  Type     | | ...  | | [st]  Stop  o ||  type, more, stop (hold 1 s)
+| +----------------+ +------+ +---------------+|
 +----------------------------------------------+
 ```
 
@@ -858,7 +889,8 @@ After (at most 20 marks):
   with whole words and a 4 px frame when on. Model, mode, branch, pull request, context, the
   turn's figures and the calls are on Details.
 - **Words stay where the user test asked for them:** Type and Stop keep a whole Label word beside
-  the glyph. Stop is drawn only while the agent works; without it Type takes its room.
+  the glyph. Stop is drawn only while the agent works; its slot is empty otherwise, so nothing
+  moves when a turn ends. A translation that does not fit its cell is left out, never cut.
 - **A queued message** takes the last row of the content block, with its cross (tap: drops it).
   The message above it then has 11 lines.
 - **Zones:** head 0, state 64 to 136, content 144 to 668, notice 676 to 708, bar 716 to 788.
@@ -913,15 +945,17 @@ After (at most 12 marks):
 |   fn backs_off() {                           |  code, 24 px pitch
 |       let mut r = Retry::new();              |
 |                   . . . . o                  |  foot 32: dots, or a notice
-| +----------------+ +------+ +---------------+|
-| |       x        | | ...  | |      v      o ||  the same bar as Focus
-| +----------------+ +------+ +---------------+|
+| +----------------+          +---------------+|
+| |       x        |          |      v      o ||  the Focus bar's two answer cells
+| +----------------+          +---------------+|
 +----------------------------------------------+
 ```
 
 - Review was the calm screen of the first pass and changes least. Its head no longer changes
   font: the diff counts move to a path line. Its foot line is always in the same place. Its last
-  page uses the Focus bar, cell for cell, so the answers are where the hand learned them.
+  page has the two answer cells of the Focus bar in the same boxes, so the answers are where the
+  hand learned them. More is not drawn there: Always and Answer on the PC stay on the Request
+  page, as in the first pass.
 - The 500 ms guard after a page turn stays. Answered elsewhere: the cells are absent and the
   monitor-check glyph stands in the notice line with one Label line.
 - 27 lines a page, 23 on a last page.
@@ -950,8 +984,9 @@ After:
 ```
 
 - A printed book has a running head: a quiet line over the text with the title on it. Folio's
-  mark on a book page becomes one. It is the same Head part as everywhere, in its slim form.
-  The other agents are pips at its right: at most four, then "+n".
+  mark on a book page becomes one. It is the same Head part as everywhere, in its slim form:
+  a 24 px state glyph, the name in Fine bold, the title in Fine. The other agents are pips at
+  its right: at most four, then "+n".
 - **Goes:** the card, its frame and black tab, the kind glyph, the "+2" pill, the chevron, the
   turn's figures, the error's prose. The band shrinks from 52 to 32 px, which gives most book
   settings a line of text back.
@@ -965,26 +1000,31 @@ After:
 
 ### 6.10 Legend (reference)
 
-Before: twenty entries a page in two columns, a 36 px glyph and one word each (42 marks). After:
+Before: twenty entries a page in a grid of three columns, a 36 px glyph over one word each (42
+marks). After, a list of symbols as a printed book has one:
 
 ```
 +----------------------------------------------+
-| <  (i)                             o . . [#=]|
-|  States                                      |  a caption in Fine
-|  (!)   Needs you: a request waits            |  rows of 56: a 32 px glyph and a
-|  (~)   Working                               |    phrase in Label
+| <  (i)                           o . . . [#=]|
+|  States                                      |  a caption in Fine where a group starts
+|  (!)   Needs you: a request waits            |  rows on a 32 px pitch: a 24 px glyph
+|  (~)   Working                               |    and a phrase in Label
 |  (v)   Done                                  |
 |  (x)   Failed                                |
 |  ( )   Idle                                  |
-|  /|    There is more: tap to read it all     |
+|  Kinds                                       |
+|  >_    A shell command                       |
+|  /     An edit to a file                     |
 +----------------------------------------------+
 ```
 
-- One column, at most nine rows a page, a phrase where there was a word. The set of glyphs is
-  smaller (five states, not six; no private pet marks), so the pages grow by one or two, not by
-  half.
-- New rows: the pet and his moods, the dog-ear, the sheet, the hold mark, the pips.
-- The settings page keeps its rows. A chosen value shows the 4 px underline.
+- One column, 20 rows a page, a phrase where there was a word. The rows are not tap targets, so
+  they keep the line pitch, not the 56 px of a row. About five pages where there were four.
+- The rows are the Legend's content. Beside them the page has its head and nothing else.
+- Fewer entries need explaining: the sheet's rows carry their own words, and there are five
+  states, not six. New rows: the pet and his moods, the dog-ear, More, the hold mark, the pips,
+  the lost band.
+- The settings page keeps its rows of 56 px. A chosen value shows the 4 px underline.
 
 ### 6.11 The Colophon and the older screens
 
@@ -1002,7 +1042,7 @@ Before: twenty entries a page in two columns, a 36 px glyph and one word each (4
 | No press for 500 ms after a page turn; Deny left, Allow right (audit P0-2) | unchanged; the same guard after the sheet paints | P0-2 tests, new sheet guard test |
 | A tap hits only what is drawn; a stale touch repaints and does nothing (audit P0-3) | hit tests come from the new layouts; a cell that is absent has no box | P0-3 tests, rewritten per layout |
 | A standing rule is shown whole, with scope and breadth; too long locks it (audit P0-4) | the rule is shown whole in the sheet's Always row; a rule that does not fit in two Fine lines locks the row | P0-4 tests, moved to the sheet |
-| Read before answer: a request with a review body is answered on Review's last page | unchanged. More of it fits on the Request page (21 lines), so fewer requests need Review | `ReviewTest` |
+| Read before answer: the whole request can be read on the reader (Review), and in Review the answers are on the last page only (PLAN 7.9) | unchanged. The Request page shows 21 lines where it showed 10 to 15, a dog-ear says when there is more, and a tap on the content opens Review | `ReviewTest` |
 | Hold hint on a first short press; stepped countdown; the handed screen; expired marks; the failed card; the form summary; words with the Now bar's marks (user test, NOTES H12) | each kept; the hint and a refusal use the notice line, the words are whole | `ctest -R "UserTest\|Countdown\|HoldHint\|Format"` |
 | Deny and Allow have equal weight | both are 2 px cells with 48 px glyphs; no black Allow | `CalmTest` |
 
@@ -1044,7 +1084,7 @@ countdown.
 | The whole second pass, at any commit | +60 KB: at most 5 651 898 B (86.2% of the slot) |
 | At the end of R9 | at or under the baseline: 5 591 898 B |
 
-The end can be under the baseline because the glyph list shrinks from 36.2 KB to about 16.9 KB
+The end can be under the baseline because the glyph list shrinks from 36.2 KB to about 17.1 KB
 (§4.4), the first Kit goes, and every screen draws less. The peak is in R2 to R6, while a rebuilt
 screen links the new sizes and the others still link the old ones: expect +8 to +15 KB there.
 Nothing of the exploration sheets is linked: `explore.py`, `svgline.py` and the Lucide files are
@@ -1140,12 +1180,12 @@ The exploration sheets are finished. No screen looks different yet.
 
 **Must.**
 
-1. Tokens of §3.8, added; the old ones stay. `Font` gets the four new names.
-2. The parts of §3.6 in `Parts.h`: head (with its slim form), lost band, rule, row, option row,
-   cell, bar, dock, sheet (layout, draw, hit), gauge, pips, page dots, notice line, dog-ear, tag,
-   pet. Each has a layout function that works from tokens only and never measures text, and a
-   draw function. No heap. Glyphs are passed in, so the parts work with the first-pass masks
-   until R2. `drawPet` draws today's mood mask until R2.
+1. Tokens of §3.8, added in `agentui::v2`; the old ones stay. `Font` gets the four new names.
+2. The parts of §3.6 in `Parts.h`, in `agentui::v2`: head (with its slim form), lost band, rule,
+   row, option row, cell, bar, dock, sheet (layout, draw, hit), gauge, pips, page dots, notice
+   line, dog-ear, tag, pet. Each has a layout function that works from tokens only and never
+   measures text, and a draw function. No heap. Glyphs are passed in, so the parts work with the
+   first-pass masks until R2. `drawPet` draws today's mood mask until R2.
 3. `CalmTest`: the rules marked T in §2 as checks over the scenes, driven by a table that lists
    which scenes are converted and their budget of marks. In R1 only `kit2` is converted; for all
    other scenes the test prints its numbers and passes.
@@ -1190,8 +1230,10 @@ thanks flag), the wake path of Home (the waking flag), `lib/AgentUi/test/` (new 
 
 1. The generator draws every name of the table in §4.4 from its Lucide file with
    `svgline.stroke_rows`: a 2 px line up to 36 px, 4 px from 44 px. The states are the ink
-   family of §4.4. The hold marks, the dial and the passkey digits stay drawn shapes, the hold
-   ring in the 2 px line.
+   family of §4.4 (`idle`, `work`, `done`, `wait`, `error`). The hold marks, the dial and the
+   passkey digits stay drawn shapes, the hold ring in the 2 px line. `Kinds` gets the five-state
+   mapping for the rebuilt screens (a waiting question is `wait`); the first-pass mapping stays
+   for the first-pass screens until R9.
 2. It emits every (name, size) pair the screens draw today, so nothing moves, and the new sizes:
    every name at 24, the row, cell and dock glyphs at 32, the 48 px list, the five states at 16.
 3. The pet: three body masks of 96 px and six face masks of 48 px (§5.4), from the shapes in
@@ -1241,8 +1283,9 @@ droplet, Blot, Blot with a curl and a drop. Without a device: `ctest --test-dir 
    works, else the Deck. The book and the recent rows as today. Keys as HOME.md, with the 4 px
    underline on the chosen zone.
 4. The fold and its state are removed. The zones never change size.
-5. Quiet, never paired, Bluetooth off, no PC, no book, link lost (the lost band): each drawn with
-   the pet and at most one 48 px glyph and one Label line.
+5. Quiet, never paired, Bluetooth off, no PC, link lost (the lost band): each drawn with the pet
+   and at most one 48 px glyph and one Label line. No book: the book zone holds the 32 px
+   `book-open` glyph in the glyph column and one Label line.
 6. Hashes: the urgent hash holds the lead's state, request and title and the pips; book progress
    is cosmetic. The pet's flags are in neither.
 7. The two Home faults of §1.3 are gone. `CalmTest` is on for every `home-*` scene at 28 marks.
@@ -1281,7 +1324,8 @@ with agents working: 0 paints unless a state changed. Without a device:
 2. A row's Fine line by state: what it asks, what it does, how it ended, the error's start.
    No age, context, chips or figures on the Deck.
 3. Desk mode: rows of 56 px with the name in Read bold; the pin underlined; `deskHash` holds no
-   age, so a quiet desk does not repaint.
+   age (a state, a name, a row's line, a usage bar by 5% steps), so a quiet desk does not
+   repaint.
 4. Gauges: the one gauge part, one figure role, the time to the reset as a tag, a row of 56 px an
    agent for context. The lost band, not a hatched body. Unknown is an empty track.
 5. Empty states with the pet (§6.2). Hit tests and hashes from the new layouts.
@@ -1368,8 +1412,9 @@ Review. (9) Side keys and swipes turn Request, Now, Details; the dots follow. Wi
 1. The state block (48 px state glyph, one or two Label lines, the age as a tag) and one content
    block for every state: the last message in Read without a card, the question with its reply
    rows (hold 1 s), the error, the job, the handed screen.
-2. The bar: Type and, while the agent works, Stop (hold 1 s), each a 32 px glyph with a whole
-   Label word, and More. A queued message is the content block's last row with its cross.
+2. The bar: Type in the left cell, More in the middle, Stop in the right cell (hold 1 s, drawn
+   only while the agent works; its slot is empty otherwise). Type and Stop are a 32 px glyph
+   with a whole Label word. A queued message is the content block's last row with its cross.
 3. The sheet's rows: On PC, Notify when done, Snooze 30 min (a 4 px frame and a check when on),
    Run again (hold 1 s, only after a job ended). The sheet of R5, with its guard.
 4. Details: four lines of tags (model and mode, branch and pull request, the context gauge, the
@@ -1385,8 +1430,8 @@ for the content block (a test); no word in a cell is cut; flash is at or under R
 `pair-focus-trail-full.png`.
 
 **Hardware test H18. Now and Details.** (1) A working agent: the half disc, what it does, its
-age; the last message as plain text. Type, Stop, More. (2) Hold Stop 1 s: the turn stops; Stop
-is gone from the bar and Type is wider. (3) More: four rows with whole words; tap Notify: the row
+age; the last message as plain text. Type, More, Stop. (2) Hold Stop 1 s: the turn stops; Stop
+is gone from the bar and nothing else moved. (3) More: four rows with whole words; tap Notify: the row
 is framed heavy with a check, 1 paint; again: off. (4) A finished turn with a question: the reply
 rows; hold one: it is typed. (5) A failed turn: the solid disc with the cross and the error's
 text. (6) Details: the model, branch, context and the turn's figures are here and nowhere else;
@@ -1408,15 +1453,17 @@ tap a call: the foot line names it. Without a device:
 
 1. Review: the head in one font; a path line with the kind glyph, the path and the diff counts;
    code in Fine on a 24 px pitch (27 lines, 23 on a last page); the foot line at one place; the
-   last page's bar is the Focus bar with its sheet (Always, Answer on the PC); the 500 ms guard;
+   last page's bar is the Focus bar's layout with Deny and Allow in the same boxes and no More;
+   the 500 ms guard;
    answered elsewhere: no cells, the monitor-check glyph and one line. A message's last page
    keeps Type and On PC, as cells with words.
-2. Legend: one column, at most nine rows of 56 px a page, a 32 px glyph and a phrase. Pages:
-   states; kinds; actions; marks (the pet's moods, the dog-ear, the hold mark, the pips, the lost
-   band, the sheet); settings, with the 4 px underline on the chosen value.
+2. Legend: one column, 20 rows a page on a 32 px pitch, a 24 px glyph and a phrase in Label, a
+   Fine caption where a group starts. Groups: states; kinds; actions; marks; drawn things (the
+   pet's moods, the dog-ear, More, the hold mark, the pips, the lost band, usage and its pace
+   tick). Then the settings rows of 56 px, with the 4 px underline on the chosen value.
 3. Colophon: the three type sizes, the pet asleep with "day N" under him, the week as seven pips,
    the dial as it is.
-4. `CalmTest` is on for `review-*` (12 marks), `legend-*` (22) and `colophon-*`.
+4. `CalmTest` is on for `review-*` (12 marks), `legend-*` (8 beside the rows) and `colophon-*`.
 
 **Done when.** The checks pass; Review's paging tests pass with the new line counts; the Legend
 names every glyph of §4.4 that a screen draws; flash is within 1 KB of R6.
@@ -1428,8 +1475,8 @@ names every glyph of §4.4 that a screen draws; flash is within 1 KB of R6.
 the head does not change as you page; 1 fast refresh a page; the dots stay in their line.
 (2) On the last page tap where the page-turn zone is, within 0.5 s of the turn: nothing is sent.
 Deny is left, Allow right, as on the request. (3) Answer on the PC while Review is open: the
-cells go, the monitor with a check shows. (4) The Legend: nine rows a page, each glyph the one
-the screens draw; the settings toggle with 1 paint each. (5) Let the reader sleep: the Colophon
+cells go, the monitor with a check shows. (4) The Legend: one column, twenty rows a page, each
+glyph the one the screens draw; the settings toggle with 1 paint each. (5) Let the reader sleep: the Colophon
 shows the pet asleep, "day N", the week's pips; no more flashes than the default sleep screen.
 Without a device: `ctest --test-dir build/aui -R "Review|Legend|Colophon|Calm"`.
 
@@ -1440,13 +1487,13 @@ Without a device: `ctest --test-dir build/aui -R "Review|Legend|Colophon|Calm"`.
 **Design.** §3.6 (the head's slim form), §6.9.
 
 **Files.** `lib/AgentUi/include/AgentUi/Pulse.h`, `src/Pulse.cpp`, `test/PulseScenes.*`,
-`test/PulseTest.cpp`, `src/activities/agentlink/AgentBanner.*`, the readers that call
-`agentbanner::band()` (`src/activities/reader/EpubReaderActivity.cpp` and the others: the
-number changes, their code does not).
+`test/PulseTest.cpp`, `src/activities/agentlink/AgentBanner.*`,
+`src/activities/reader/EpubReaderActivity.*` (the one reader that calls `agentbanner::band()`:
+the number changes, its code should not).
 
 **Must.**
 
-1. The running head: 32 px, a 24 px state glyph, the name in LabelBold, the title in Label cut to
+1. The running head: 32 px, a 24 px state glyph, the name in FineBold, the title in Fine cut to
    the room, the other agents as 16 px pips at the right (four, then "+n"), a hairline under it.
    Nothing waits, finished or failed: the pips alone, no rule.
 2. The band is 32 px where it was 52, the head 32 where the banner was 48, the refreshed strip 48
