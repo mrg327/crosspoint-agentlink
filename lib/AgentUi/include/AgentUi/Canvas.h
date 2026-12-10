@@ -12,8 +12,23 @@ struct Glyph;
 namespace agentui {
 
 // The eight type roles (PLAN 6.2). The panel maps them to its built-in fonts (GfxCanvas), the PC to
-// the same TTFs at the same pixel sizes (RecordCanvas, tools/preview.py).
-enum class Font : uint8_t { Title, Body, BodyBold, Label, LabelBold, Code, CodeBold, Tiny };
+// the same TTFs at the same pixel sizes (RecordCanvas, tools/preview.py). The second pass
+// (REFINE.md 3.2) uses three sizes: Read (Body), Label and Fine (Code); Read and Fine are other names
+// for the same values, so the metrics do not move. Title and Tiny are for the older screens.
+enum class Font : uint8_t {
+  Title,
+  Body,
+  BodyBold,
+  Label,
+  LabelBold,
+  Code,
+  CodeBold,
+  Tiny,
+  Read = Body,
+  ReadBold = BodyBold,
+  Fine = Code,
+  FineBold = CodeBold,
+};
 constexpr int FONT_COUNT = 8;
 
 // Screens draw through this and nothing else.

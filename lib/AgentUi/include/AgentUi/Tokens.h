@@ -52,4 +52,48 @@ constexpr int MAX_DOTS = 7;  // more pages read "3 / 9"
 constexpr int LINE_H[8] = {45, 40, 40, 30, 30, 25, 25, 20};
 constexpr int ASCENT[8] = {36, 32, 32, 24, 24, 20, 20, 16};
 
+// ---- The second pass (docs/agentlink/overhaul/REFINE.md 3.8). Some names above are taken with other
+// values (DOCK_H, W_HEAVY, PIP), so the second pass's live in v2 until the first generation goes.
+namespace v2 {
+
+constexpr int UNIT = 8;       // every box edge is on this grid, from the screen area's origin
+constexpr int MARGIN = 16;    // the area less this on each side is the column
+constexpr int GAP = 8;        // lines that belong together
+constexpr int GAP_ZONE = 16;  // between zones
+
+// The picture columns at the column's left, and where text beside each starts.
+constexpr int GLYPH_COL = 48;
+constexpr int INDENT_GLYPH = 64;
+constexpr int INDENT_PET = 112;
+constexpr int INDENT_COVER = 160;
+
+constexpr int HEAD_H = 56;
+constexpr int HEAD_SLIM_H = 32;  // the running head on a book page
+constexpr int ROW_H = 72;        // a row with a second line
+constexpr int ROW1_H = 56;       // a row with one line
+constexpr int LEAD_H = 168;
+constexpr int CELL_H = 72;
+constexpr int DOCK_H = 72;
+constexpr int FOOT_H = 32;  // a foot, a notice line
+
+constexpr int RADIUS = 6;  // the one radius
+constexpr int W_LINE = 2;
+constexpr int W_HEAVY = 4;  // the chosen thing, and the 48 px glyphs
+
+constexpr int GLYPH_S = 24;
+constexpr int GLYPH_M = 32;
+constexpr int GLYPH_L = 48;
+constexpr int PET = 96;
+constexpr int PIP = 16;
+constexpr int PIP_GAP = 8;
+constexpr int FIGURE_W = 72;  // "100%" in Label is 65 px
+constexpr int TOUCH_MIN = 56;
+
+// The three type sizes' line pitches: Read (Noto Sans 14), Label (Ubuntu Sans 12), Fine (Ubuntu Sans 10).
+constexpr int PITCH_READ = 40;
+constexpr int PITCH_LABEL = 32;
+constexpr int PITCH_FINE = 24;
+
+}  // namespace v2
+
 }  // namespace agentui
