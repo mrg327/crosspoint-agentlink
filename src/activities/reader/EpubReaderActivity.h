@@ -184,7 +184,14 @@ class EpubReaderActivity final : public ReaderActivity {
   void clearDeferredReposition();
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  // Spine item holding the given book percent (0-100), or -1 without a book.
+  // spineProgress, if given, receives the position within that item (0-1).
+  int spineIndexForPercent(int percent, float* spineProgress) const;
   void jumpToPercent(int percent);
+  // Go to % label: the TOC title of the chapter at that percent.
+  static void chapterLabelForPercent(void* ctx, int percent, char* out, size_t outSize);
+  void openPercentSelection(bool cancelReopensMenu);
+  bool wasStatusBarTapped() const;
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   int currentTocIndex() const;
   // Live section position, or the values cached before a child screen

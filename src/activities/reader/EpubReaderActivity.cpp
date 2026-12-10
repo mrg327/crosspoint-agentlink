@@ -16,11 +16,13 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
+#include <Utf8.h>
 #include <WiFi.h>
 #include <esp_system.h>
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -1036,6 +1038,16 @@ void EpubReaderActivity::loop() {
     }
   }
 
+  // A status bar tap opens Go to % instead of turning the page. Keep this above the
+  // page-turn handling below: detectTouchPageTurn() also reports this tap.
+  if (!atEndOfBook && section && wasStatusBarTapped()) {
+    automaticPageTurnActive = false;
+    pendingManualTurn = 0;
+    haptic_feedback::touchAction();
+    openPercentSelection(/*cancelReopensMenu=*/false);
+    return;
+  }
+
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
   if (confirmReleased || touchMenu) {
     if (touchMenu) haptic_feedback::touchAction();
@@ -1151,19 +1163,18 @@ void EpubReaderActivity::loop() {
   requestUpdate();
 }
 
-void EpubReaderActivity::jumpToPercent(int percent) {
-  if (!epub) return;
+int EpubReaderActivity::spineIndexForPercent(int percent, float* spineProgress) const {
+  if (!epub) return -1;
   const size_t bookSize = epub->getBookSize();
-  if (bookSize == 0) return;
+  if (bookSize == 0) return -1;
+  const int spineCount = epub->getSpineItemsCount();
+  if (spineCount == 0) return -1;
 
   percent = clampPercent(percent);
 
   size_t targetSize =
       (bookSize / 100) * static_cast<size_t>(percent) + (bookSize % 100) * static_cast<size_t>(percent) / 100;
   if (percent >= 100) targetSize = bookSize - 1;
-
-  const int spineCount = epub->getSpineItemsCount();
-  if (spineCount == 0) return;
 
   int targetSpineIndex = spineCount - 1;
   size_t prevCumulative = 0;
@@ -1174,11 +1185,21 @@ void EpubReaderActivity::jumpToPercent(int percent) {
     prevCumulative = (found > 0) ? epub->getCumulativeSpineItemSize(found - 1) : 0;
   }
 
-  const size_t cumulative = epub->getCumulativeSpineItemSize(targetSpineIndex);
-  const size_t spineSize = (cumulative > prevCumulative) ? (cumulative - prevCumulative) : 0;
-  pendingSpineProgress =
-      (spineSize == 0) ? 0.0f : static_cast<float>(targetSize - prevCumulative) / static_cast<float>(spineSize);
-  pendingSpineProgress = std::clamp(pendingSpineProgress, 0.0f, 1.0f);
+  if (spineProgress) {
+    const size_t cumulative = epub->getCumulativeSpineItemSize(targetSpineIndex);
+    const size_t spineSize = (cumulative > prevCumulative) ? (cumulative - prevCumulative) : 0;
+    const float progress =
+        (spineSize == 0) ? 0.0f : static_cast<float>(targetSize - prevCumulative) / static_cast<float>(spineSize);
+    *spineProgress = std::clamp(progress, 0.0f, 1.0f);
+  }
+  return targetSpineIndex;
+}
+
+void EpubReaderActivity::jumpToPercent(const int percent) {
+  float spineProgress = 0.0f;
+  const int targetSpineIndex = spineIndexForPercent(percent, &spineProgress);
+  if (targetSpineIndex < 0) return;
+  pendingSpineProgress = spineProgress;
 
   {
     RenderLock lock;
@@ -1189,6 +1210,47 @@ void EpubReaderActivity::jumpToPercent(int percent) {
     section.reset();
   }
   requestUpdate();
+}
+
+void EpubReaderActivity::chapterLabelForPercent(void* ctx, const int percent, char* out, const size_t outSize) {
+  const auto* self = static_cast<const EpubReaderActivity*>(ctx);
+  const int spineIndex = self->spineIndexForPercent(percent, nullptr);
+  const int tocIndex = spineIndex >= 0 ? self->epub->getTocIndexForSpineIndex(spineIndex) : -1;
+  // Same title the status bar shows once the jump lands.
+  const auto title = tocIndex >= 0 ? self->epub->getTocItem(tocIndex).title : std::string();
+  snprintf(out, outSize, "%s", title.empty() ? tr(STR_UNNAMED) : title.c_str());
+  // snprintf cuts by bytes; drop a split multi-byte character at the end.
+  out[utf8SafeTruncateBuffer(out, static_cast<int>(strlen(out)))] = '\0';
+}
+
+void EpubReaderActivity::openPercentSelection(const bool cancelReopensMenu) {
+  const int initialPercent = bookPercentFor(chapterPosition());
+  startActivityForResult(std::make_unique<EpubReaderPercentSelectionActivity>(
+                             renderer, mappedInput, initialPercent, &EpubReaderActivity::chapterLabelForPercent, this),
+                         [this, cancelReopensMenu](const ActivityResult& result) {
+                           if (!result.isCancelled) {
+                             jumpToPercent(std::get<PercentResult>(result.data).percent);
+                           } else if (cancelReopensMenu) {
+                             openReaderMenu();
+                           }
+                         });
+}
+
+bool EpubReaderActivity::wasStatusBarTapped() const {
+  if (!SETTINGS.touchReaderControls || !mappedInput.hasTouch()) return false;
+  const int statusBarHeight = UITheme::getReaderStatusBarHeight();
+  if (statusBarHeight == 0) return false;  // nothing drawn to tap
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return false;
+  int marginTop, marginRight, marginBottom, marginLeft;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  // From the top of the status text (BaseTheme::drawStatusBar) to the screen edge, but at
+  // least a finger's height (FreeInkUI's 44 px minimum touch size).
+  constexpr int MIN_TOUCH_HEIGHT = 44;
+  const int band =
+      std::max(MIN_TOUCH_HEIGHT, statusBarHeight + marginBottom + 4 - BoardConfig::ACTIVE.statusBarOffsetY);
+  return y >= renderer.getScreenHeight() - band;
 }
 
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
@@ -1329,19 +1391,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::FRONTLIGHT:
       // Handled in-place by EpubReaderMenuActivity using the live frontlight HAL.
       break;
-    case EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT: {
-      const int initialPercent = bookPercentFor(chapterPosition());
-      startActivityForResult(
-          std::make_unique<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent),
-          [this](const ActivityResult& result) {
-            if (result.isCancelled) {
-              openReaderMenu();
-            } else {
-              jumpToPercent(std::get<PercentResult>(result.data).percent);
-            }
-          });
+    case EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT:
+      openPercentSelection(/*cancelReopensMenu=*/true);
       break;
-    }
     case EpubReaderMenuActivity::MenuAction::DICTIONARY: {
       openDictionaryWordSelect();
       break;

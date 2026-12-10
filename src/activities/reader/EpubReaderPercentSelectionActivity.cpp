@@ -25,8 +25,13 @@ constexpr int kLargeStep = 10;
 
 EpubReaderPercentSelectionActivity::EpubReaderPercentSelectionActivity(GfxRenderer& renderer,
                                                                        MappedInputManager& mappedInput,
-                                                                       const int initialPercent)
-    : Activity("EpubReaderPercentSelection", renderer, mappedInput), UiAppHost(renderer), percent(initialPercent) {}
+                                                                       const int initialPercent, const LabelFn labelFn,
+                                                                       void* labelCtx)
+    : Activity("EpubReaderPercentSelection", renderer, mappedInput),
+      UiAppHost(renderer),
+      percent(initialPercent),
+      labelFn(labelFn),
+      labelCtx(labelCtx) {}
 
 void EpubReaderPercentSelectionActivity::onEnter() {
   Activity::onEnter();
@@ -152,8 +157,15 @@ void EpubReaderPercentSelectionActivity::percentScreen(UiScreen& screen, void* u
 }
 
 void EpubReaderPercentSelectionActivity::buildPercentScreen(UiScreen& screen) {
+  const int shown = percent;  // the loop task may change it mid-build
   char readout[16];
-  snprintf(readout, sizeof(readout), "%d%%", percent);
+  snprintf(readout, sizeof(readout), "%d%%", shown);
+  // Render task only: the lookup may read the book cache, so a drag pays for
+  // one per drawn frame rather than one per percent step.
+  if (labelFn && labelPercent != shown) {
+    labelFn(labelCtx, shown, label, sizeof(label));
+    labelPercent = shown;
+  }
   char hint1[64];
   snprintf(hint1, sizeof(hint1), "%s %d%%", I18N.get(StrId::STR_STEP_HINT_FRONT), kSmallStep);
   char hint2[64];
@@ -162,7 +174,8 @@ void EpubReaderPercentSelectionActivity::buildPercentScreen(UiScreen& screen) {
   UiSliderDialogSpec spec;
   spec.title = tr(STR_GO_TO_PERCENT);
   spec.readout = readout;
-  spec.value = percent;
+  spec.message = labelFn ? label : nullptr;
+  spec.value = shown;
   spec.max = 100;
   spec.minLabel = "0%";
   spec.maxLabel = "100%";
