@@ -682,8 +682,9 @@ After:
 - Desk mode is the Deck with one-line rows of 56 px and the pin in the dock underlined. Nothing
   else differs.
 - No age is drawn, so the Desk hash changes only with a state, a name, a row's line or a usage
-  bar that moved by a 5% step. On a quiet desk the panel is not refreshed at all. The 5 min cosmetic floor stays in the code as the
-  upper bound, and PLAN.md 7.11 is corrected to say 5 min.
+  bar that moved by a 5% step. On a quiet desk the panel is not refreshed at all. The 5 min
+  cosmetic floor stays in the code as the upper bound, and PLAN.md 7.11 is corrected to say
+  5 min.
 
 ### 6.4 Gauges (detail)
 
@@ -1319,7 +1320,7 @@ with agents working: 0 paints unless a state changed. Without a device:
 **Must.**
 
 1. The lead of 168 px for any number of agents; rows of 72 px; six rows on the first page, eight
-   on the next; the Kit's page dots; the dock with the usage cell (two gauges, no figures; an
+   on the next; the page dots part; the dock with the usage cell (two gauges, no figures; an
    unknown value is an empty track), the Legend and, on a USB host, the pin.
 2. A row's Fine line by state: what it asks, what it does, how it ended, the error's start.
    No age, context, chips or figures on the Deck.
@@ -1431,11 +1432,11 @@ for the content block (a test); no word in a cell is cut; flash is at or under R
 
 **Hardware test H18. Now and Details.** (1) A working agent: the half disc, what it does, its
 age; the last message as plain text. Type, More, Stop. (2) Hold Stop 1 s: the turn stops; Stop
-is gone from the bar and nothing else moved. (3) More: four rows with whole words; tap Notify: the row
-is framed heavy with a check, 1 paint; again: off. (4) A finished turn with a question: the reply
-rows; hold one: it is typed. (5) A failed turn: the solid disc with the cross and the error's
-text. (6) Details: the model, branch, context and the turn's figures are here and nowhere else;
-tap a call: the foot line names it. Without a device:
+is gone from the bar and nothing else moved. (3) More: three rows with whole words; tap Notify:
+the row is framed heavy with a check, 1 paint; again: off. (4) A finished turn with a question:
+the reply rows; hold one: it is typed. (5) A failed turn: the solid disc with the cross and the
+error's text. (6) Details: the model, branch, context and the turn's figures are here and
+nowhere else; tap a call: the foot line names it. Without a device:
 `ctest --test-dir build/aui -R "FocusNow|Trail|Calm"`.
 
 ### R7. Review, the Legend and the Colophon
@@ -1452,11 +1453,11 @@ tap a call: the foot line names it. Without a device:
 **Must.**
 
 1. Review: the head in one font; a path line with the kind glyph, the path and the diff counts;
-   code in Fine on a 24 px pitch (27 lines, 23 on a last page); the foot line at one place; the
-   last page's bar is the Focus bar's layout with Deny and Allow in the same boxes and no More;
-   the 500 ms guard;
+   code in Fine on a 24 px pitch (27 lines, 23 on a last page), prose in Read on its 40 px pitch
+   (16 lines, 14 on a last page, as before); the foot line at one place; the last page's bar is
+   the Focus bar's layout with Deny and Allow in the same boxes and no More; the 500 ms guard;
    answered elsewhere: no cells, the monitor-check glyph and one line. A message's last page
-   keeps Type and On PC, as cells with words.
+   keeps Type (left) and On PC (right), as cells with words.
 2. Legend: one column, 20 rows a page on a 32 px pitch, a 24 px glyph and a phrase in Label, a
    Fine caption where a group starts. Groups: states; kinds; actions; marks; drawn things (the
    pet's moods, the dog-ear, More, the hold mark, the pips, the lost band, usage and its pace
@@ -1476,8 +1477,9 @@ the head does not change as you page; 1 fast refresh a page; the dots stay in th
 (2) On the last page tap where the page-turn zone is, within 0.5 s of the turn: nothing is sent.
 Deny is left, Allow right, as on the request. (3) Answer on the PC while Review is open: the
 cells go, the monitor with a check shows. (4) The Legend: one column, twenty rows a page, each
-glyph the one the screens draw; the settings toggle with 1 paint each. (5) Let the reader sleep: the Colophon
-shows the pet asleep, "day N", the week's pips; no more flashes than the default sleep screen.
+glyph the one the screens draw; the settings toggle with 1 paint each. (5) Let the reader sleep:
+the Colophon shows the pet asleep, "day N", the week's pips; no more flashes than the default
+sleep screen.
 Without a device: `ctest --test-dir build/aui -R "Review|Legend|Colophon|Calm"`.
 
 ### R8. Pulse
@@ -1504,7 +1506,9 @@ the number changes, its code should not).
    that a page turn with the head up draws both in one pass.
 5. `CalmTest` is on for `pulse-*` at 8 marks; the head adds under 0.5% ink to the page.
 
-**Done when.** The checks pass; the glow's tests are untouched and pass; flash is at or under R7.
+**Done when.** The checks pass; the glow's tests are untouched and pass; the firmware's own host
+suite passes once (`cmake -S test -B <scratch>/test -G Ninja`, build, `ctest`; the directory is
+deleted afterwards), because this stream touches a reader activity; flash is at or under R7.
 
 **Previews.** Every `pulse-*` scene; `pair-pulse-request.png`, `pair-pulse-pips.png`.
 
