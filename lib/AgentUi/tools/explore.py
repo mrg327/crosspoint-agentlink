@@ -2,18 +2,26 @@
 """Draws Folio's exploration sheets: the pet and the icon directions of REFINE.md 4 and 5.
 
     python3 lib/AgentUi/tools/explore.py [docs/agentlink/overhaul/preview]
+    python3 lib/AgentUi/tools/explore.py pairs <scene>... [--out DIR] [--base COMMIT]
 
-It writes pet-direction-{a,b,c,d}.png and icon-direction-{1,2,3}.png. Nothing here is linked
-into the firmware: the sheets are pictures to choose from. The chosen directions are built into
-scripts/gen_agent_glyphs.py; the others stay here.
+The first form writes pet-direction-{a,b,c,d}.png and icon-direction-{1,2,3}.png. Nothing here is
+linked into the firmware: the sheets are pictures to choose from. The chosen directions are built
+into scripts/gen_agent_glyphs.py; the others stay here. Each pet sheet ends with the pet at home:
+in Home's agents zone (434 x 184) beside a name and a title set in the repo's fonts.
+
+The second form writes pair-<scene>.png for each scene: its picture at the first pass's last
+commit (ad8123fe, read with git show) beside today's in docs/agentlink/overhaul/preview, so a
+stream can show what it changed. A scene new since then has an empty left side.
 
 Every shape is on the glyph generator's 24-unit grid. Pets are drawn at 96 px, icons at 24, 32
 and 48 px, each enlarged so one panel pixel is a block you can count.
 """
 
 import importlib.util
+import io
 import math
 import os
+import subprocess
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -23,7 +31,10 @@ import svgline
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 LUCIDE = os.path.join(HERE, "lucide")
-FONT_FILE = os.path.join(ROOT, "lib", "EpdFont", "builtinFonts", "source", "Ubuntu", "UbuntuSans-SemiBold.ttf")
+FONTS = os.path.join(ROOT, "lib", "EpdFont", "builtinFonts", "source")
+FONT_FILE = os.path.join(FONTS, "Ubuntu", "UbuntuSans-SemiBold.ttf")
+PREVIEW = os.path.join(ROOT, "docs", "agentlink", "overhaul", "preview")
+BASE = "ad8123fe"  # the first pass's last commit
 
 _spec = importlib.util.spec_from_file_location("gen_agent_glyphs", os.path.join(ROOT, "scripts", "gen_agent_glyphs.py"))
 gen = importlib.util.module_from_spec(_spec)
@@ -532,6 +543,61 @@ def sheet(path, title, bands):
     print(os.path.relpath(path, ROOT))
 
 
+# --------------------------------------------------------------------------------- at home
+# Home's agents zone (REFINE.md 6.1): 434 x 184 in the column; the pet at 0, 8; the name in Read
+# bold at indent 112, the title in Read on the next 40 px line, the other agents as 16 px pips at
+# y 128. The faces are the firmware's: Noto Sans 14 pt at 150 dpi (29 px), ascent 32.
+ZONE_W, ZONE_H, INDENT_PET, PITCH_READ, ASCENT_READ = 434, 184, 112, 40, 32
+READ_PX = round(14 * 150 / 72)
+
+
+def _read_font(bold):
+    name = "NotoSans-Bold.ttf" if bold else "NotoSans-Regular.ttf"
+    try:
+        return ImageFont.truetype(os.path.join(FONTS, "NotoSans", name), READ_PX)
+    except OSError:
+        return ImageFont.load_default()
+
+
+def _paste_rows(image, rows, x0, y0):
+    data = image.load()
+    for y, row in enumerate(rows):
+        for x, ink in enumerate(row):
+            if ink:
+                data[x0 + x, y0 + y] = 0
+
+
+def at_home(pet_rows, name, title, pips):
+    """The pet in Home's agents zone with a name, a title and the others' pips, at true size."""
+    image = Image.new("L", (ZONE_W, ZONE_H), 255)
+    _paste_rows(image, pet_rows, 0, 8)
+    draw = ImageDraw.Draw(image)
+    draw.text((INDENT_PET, 8 + ASCENT_READ), name, fill=0, font=_read_font(True), anchor="ls")
+    draw.text((INDENT_PET, 8 + PITCH_READ + ASCENT_READ), title, fill=0, font=_read_font(False), anchor="ls")
+    for i, state in enumerate(pips):
+        _paste_rows(image, house(state, 16, 2), INDENT_PET + i * 24, 128)
+    # One-bit, as the panel shows it, with the zone's edge as a light line of the sheet's own.
+    image = image.point(lambda v: 0 if v < 128 else 255)
+    ImageDraw.Draw(image).rectangle([0, 0, ZONE_W - 1, ZONE_H - 1], outline=200)
+    return image
+
+
+def home_bands(shapes, marked, marks):
+    def pet(mood):
+        rows = gen.raster(shapes[mood], 96)
+        return stamp(rows, marks[mood]) if marked and marks[mood] else rows
+
+    alert = at_home(pet("alert"), "webapp", "Run shell command", ["work", "work", "done"])
+    busy = at_home(pet("busy"), "infra", "Build the release", ["done"])
+    return [
+        ("At home: Home's agents zone, 434 x 184, true size (alert; busy)", [("", alert), ("", busy)]),
+        (
+            "At home, twice enlarged",
+            [("", alert.resize((ZONE_W * 2, ZONE_H * 2), Image.NEAREST))],
+        ),
+    ]
+
+
 def pet_sheets(out):
     marks = {m: house(s, 24, 2) if s else None for m, s in MOOD_STATE.items()}
 
@@ -569,7 +635,8 @@ def pet_sheets(out):
                 [(n, tile(gen.raster(f, 96), 3)) for n, f in life],
             ),
             ("True size", true_size(blots)),
-        ],
+        ]
+        + home_bands(blots, True, marks),
     )
     others = [
         (
@@ -596,7 +663,8 @@ def pet_sheets(out):
         sheet(
             os.path.join(out, f"pet-direction-{key}.png"),
             title,
-            [(caption + " 96 px, three times enlarged.", moods(shapes, False)), ("True size", true_size(shapes))],
+            [(caption + " 96 px, three times enlarged.", moods(shapes, False)), ("True size", true_size(shapes))]
+            + home_bands(shapes, False, marks),
         )
 
 
@@ -657,8 +725,52 @@ def icon_sheets(out):
         sheet(os.path.join(out, f"icon-direction-{key}.png"), title, bands)
 
 
+# ------------------------------------------------------------------------------------ pairs
+def pair(scene, out, base=BASE):
+    """pair-<scene>.png: the scene's picture at `base` beside today's."""
+    now_path = os.path.join(PREVIEW, scene + ".png")
+    now = Image.open(now_path).convert("L")
+    rel = os.path.relpath(now_path, ROOT)
+    shown = subprocess.run(["git", "-C", ROOT, "show", f"{base}:{rel}"], capture_output=True, check=False)
+    before = Image.open(io.BytesIO(shown.stdout)).convert("L") if shown.returncode == 0 else None
+    small = label_font(20)
+    w = max(now.width, before.width if before else 0)
+    h = max(now.height, before.height if before else 0)
+    image = Image.new("L", (2 * w + 3 * MARGIN, h + CAPTION + 2 * MARGIN), 255)
+    draw = ImageDraw.Draw(image)
+    for i, (caption, picture) in enumerate([(base if before else f"{base}: none", before), ("now", now)]):
+        x = MARGIN + i * (w + MARGIN)
+        draw.text((x, MARGIN - 4), caption, fill=96, font=small)
+        if picture:
+            image.paste(picture, (x, MARGIN + CAPTION))
+        draw.rectangle([x - 1, MARGIN + CAPTION - 1, x + w, MARGIN + CAPTION + h], outline=160)
+    path = os.path.join(out, f"pair-{scene}.png")
+    image.save(path, optimize=True)
+    print(os.path.relpath(path, ROOT))
+
+
+def pairs(args):
+    out, base, scenes = PREVIEW, BASE, []
+    it = iter(args)
+    for a in it:
+        if a == "--out":
+            out = next(it)
+        elif a == "--base":
+            base = next(it)
+        else:
+            scenes.append(a)
+    if not scenes:
+        sys.exit("pairs: name the scenes, as in: explore.py pairs home-request deck-request")
+    os.makedirs(out, exist_ok=True)
+    for scene in scenes:
+        pair(scene, out, base)
+
+
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "agentlink", "overhaul", "preview")
+    if len(sys.argv) > 1 and sys.argv[1] == "pairs":
+        pairs(sys.argv[2:])
+        return
+    out = sys.argv[1] if len(sys.argv) > 1 else PREVIEW
     os.makedirs(out, exist_ok=True)
     pet_sheets(out)
     icon_sheets(out)
