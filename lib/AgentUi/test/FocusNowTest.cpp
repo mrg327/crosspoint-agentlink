@@ -681,14 +681,14 @@ TEST(FocusNow, DetailsPageAndEmptyMap) {
   }
 }
 
-// Now repaints by itself for its state into input, done or error, a new last message and a command's
-// result; Details for nothing of its own.
+// Now repaints by itself for its state into input, done or error, a new last message, a queued message
+// and a command's result; Details for nothing of its own.
 TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   const FocusView base = sc->view;
   const uint32_t u = urgentHash(base);
   const uint32_t all = allHash(base);
-  // Not urgent: the context, the summary, the meta, the figures, the queued message, the bell, the
+  // Not urgent: the context, the summary, the meta, the figures, the bell, the
   // age, the graph, the job's time.
   const auto quiet = [&](const char* what, const auto& change) {
     FocusView v = base;
@@ -702,13 +702,12 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   quiet("branch", [](FocusView& v) { put(v.branch, "main"); });
   quiet("pr", [](FocusView& v) { v.prs = AL_PR_STATE_APPROVED; });
   quiet("figures", [](FocusView& v) { v.turn.has = agentlink::TURN_FC; });
-  quiet("queued", [](FocusView& v) { put(v.qd, "later"); });
   quiet("bell", [](FocusView& v) { v.ntf = true; });
   quiet("age", [](FocusView& v) { put(v.age, "15m"); });
   quiet("graph", [](FocusView& v) { v.nodes[0] = 3; });
   quiet("job", [](FocusView& v) { v.jobS = 99; });
   quiet("idle", [](FocusView& v) { v.state = State::Idle; });
-  // Urgent: done, error, input; a new message; a refusal; an armed hold; the sheet.
+  // Urgent: done, error, input; a new message; a queued message (#8); a refusal; an armed hold; the sheet.
   const auto urgent = [&](const char* what, const auto& change) {
     FocusView v = base;
     change(v);
@@ -718,6 +717,7 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   urgent("error", [](FocusView& v) { v.state = State::Error; });
   urgent("input", [](FocusView& v) { v.state = State::Wait; });
   urgent("message", [](FocusView& v) { v.lm = 99; });
+  urgent("queued", [](FocusView& v) { put(v.qd, "later"); });
   urgent("refused", [](FocusView& v) {
     v.refused = 2;
     put(v.reason, "stale");

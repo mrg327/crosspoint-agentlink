@@ -1411,6 +1411,8 @@ uint32_t urgentHash(const FocusView& v) {
   if (now) {
     h.byte(v.cardInert ? 1 : 0);
     h.add(v.lm);
+    // A message queued from the PC shows in the queued row at once.
+    h.add(v.qd);
     // The PC card and the failed card: something the owner must see.
     h.byte(static_cast<uint8_t>((v.onPc ? 1 : 0) | (v.failedTurn ? 2 : 0) | (v.pcWhy << 2)));
     if (v.failedTurn) h.add(v.summary);

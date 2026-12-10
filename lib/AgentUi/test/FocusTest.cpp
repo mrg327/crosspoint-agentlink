@@ -783,10 +783,11 @@ TEST(Focus, UrgentHashFollowsWhatIsUrgent) {
 }
 
 TEST(Focus, UrgentHashIgnoresTheOtherLeaf) {
-  // The Request page draws no message card: a new last message repaints nothing there.
+  // The Request page draws no message card or queued row: a new message or queued one repaints nothing.
   auto sc = scene("focus-request-diff");
   FocusView v = sc->view;
   v.lm = v.lm + 7;
+  snprintf(v.qd, sizeof(v.qd), "%s", "run the tests next");
   EXPECT_EQ(urgentHash(v), urgentHash(sc->view));
 
   // The Now leaf with a request waiting draws none of its content: the body arriving repaints nothing.

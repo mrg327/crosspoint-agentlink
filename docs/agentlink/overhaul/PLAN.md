@@ -907,7 +907,7 @@ the keyboard's place holds *Run again* (`rerun36`, 1 s hold, `cmd rerun`).
 ```
 
 **Repaints by itself for:** the state becoming input, done or error; the last message changing
-(as today); the result of a command.
+(as today); a queued message (`qd`); the result of a command.
 
 ### 7.8 Focus: the Trail leaf
 
@@ -1475,7 +1475,7 @@ build to, not measurements. Each stream measures and writes its own numbers into
 | Gauges | fast | nothing | 25 ms | 1 KB | none |
 | Legend | fast | nothing | 30 ms | 0.5 KB | none |
 | Focus, Request | fast | its request, the review or full text arriving, a result, an armed hold, the countdown's step | 35 ms | 5 KB | none (the link's one `Detail`) |
-| Focus, Now | fast | state into input, done or error; a new last message; a result | 35 ms | the same object | none |
+| Focus, Now | fast | state into input, done or error; a new last message; a queued message; a result | 35 ms | the same object | none |
 | Focus, Trail | fast | nothing | 45 ms | the same object | none |
 | Review | fast, after at most 700 ms of waiting for the text | the text arriving, once; its request clearing | 30 ms | 1 KB | 8.5 KB in one PSRAM block: the text (4.1 KB) and 700 line spans (4.2 KB) |
 | Keys | unchanged | unchanged | unchanged | unchanged | unchanged |
