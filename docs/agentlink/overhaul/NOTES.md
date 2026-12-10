@@ -281,6 +281,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R3 Home at a glance: the first screen on Kit II (head, pips, gauge, dock, pet), the house-line glyphs at Home's sizes | 118 052 (+0) | 5 599 286 (+5 960) |
 | R4 Deck, Desk mode and Gauges on Kit II: the lead and rows, the usage cell, one gauge part; the first pass's hero, spines and dock gone | 118 052 (+0) | 5 591 922 (-7 364) |
 | R5 Focus's shell, Request page and sheet: one head with page dots, the zones of §6.5, a bar of three cells, the sheet, 32 px kind glyphs | 118 052 (+0) | 5 594 854 (+2 932) |
+| R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | @RAM@ | @FLASH@ |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1144,6 +1145,43 @@ Without a device: `ctest --test-dir build/aui -R 'Focus|Calm'` (the zones of §6
 equal Deny and Allow cells, no hit box for an absent act, the sheet's 500 ms guard and its closing on
 a change of request or rule, the locked rule row, the calm rules over every request scene and the
 two sheet scenes).
+
+### H18. Now and Details
+
+R6 of the second pass ([REFINE.md](REFINE.md) §6.6, §6.7) rebuilds Focus's Now page and its Details
+page (the Trail). Now has the same zones in every state: the head, the state block (the 48 px state
+glyph, what the agent does on one or two lines, its age as a tag), one content block (the last
+message as plain text, the question with its replies, a failed turn's error, a job's time and exit
+status; a queued message on its last row), the notice line and a bar of Type, More and Stop. More's
+sheet holds Open on the PC, Notify when done, Snooze 30 min and, after a job, Run again. Details
+holds the model and mode, the branch and pull request, the context and the turn's figures, then the
+map and a foot line that names the call tapped. It builds and passes its host tests. Flash @FLASH_B@ B,
+static RAM @RAM_B@ B. Watch `ALINK focus repaint: leaf now rid 0 acts <n>` (one line a paint) and
+`ALINK cmd <n> sent: kind <n>`. Tap points are fractions of the panel: Type `0.223 0.951`, More `0.5 0.951`, Stop
+`0.777 0.951`.
+
+1. **A working agent.** Open an agent at work: the half-filled ring, what it does on one or two
+   lines and its age at the right; the last message as plain text with no box (a dog-ear at the
+   bottom right when it goes on; a tap opens it in Review); Type, More and Stop in the bar, each with
+   its word.
+2. **Stop is held.** Tap Stop and let go: nothing is sent, its hold mark inverts. Hold it 1 s: the
+   turn stops (the daemon's log has the cancel), Stop is gone from the bar and nothing else on the
+   page moved.
+3. **The sheet.** Tap More: three rows with whole words (Open on the PC, Notify when done, Snooze 30
+   min) in 1 fast refresh. Tap Notify: the row is framed heavy with a check at its right, 1 paint,
+   and the sheet stays open. Tap it again: off. Snooze the same; a second tap ends the snooze.
+4. **A question.** A finished turn that asks something: the question as text and its reply rows
+   over the bar. Tap one: nothing is sent. Hold one 1 s: it is typed into the agent's terminal.
+5. **A failed turn.** A turn that ended in an error: the solid disc with the cross in the state
+   block and the error's text in the content block.
+6. **Details.** Turn to the second page: the model, the branch, the context and the turn's figures
+   are here and nowhere else in Focus; the map under the rule. Tap a call: the foot line names it
+   (its kind, how it went); tap it again: the foot line is empty.
+
+Without a device: `ctest --test-dir build/aui -R 'Focus|Calm'` (the Now zones equal in every
+`focus-now-*` scene, no word in a cell cut, Stop's hold, a sheet toggle that changes one row, the
+map's 64 cells, Details' tag lines, and the calm rules over every `focus-now-*` and `focus-trail-*`
+scene).
 
 ## 7. If something looks wrong
 
