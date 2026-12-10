@@ -4,6 +4,9 @@
     build/aui/agentui_preview build/aui/preview
     python3 lib/AgentUi/tools/preview.py [build/aui/preview] [docs/agentlink/overhaul/preview]
 
+It also writes calm.tsv beside the pictures: one line a scene with its text runs, glyphs and frames
+and its ink in percent of the picture (REFINE.md 2, C10: at most 10). CalmTest checks the other rules.
+
 Each JSON file holds the drawing calls of one scene. Text is drawn with the repo's own TTFs at the
 size the firmware rasterises them (points x 150 / 72 px), on the baseline the firmware's ascent
 puts it; glyphs are the firmware's own masks. Close to the panel, not identical: the reader's
@@ -88,6 +91,16 @@ def paint(scene):
     return img
 
 
+def calm_row(name, scene, img):
+    ops = scene["ops"]
+    texts = sum(1 for op in ops if op["op"] == "text")
+    glyphs = sum(1 for op in ops if op["op"] == "glyph")
+    frames = sum(1 for op in ops if op["op"] in ("frame", "roundFrame"))
+    black = img.histogram()[0]
+    ink = 100.0 * black / (img.width * img.height)
+    return f"{name}\t{texts}\t{glyphs}\t{frames}\t{ink:.2f}", ink
+
+
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "aui", "preview")
     dst = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "docs", "agentlink", "overhaul", "preview")
@@ -95,13 +108,19 @@ def main():
     files = sorted(glob.glob(os.path.join(src, "*.json")))
     if not files:
         sys.exit(f"no scenes in {src}: run build/aui/agentui_preview {src} first")
+    rows = ["scene\ttexts\tglyphs\tframes\tink_percent"]
     for path in files:
         with open(path, encoding="utf-8") as f:
             scene = json.load(f)
         name = os.path.splitext(os.path.basename(path))[0]
         out = os.path.join(dst, name + ".png")
-        paint(scene).save(out, optimize=True)
-        print(out)
+        img = paint(scene)
+        img.save(out, optimize=True)
+        row, ink = calm_row(name, scene, img)
+        rows.append(row)
+        print(out + (f"  (ink {ink:.1f}%, over 10%)" if ink > 10 else ""))
+    with open(os.path.join(dst, "calm.tsv"), "w", encoding="utf-8") as f:
+        f.write("\n".join(rows) + "\n")
 
 
 if __name__ == "__main__":
