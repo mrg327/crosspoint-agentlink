@@ -1045,9 +1045,10 @@ a paint) and `ALINK home repaint: urgent <hash> link <n> lead <sid> state <n> re
    anywhere but the cover's outline. Count the marks: at most 28 (the host count for this scene is
    23).
 2. **Taps.** Tap Blot `0.148 0.161`: the Deck, 1 fast refresh (`ALINK ui deck`). Back. Tap the pips
-   `0.365 0.261`: the Deck. Back. Tap the name `0.448 0.126`: Focus on that request. Back.
-3. **Answer it** in Focus, then back: Home repaints once within 3 s (one `home repaint` line with
-   `request 0` or the next request's id) and Blot is happy on that paint (the thanks).
+   `0.365 0.261`: the Deck. Back. Tap the name `0.448 0.126`: Focus on that request. Back: the
+   Deck, not Home. Back: Home.
+3. **Answer it** in Focus: the Deck, with the thanks. Back: Home repaints once within 3 s (one
+   `home repaint` line with `request 0` or the next request's id).
 4. **No agent.** End every agent: one paint; Blot sleeps, the name, the line and the pips are empty,
    and the rule under the agents, the book, the titles and the dock have not moved by a pixel
    (compare against a photo of step 1). Tap where the name was: the Deck.

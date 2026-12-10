@@ -1300,7 +1300,7 @@ Home; flash is not above R2.
 **Hardware test H15. Home at a glance.** (1) With a request waiting, Home shows the pet with the
 disc, one name, one line, pips, the book, three titles and the dock: count the marks, at most 28.
 (2) Tap the pet: the Deck, 1 fast refresh. Back. Tap the name: Focus on that request. (3) Answer
-it: Home repaints once within 3 s; the pet is happy. (4) No agent: he sleeps, the two lines are
+it: the Deck (leaving a Focus opened from Home lands there); back: Home repaints once within 3 s. (4) No agent: he sleeps, the two lines are
 empty, nothing else moved. (5) Unplug or switch the PC's Bluetooth off: the band under the head
 and the struck link glyph, 1 fast refresh; back: 1 fast refresh. (6) Leave Home open for 10 min
 with agents working: 0 paints unless a state changed. Without a device:

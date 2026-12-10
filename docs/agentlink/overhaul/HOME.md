@@ -60,7 +60,7 @@ dock's frames, the progress figure, the fold.
 | Where | Does |
 | --- | --- |
 | Blot (his column, the zone's height) and the pips' line | The Deck |
-| The lead's name and title | Focus on the lead while it waits or works on a live link; else the Deck |
+| The lead's name and title | Focus on the lead while it waits or works on a live link; else the Deck. Leaving that Focus (Back, an answer, the request ending, a lost link) goes to the Deck, not Home |
 | The book zone | Opens the book. Empty shelf: the library |
 | A recent row with a book | Opens it. An empty row takes no tap |
 | A dock glyph | Opens its screen |
@@ -68,7 +68,7 @@ dock's frames, the progress figure, the fold.
 | Top band of the head | The control centre, as on every Home |
 | Swipe up from the foot | The Deck |
 | Side key up / down | The Deck / the book |
-| Front keys (boards that have them) | Left, right: choose a dock glyph (the 4 px underline under it, one fast refresh). Confirm: open it; with none chosen, the lead's request (Focus) when it waits, else the book. Back: the book |
+| Front keys (boards that have them) | Left, right: choose a dock glyph (the 4 px underline under it, one fast refresh). Confirm: open it; with none chosen, the lead's request (Focus, left to the Deck) when it waits, else the book. Back: the book |
 
 Nothing on Home answers a request. Allow, Deny and the holds stay in Focus and Review, one tap
 away, where the audit's guards are. Every tap box is at least 56 px (`TOUCH_MIN`) on its short side;

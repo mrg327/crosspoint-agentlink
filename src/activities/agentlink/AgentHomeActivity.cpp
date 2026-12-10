@@ -251,7 +251,12 @@ void AgentHomeActivity::openLead() {
     LOG_ERR("ALINK", "OOM: detail screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
     return;
   }
-  startActivityForResult(std::move(detail), [this](const ActivityResult&) { returned(); });
+  // Leaving the lead's Focus lands on the Deck, where the other agents are. Home is rebuilt first,
+  // so it is current if the Deck cannot be made.
+  startActivityForResult(std::move(detail), [this](const ActivityResult&) {
+    returned();
+    openDeck();
+  });
 }
 
 void AgentHomeActivity::openBook(const int index) {
