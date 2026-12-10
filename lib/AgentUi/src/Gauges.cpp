@@ -6,18 +6,13 @@
 #include <cstring>
 
 #include "AgentUi/Format.h"
-#include "AgentUi/Text.h"
 
 namespace agentui {
 
 namespace {
 
 namespace ag = agentglyph;
-
-int lineH(const Font f) { return LINE_H[static_cast<int>(f)]; }
-
-constexpr uint32_t DAY_S = 86400;
-constexpr int WINDOW_H = 45 + BAR_BOX_H + 30;  // the figure, the bar, the marks
+using v2::Glyph;
 
 void copy(char* dst, const size_t cap, const char* src) {
   if (!src) {
@@ -27,35 +22,32 @@ void copy(char* dst, const size_t cap, const char* src) {
   agentlink::copyText(dst, cap, src, strlen(src));
 }
 
-void fillWindow(GaugeWindow& w, const UsageRow& r, const DeckInputs& in) {
+bool shown(const UsageRow& r) { return r.state == DockState::Resets || r.state == DockState::RunsOut; }
+
+void fillWindow(GaugeWindow& w, const UsageRow& r) {
   w = GaugeWindow{};
   w.row = r;
-  if (r.state != DockState::Resets && r.state != DockState::RunsOut) return;
-  snprintf(w.figure, sizeof(w.figure), "%u%%", static_cast<unsigned>(r.pct));
-  if (r.resetAt) {
-    formatTimeLeft(w.toReset, sizeof(w.toReset), r.toReset);
-    if (r.toReset < DAY_S) formatClock(w.resetClock, sizeof(w.resetClock), r.resetAt, in.tzOffsetMin);
-  }
+  if (!shown(r)) return;
+  snprintf(w.figure, sizeof(w.figure), "%u%%", static_cast<unsigned>(r.pct > 100 ? 100 : r.pct));
   if (r.state == DockState::RunsOut) {
-    formatTimeLeft(w.toRunOut, sizeof(w.toRunOut), r.toRunOut);
-    if (r.toRunOut < DAY_S) formatClock(w.runOutClock, sizeof(w.runOutClock), r.runOutAt, in.tzOffsetMin);
+    formatTimeLeft(w.tag, sizeof(w.tag), r.toRunOut);
+  } else if (r.resetAt) {
+    formatTimeLeft(w.tag, sizeof(w.tag), r.toReset);
   }
 }
 
 }  // namespace
 
 void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, GaugesView& out) {
-  out.battery = in.battery;
-  out.windowLabel[0] = in.windowLabel[0];
-  out.windowLabel[1] = in.windowLabel[1];
   if (!model || !in.linked) {
-    out.link = out.agentCount > 0 || out.windows[0].row.state != DockState::None ? DeckLink::Lost : DeckLink::Never;
-    for (GaugeWindow& w : out.windows) {
-      if (w.row.state != DockState::None) {
-        w = GaugeWindow{};
-        w.row.state = DockState::Unknown;
-      }
-    }
+    // The last values stay under the lost band (REFINE.md 6.4).
+    const bool had = out.agentCount > 0 || out.windows[0].row.state != DockState::None ||
+                     out.windows[1].row.state != DockState::None;
+    if (!had) memset(static_cast<void*>(&out), 0, sizeof(out));
+    out.link = had ? DeckLink::Lost : DeckLink::Never;
+    out.battery = in.battery;
+    out.windowLabel[0] = in.windowLabel[0];
+    out.windowLabel[1] = in.windowLabel[1];
     return;
   }
   memset(static_cast<void*>(&out), 0, sizeof(out));
@@ -63,11 +55,10 @@ void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, Gauges
   out.windowLabel[0] = in.windowLabel[0];
   out.windowLabel[1] = in.windowLabel[1];
   out.link = DeckLink::Live;
-  copy(out.host, sizeof(out.host), in.host);
   for (int w = 0; w < 2; ++w) {
     const UsageRow r =
         in.usage ? usageRow(*in.usage, w == 0 ? UsageWindow::FiveHour : UsageWindow::Week, in.nowUnix) : UsageRow{};
-    fillWindow(out.windows[w], r, in);
+    fillWindow(out.windows[w], r);
   }
   // Agents with a known context figure, fullest first (insertion sort; at most MAX_SESSIONS).
   for (size_t i = 0; i < model->sessionCount(); ++i) {
@@ -75,7 +66,6 @@ void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, Gauges
     if (s.state == AL_SESS_STATE_ENDED || s.ctx == agentlink::CTX_UNKNOWN) continue;
     GaugeAgent a;
     copy(a.name, sizeof(a.name), s.repo[0] ? s.repo : "?");
-    copy(a.model, sizeof(a.model), s.mdl);
     a.ctx = s.ctx > 100 ? 100 : s.ctx;
     int j = out.agentCount;
     for (; j > 0 && out.agents[j - 1].ctx < a.ctx; --j) out.agents[j] = out.agents[j - 1];
@@ -85,97 +75,71 @@ void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, Gauges
 }
 
 void layoutGauges(const Box& area, const GaugesView& view, GaugesLayout& out) {
+  using namespace v2;
   out = GaugesLayout{};
-  layoutRail(area, 0, out.rail);
-  Box rest = area;
-  rest.cutTop(RAIL_H);
-  out.body = rest;
-  rest.cutTop(16);
-  for (Box& w : out.windows) {
-    w = rest.cutTop(WINDOW_H);
-    rest.cutTop(16);
+  const Box col = column(area);
+  const int top = area.y;
+  HeadSpec head;
+  layoutHead(area, head, out.head);
+  out.band = lostBand(out.head);
+  for (int w = 0; w < 2; ++w) {
+    const int y = top + GAUGES_WINDOW_Y[w];
+    out.labels[w] = Box{col.x, y, INDENT_GLYPH - GAP_ZONE, GAUGE_H};
+    layoutGauge(Box{col.x + INDENT_GLYPH, y, col.w - INDENT_GLYPH, GAUGE_H}, out.gauges[w]);
+    out.tags[w] = Box{col.x + INDENT_GLYPH, y + GAUGE_H, col.w - INDENT_GLYPH, PITCH_FINE};
   }
-  out.rule = rest.cutTop(W_HAIR);
-  rest.cutTop(GAP);
+  out.rule = ruleAt(area, top + GAUGES_RULE_Y);
+  Box rest{col.x, top + GAUGES_AGENTS_Y, col.w, area.bottom() - (top + GAUGES_AGENTS_Y)};
   int n = 0;
-  for (int i = 0; i < view.agentCount && rest.h >= GAUGE_AGENT_H; ++i) out.agents[n++] = rest.cutTop(GAUGE_AGENT_H);
+  for (int i = 0; i < view.agentCount && rest.h >= ROW1_H; ++i) out.agents[n++] = rest.cutTop(ROW1_H);
   out.agentCount = static_cast<uint8_t>(n);
 }
 
-namespace {
-
-void drawWindow(Canvas& c, const Box& box, const GaugeWindow& w, const char* label) {
-  Box b = box.inset(PAD, 0);
-  Box head = b.cutTop(45);
-  if (label) c.text(Font::Label, head.x, head.y + (head.h - lineH(Font::Label)) / 2, label, strlen(label));
-  const bool shown = w.row.state == DockState::Resets || w.row.state == DockState::RunsOut;
-  if (shown && w.figure[0]) {
-    const int fw = c.textWidth(Font::Title, w.figure, strlen(w.figure));
-    c.text(Font::Title, head.right() - fw, head.y, w.figure, strlen(w.figure));
-  }
-  const Box bar = b.cutTop(BAR_BOX_H);
-  const int bw = bar.w < GAUGE_BAR_W ? bar.w : GAUGE_BAR_W;
-  BarSpec spec;
-  if (shown) {
-    spec.fill = w.row.fill;
-    spec.pace = w.row.pace;
-    if (w.row.state == DockState::RunsOut) spec.tail = 1000;
-  }
-  if (w.row.state != DockState::None) drawBar(c, Box{bar.x + (bar.w - bw) / 2, bar.y, bw, BAR_BOX_H}, spec);
-  if (!shown) return;
-  Box marks = b.cutTop(30);
-  const auto chip = [&](const ag::Glyph* g, const char* text) {
-    if (!text || !*text) return;
-    const int cw = chipWidth(c, g, text, Font::Label);
-    if (cw > marks.w) return;
-    drawChip(c, marks.cutLeft(cw), g, text, Font::Label);
-    marks.cutLeft(20);
-  };
-  if (w.row.state == DockState::RunsOut) {
-    chip(&ag::warn20, w.toRunOut);
-    chip(&ag::clock20, w.runOutClock);
-  }
-  chip(&ag::rerun20, w.toReset);
-  chip(&ag::clock20, w.resetClock);
+void layoutGaugesAgent(const Box& row, Box& name, v2::GaugeLayout& gauge) {
+  using namespace v2;
+  name = Box{row.x, row.y, GAUGES_NAME_W, row.h};
+  layoutGauge(Box{row.x + INDENT_COVER, row.y + (row.h - GAUGE_H) / 2, row.w - INDENT_COVER, GAUGE_H}, gauge);
 }
 
-}  // namespace
-
 void drawGauges(Canvas& c, const GaugesLayout& l, const GaugesView& v) {
-  RailView rail;
-  rail.titleGlyph = v.link == DeckLink::Live ? nullptr : &ag::monitor_off28;
-  rail.title = v.host[0] ? v.host : nullptr;
-  rail.titleFont = Font::Label;
-  rail.battery = v.battery;
-  drawRail(c, l.rail, rail);
-  for (int w = 0; w < 2; ++w) drawWindow(c, l.windows[w], v.windows[w], v.windowLabel[w]);
-  c.fill(Box{l.rule.x + PAD, l.rule.y, l.rule.w - 2 * PAD, l.rule.h});
+  v2::HeadView head;
+  head.back = &ag::back24;
+  head.glyph = &ag::gauges24;
+  head.battery = v.battery;
+  v2::drawHead(c, l.head, head);
+  if (v.link == DeckLink::Lost) v2::drawLostBand(c, l.band);
+  for (int w = 0; w < 2; ++w) {
+    const GaugeWindow& win = v.windows[w];
+    v2::textLeft(c, Font::Label, l.labels[w], v.windowLabel[w]);
+    v2::GaugeView gv;
+    if (shown(win.row)) {
+      gv.fill = win.row.fill;
+      gv.pace = win.row.pace;
+      if (win.row.state == DockState::RunsOut) gv.tail = 1000;
+      gv.figure = win.figure;
+    }
+    v2::drawGauge(c, l.gauges[w], gv);
+    if (shown(win.row) && win.tag[0]) {
+      const Glyph& g = win.row.state == DockState::RunsOut ? ag::warn24 : ag::clock24;
+      const Box& t = l.tags[w];
+      c.glyph(g, t.x, t.y + (t.h - g.size) / 2);
+      v2::textLeft(c, Font::Fine, Box{t.x + g.size + v2::GAP, t.y, t.w - g.size - v2::GAP, t.h}, win.tag);
+    }
+  }
+  v2::drawRule(c, l.rule);
   for (int i = 0; i < l.agentCount; ++i) {
     const GaugeAgent& a = v.agents[i];
-    Box row = l.agents[i].inset(PAD, 0);
-    char fig[6];
-    snprintf(fig, sizeof(fig), "%u%%", static_cast<unsigned>(a.ctx));
-    const int fw = c.textWidth(Font::Label, "100%", 4);
-    const Box fb = row.cutRight(fw);
-    const int tw = c.textWidth(Font::Label, fig, strlen(fig));
-    c.text(Font::Label, fb.right() - tw, fb.y + (fb.h - lineH(Font::Label)) / 2, fig, strlen(fig));
-    row.cutRight(GAP);
-    const Box bar = row.cutRight(GAUGE_AGENT_BAR_W);
-    const Box track{bar.x, bar.y + (bar.h - 10) / 2, bar.w, 10};
-    c.frame(track, W_HAIR);
-    const Box inner = track.inset(W_HAIR);
-    const int fill = inner.w * a.ctx / 100;
-    if (fill > 0) c.fill(Box{inner.x, inner.y, fill, inner.h});
-    row.cutRight(PAD);
-    const Box name = row.cutLeft(row.w * 3 / 5);
-    char buf[40];
-    size_t n = fitText(c, Font::LabelBold, a.name, strlen(a.name), name.w, Cut::Middle, buf, sizeof(buf));
-    if (n) c.text(Font::LabelBold, name.x, name.y + (name.h - lineH(Font::LabelBold)) / 2, buf, n);
-    row.cutLeft(GAP);
-    n = fitText(c, Font::Tiny, a.model, strlen(a.model), row.w, Cut::End, buf, sizeof(buf));
-    if (n) c.text(Font::Tiny, row.x, row.y + (row.h - lineH(Font::Tiny)) / 2, buf, n);
+    Box name;
+    v2::GaugeLayout g;
+    layoutGaugesAgent(l.agents[i], name, g);
+    v2::textLeft(c, Font::LabelBold, name, a.name);
+    char fig[6] = "";
+    if (a.ctx > 0) snprintf(fig, sizeof(fig), "%u%%", static_cast<unsigned>(a.ctx));
+    v2::GaugeView gv;
+    gv.fill = static_cast<int16_t>(a.ctx * 10);
+    gv.figure = fig;
+    v2::drawGauge(c, g, gv);
   }
-  if (v.link == DeckLink::Lost) drawHatch(c, l.body.inset(W_HAIR));
 }
 
 uint32_t urgentHash(const GaugesView& v) {

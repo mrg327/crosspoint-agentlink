@@ -264,12 +264,12 @@ TEST(Home, TheLeadIsTheDecksAndTheOthersArePips) {
   DeckView dv;
   buildDeckView(&sc->deck->model, sc->in.deck, dv);
   ASSERT_TRUE(v.hasLead);
-  EXPECT_EQ(v.lead.sid, dv.hero.sid);
-  EXPECT_STREQ(v.lead.name, dv.hero.name);
+  EXPECT_EQ(v.lead.sid, dv.lead.sid);
+  EXPECT_STREQ(v.lead.name, dv.lead.name);
   EXPECT_EQ(v.lead.state, State::Wait);
   EXPECT_NE(v.lead.rid, 0u);
-  EXPECT_EQ(v.lead.kind, dv.hero.kind);
-  EXPECT_STREQ(v.lead.title, dv.hero.head);
+  EXPECT_EQ(v.lead.kind, dv.lead.kind);
+  EXPECT_STREQ(v.lead.title, dv.lead.title);
   EXPECT_EQ(v.pipCount, dv.sessionCount - 1);
   EXPECT_EQ(v.mood, Mood::Alert);
   // Drawn once each: the name, the kind glyph, a pip an agent; nothing framed.

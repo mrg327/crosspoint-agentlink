@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "DeckScenes.h"
 #include "HomeScenes.h"
 #include "RecordCanvas.h"
 #include "Scenes.h"
@@ -29,6 +30,7 @@ struct CalmZones {
   std::vector<Box> agents;   // one box an agent: a state glyph at most once in each (C3)
   std::vector<Box> covers;   // a book's cover may be framed (C8)
   std::vector<Box> zones;    // the screen's zones, equal across its scenes (C7)
+  int rows = 0;              // list rows drawn: each adds the screen's marks a row to its budget (C2)
 };
 
 struct Converted {
@@ -36,10 +38,11 @@ struct Converted {
   const char* screen;  // scenes of one screen share their zones (C7)
   int budget;          // marks (C2)
   bool kitSheet;       // a sheet of parts side by side: no focal point (C1) and no stable zones (C7)
-  void (*zonesOf)(CalmZones& out);
+  void (*zonesOf)(const std::string& scene, CalmZones& out);
+  int perRow = 0;  // marks a list row adds to the budget (C2)
 };
 
-void kit2Zones(CalmZones& out) {
+void kit2Zones(const std::string&, CalmZones& out) {
   RecordCanvas canvas;
   std::vector<scenes::KitPart> parts;
   scenes::drawKit2(canvas, scenes::KIT2_AREA, &parts);
@@ -51,7 +54,7 @@ void kit2Zones(CalmZones& out) {
 }
 
 // Home's zones are the same in every scene (HomeTest holds it), so they come from an empty view.
-void homeZones(CalmZones& out) {
+void homeZones(const std::string&, CalmZones& out) {
   agentui::HomeView view;
   agentui::HomeLayout l;
   agentui::layoutHome(scenes::X4PRO_AREA, view, l);
@@ -63,6 +66,39 @@ void homeZones(CalmZones& out) {
 }
 
 constexpr int HOME_BUDGET = 28;
+
+// The Deck's zones are the same in every scene (DeckTest holds the lead's); the agents are the lead
+// and the rows the scene draws.
+void deckZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeDeckScene(scene);
+  RecordCanvas canvas;
+  agentui::DeckView view;
+  agentui::DeckLayout l;
+  scenes::drawDeckScene(*sc, canvas, &view, &l);
+  out.heads.push_back(l.head.head);
+  if (l.leadShown) out.agents.push_back(l.lead);
+  for (int i = 0; i < l.rowCount; ++i) out.agents.push_back(l.rows[i].row);
+  out.rows = l.rowCount;
+  out.zones = {l.head.head, l.lead, l.rule, l.rowsZone, l.foot, l.dock, l.usage, l.legend, l.pin};
+}
+
+// Gauges: the head, the two windows, the rule; a row an agent.
+void gaugesZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeDeckScene(scene);
+  RecordCanvas canvas;
+  agentui::GaugesView view;
+  agentui::GaugesLayout l;
+  scenes::drawGaugesScene(*sc, canvas, &view, &l);
+  out.heads.push_back(l.head.head);
+  for (int i = 0; i < l.agentCount; ++i) out.agents.push_back(l.agents[i]);
+  out.rows = l.agentCount;
+  out.zones = {l.head.head, l.gauges[0].gauge, l.tags[0], l.gauges[1].gauge, l.tags[1], l.rule};
+}
+
+constexpr int DECK_BUDGET = 12;
+constexpr int DECK_PER_ROW = 3;
+constexpr int GAUGES_BUDGET = 10;
+constexpr int GAUGES_PER_ROW = 2;
 
 // The converted scenes. A stream that converts a screen adds its scenes here.
 const Converted CONVERTED[] = {
@@ -82,6 +118,26 @@ const Converted CONVERTED[] = {
     {"home-plain", "home", HOME_BUDGET, false, homeZones},
     {"home-keys", "home", HOME_BUDGET, false, homeZones},
     {"home-many", "home", HOME_BUDGET, false, homeZones},
+    {"deck-request", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-question", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-working", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-done-tall", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-error", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-job", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-12", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-12-p2", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-lost", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-empty", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-never", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-nopc", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-btoff", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-blot", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-meta", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-desk", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"deck-nousage", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
+    {"gauges", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
+    {"gauges-unknown", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
+    {"gauges-lost", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -270,7 +326,7 @@ std::vector<SceneRun>& runs() {
       r.scene = scene;
       scenes::draw(scene, r.canvas);
       r.converted = convertedOf(scene.name);
-      if (r.converted) r.converted->zonesOf(r.zones);
+      if (r.converted) r.converted->zonesOf(scene.name, r.zones);
       r.stats = measure(r.canvas, scenes::areaOf(scene), r.zones);
       out.push_back(std::move(r));
     }
@@ -283,6 +339,10 @@ std::vector<SceneRun>& runs() {
 
 TEST(Calm, EveryHomeSceneIsConverted) {
   for (const std::string& name : scenes::homeSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+}
+
+TEST(Calm, EveryDeckAndGaugesSceneIsConverted) {
+  for (const std::string& name : scenes::deckSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
 }
 
 TEST(Calm, ConvertedScenesExist) {
@@ -326,7 +386,7 @@ TEST(Calm, ConvertedScenesKeepTheCalmRules) {
 TEST(Calm, ConvertedScenesKeepTheirBudgetOfMarks) {
   for (const SceneRun& r : runs()) {
     if (!r.converted) continue;
-    EXPECT_LE(r.stats.marks, r.converted->budget) << r.scene.name;
+    EXPECT_LE(r.stats.marks, r.converted->budget + r.converted->perRow * r.zones.rows) << r.scene.name;
   }
 }
 

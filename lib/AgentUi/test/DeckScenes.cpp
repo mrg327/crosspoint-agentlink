@@ -143,9 +143,10 @@ agentlink::Usage freshUsage() {
 }
 
 std::vector<std::string> deckSceneNames() {
-  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",     "deck-job",
-          "deck-12",      "deck-12-p2",    "deck-12-p3",   "deck-lost",      "deck-empty",     "deck-never",
-          "deck-blot",    "deck-meta",     "deck-desk",    "gauges",         "gauges-unknown", "deck-nousage"};
+  return {"deck-request", "deck-question", "deck-working", "deck-done-tall", "deck-error",
+          "deck-job",     "deck-12",       "deck-12-p2",   "deck-lost",      "deck-empty",
+          "deck-never",   "deck-nopc",     "deck-btoff",   "deck-blot",      "deck-meta",
+          "deck-desk",    "deck-nousage",  "gauges",       "gauges-unknown", "gauges-lost"};
 }
 
 std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
@@ -154,13 +155,19 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
   sc->usage = freshUsage();
   inputs(*sc);
   Model& m = sc->model;
-  if (name == "deck-request" || name == "deck-lost" || name == "deck-meta" || name == "deck-nousage") {
+  if (name == "deck-request" || name == "deck-lost" || name == "deck-meta" || name == "deck-nousage" ||
+      name == "deck-desk") {
     if (name == "deck-nousage") sc->usage = agentlink::Usage{};  // the status line never fed the daemon
     sixAgents(m);
     if (name == "deck-lost") sc->lost = true;
     if (name == "deck-meta") {
       sc->in.privacy = AL_PRIVACY_META;
       sc->in.linkMark = agentui::LinkMark::Ble;
+    }
+    if (name == "deck-desk") {
+      // Desk mode on a USB host: one-line rows, the pin underlined.
+      sc->in.linkMark = agentui::LinkMark::Usb;
+      sc->in.desk = agentui::DeskPin::On;
     }
   } else if (name == "deck-question") {
     Session& api = addSession(m, 5, "api", AL_SESS_STATE_INPUT, 5 * 60);
@@ -170,12 +177,7 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
     steps(fw, Step::Edit, Step::Run, Step::Read);
     fw.ctx = 48;
     addSession(m, 6, "docs", AL_SESS_STATE_IDLE, 2 * 86400);
-  } else if (name == "deck-working" || name == "deck-desk") {
-    if (name == "deck-desk") {
-      // Desk mode on a USB host: the pin filled on the rail.
-      sc->in.linkMark = agentui::LinkMark::Usb;
-      sc->in.desk = agentui::DeskPin::On;
-    }
+  } else if (name == "deck-working") {
     Session& web = addSession(m, 1, "webapp", AL_SESS_STATE_WORK, 3 * 60);
     meta(web, "feat/login", 62);
     put(web.sum, "Wiring the login form to the session API and adding its tests");
@@ -232,7 +234,7 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
     ok.t0 = ok.tst - 95;
     put(ok.sum, "mkdocs build");
     addSession(m, 1, "webapp", AL_SESS_STATE_IDLE, 3 * 3600);
-  } else if (name == "deck-12" || name == "deck-12-p2" || name == "deck-12-p3") {
+  } else if (name == "deck-12" || name == "deck-12-p2") {
     sixAgents(m);
     const char* more[] = {"cli", "site", "bench", "proto", "ops", "lab"};
     for (int i = 0; i < 6; ++i) {
@@ -240,17 +242,22 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name) {
       if (i % 2) steps(s, Step::Read, Step::Search, Step::Edit);
       s.ctx = static_cast<uint8_t>(10 + 13 * i);
     }
-    sc->in.page = name == "deck-12" ? 0 : (name == "deck-12-p2" ? 1 : 2);
+    sc->in.page = name == "deck-12" ? 0 : 1;
   } else if (name == "deck-empty") {
     // Linked, no sessions.
   } else if (name == "deck-blot") {
     // The same with the fun on (FUN.md): Blot sleeps where the PC's mark was.
     sc->in.blot = true;
-  } else if (name == "deck-never") {
+  } else if (name == "deck-never" || name == "deck-nopc" || name == "deck-btoff") {
+    // Not linked: never paired, a PC known and not there, Bluetooth off.
     sc->in.linked = false;
+    sc->in.paired = name == "deck-nopc";
+    sc->in.radioOff = name == "deck-btoff";
+    sc->in.blot = true;
     sc->usage = agentlink::Usage{};
-  } else if (name == "gauges") {
+  } else if (name == "gauges" || name == "gauges-lost") {
     sixAgents(m);
+    sc->lost = name == "gauges-lost";
     sc->usage.has |= agentlink::USAGE_WKO;
     sc->usage.wk = 91;
     sc->usage.wko = NOW + 86400 + 2 * 3600;
@@ -283,6 +290,11 @@ void drawGaugesScene(const DeckScene& sc, RecordCanvas& canvas, agentui::GaugesV
                      agentui::GaugesLayout* layoutOut) {
   agentui::GaugesView view;
   agentui::buildGaugesView(sc.in.linked ? &sc.model : nullptr, sc.in, view);
+  if (sc.lost) {
+    agentui::DeckInputs down = sc.in;
+    down.linked = false;
+    agentui::buildGaugesView(nullptr, down, view);
+  }
   agentui::GaugesLayout layout;
   agentui::layoutGauges(X4PRO_AREA, view, layout);
   agentui::drawGauges(canvas, layout, view);

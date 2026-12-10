@@ -41,7 +41,7 @@ std::unique_ptr<DeckScene> makeDeckScene(const std::string& name);
 // The view and layout of a scene, drawn into `canvas` in X4PRO_AREA.
 void drawDeckScene(const DeckScene& scene, RecordCanvas& canvas, agentui::DeckView* view = nullptr,
                    agentui::DeckLayout* layout = nullptr);
-// The same for Gauges ("gauges" and "gauges-unknown").
+// The same for Gauges (the "gauges*" scenes).
 void drawGaugesScene(const DeckScene& scene, RecordCanvas& canvas, agentui::GaugesView* view = nullptr,
                      agentui::GaugesLayout* layout = nullptr);
 

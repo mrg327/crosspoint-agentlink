@@ -6,10 +6,10 @@
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
-// Gauges (docs/agentlink/overhaul/PLAN.md 7.3): the two plan usage windows in full (figure, pace
-// tick, reset and run-out with their clock times) and every agent's context fill, fullest first.
-// Opened from the Deck's dock. One paint on open; it never repaints by itself. Back, the back mark,
-// the left-edge swipe or a tap anywhere leave.
+// Gauges (docs/agentlink/overhaul/REFINE.md 6.4): the one place for figures. The two plan usage
+// windows (figure, pace tick, the time to the reset or to running out) and every agent's context
+// fill, fullest first. Opened from the Deck's usage cell. One paint on open; it never repaints by
+// itself. Back, the back mark, the left-edge swipe or Confirm leave.
 class AgentGaugesActivity final : public Activity {
  public:
   AgentGaugesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);

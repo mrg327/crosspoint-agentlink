@@ -26,10 +26,9 @@ agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, 
 // The link as the screens show it: lost only after it has been down a while (audit P1-4).
 bool linkLive(const agentlink::Link* link) { return link && !agentscreens::linkLost(); }
 
-// Desk mode (PLAN 7.11): the view is built again this often so its ages move, and the hero's graph
-// is asked for again at most this often.
+// Desk mode (REFINE.md 6.3): the view is built again this often, so a usage reading that went stale
+// shows; deskHash() decides whether that is worth a paint.
 constexpr uint32_t DESK_BUILD_MS = 30000;
-constexpr uint32_t DESK_GRAPH_MS = 30000;
 
 // Desk mode applies: on, and a USB host on the cable.
 bool deskLive() { return agentlinksvc::deskOn() && agentlinksvc::usbHostPresent(); }
@@ -37,13 +36,6 @@ bool deskLive() { return agentlinksvc::deskOn() && agentlinksvc::usbHostPresent(
 agentui::DeskPin deskPin() {
   if (!agentlinksvc::usbHostPresent()) return agentui::DeskPin::None;
   return agentlinksvc::deskOn() ? agentui::DeskPin::On : agentui::DeskPin::Off;
-}
-
-const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
-  for (size_t i = 0; i < m.sessionCount(); ++i) {
-    if (m.session(i).sid == sid) return &m.session(i);
-  }
-  return nullptr;
 }
 
 }  // namespace
@@ -64,17 +56,20 @@ void AgentsActivity::onExit() {
 }
 
 void AgentsActivity::build() {
-  agentlink::Link* link = agentlinksvc::link();
+  const agentlink::Link* link = agentlinksvc::link();
   const bool live = linkLive(link);
   agentui::DeckInputs in;
   agentscreens::deckInputs(in);
+  in.linked = live;
   in.page = page;
   in.desk = deskPin();
+  in.radioOff = agentlinksvc::radioOff();
+  in.paired = agentlinksvc::knowsPc();
   agentui::buildDeckView(live ? &link->model() : nullptr, in, next);
-  // A hero that showed empty (an agent starting, no call yet) and now has content: urgent once, so the
-  // first call does not wait for the next tap (user test: the hero stayed empty 18 s).
-  if (live && next.hasHero && agentui::heroHasContent(next.hero)) heroFilled = next.hero.sid;
-  next.heroFilled = heroFilled;
+  // A lead that showed empty (an agent starting, no summary yet) and now has content: urgent once, so
+  // its first line does not wait for the next tap (user test: the hero stayed empty 18 s).
+  if (live && next.hasLead && agentui::leadHasContent(next.lead)) leadFilled = next.lead.sid;
+  next.leadFilled = leadFilled;
   // Hashed once per build, not on every loop pass.
   nextUrgent = agentui::urgentHash(next);
   nextAll = agentui::allHash(next);
@@ -84,21 +79,8 @@ void AgentsActivity::build() {
   builtLive = live;
   builtVersion = link ? link->version() : 0;
   builtUsage = link ? link->usageVersion() : 0;
-  builtGraph = link ? link->graphVersion() : 0;
+  builtOff = in.radioOff;
   builtAt = millis();
-  // The hero's calls from the daemon's graph: asked for once when the hero changes, never on a timer.
-  // In Desk mode also when its call count moved, at most every DESK_GRAPH_MS.
-  if (!live || !next.hasHero || next.hero.body != agentui::HeroBody::Working) return;
-  const agentlink::Session* hero = sessionOf(link->model(), next.hero.sid);
-  const uint16_t n = hero ? hero->n : 0;
-  const bool moved = next.hero.sid == graphFor && n != graphN && deskLive() && builtAt - graphAt >= DESK_GRAPH_MS;
-  if (next.hero.sid != graphFor || moved) {
-    graphFor = next.hero.sid;
-    graphN = n;
-    graphAt = builtAt;
-    if (moved) LOG_INF("ALINK", "deck desk: graph again for sid %u (n %u)", static_cast<unsigned>(graphFor), n);
-    link->fetchGraph(graphFor);
-  }
 }
 
 void AgentsActivity::show() {
@@ -110,9 +92,10 @@ void AgentsActivity::show() {
   }
   const uint32_t urgent = nextUrgent;
   shownAll = nextAll;
-  LOG_INF("ALINK", "deck repaint: urgent %08x sessions %u waiting %u hero %u", static_cast<unsigned>(urgent),
+  LOG_INF("ALINK", "deck repaint: urgent %08x desk %08x link %u sessions %u waiting %u lead %u page %u",
+          static_cast<unsigned>(urgent), static_cast<unsigned>(nextDesk), static_cast<unsigned>(next.link),
           static_cast<unsigned>(next.sessionCount), static_cast<unsigned>(next.waitCount),
-          static_cast<unsigned>(next.hasHero ? next.hero.sid : 0));
+          static_cast<unsigned>(next.hasLead ? next.lead.sid : 0), static_cast<unsigned>(next.page));
   gate.show(urgent, nextDesk, millis());
   requestUpdate();
 }
@@ -131,13 +114,12 @@ void AgentsActivity::returned() {
 void AgentsActivity::loop() {
   const agentlink::Link* link = agentlinksvc::link();
   const bool live = linkLive(link);
-  if (!built || live != builtLive ||
-      (link &&
-       (link->version() != builtVersion || link->usageVersion() != builtUsage || link->graphVersion() != builtGraph))) {
+  if (!built || live != builtLive || agentlinksvc::radioOff() != builtOff ||
+      (link && (link->version() != builtVersion || link->usageVersion() != builtUsage))) {
     build();
   }
   // Desk mode: built again every DESK_BUILD_MS, and cosmetic changes repaint, at most every
-  // COSMETIC_REPAINT_MS and only for what deskHash() sees (ages in 5-minute steps, no countdowns).
+  // COSMETIC_REPAINT_MS and only for what deskHash() sees (no clock).
   // The pin comes and goes with the USB host at once.
   const bool desk = deskLive();
   if (desk != gate.cosmeticOn()) {
@@ -156,13 +138,13 @@ void AgentsActivity::loop() {
   // shows, and 2 min after.
   if (!live) agentlinksvc::holdPairWindow();
 
-  if (agentscreens::wentBack(mappedInput, fromUi(layout.rail.back))) {
+  if (agentscreens::wentBack(mappedInput, fromUi(layout.head.back))) {
     finish();
     return;
   }
 
   const bool acts = shown.link == agentui::DeckLink::Live;
-  // The side keys (and the front ones on button boards) page the spines; so does a swipe up or down.
+  // The side keys (and the front ones on button boards) turn the page; so does a swipe up or down.
   int step = 0;
   if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
       mappedInput.wasReleased(MappedInputManager::Button::Right)) {
@@ -186,22 +168,22 @@ void AgentsActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (acts && shown.hasHero) openSession(shown.hero.sid);
+    if (acts && shown.hasLead) openSession(shown.lead.sid);
     return;
   }
 
   int x = 0, y = 0;
   if (!mappedInput.hasTouch() || !mappedInput.wasScreenTapped(x, y)) return;
-  int spine = -1;
-  switch (agentui::hitDeck(layout, x, y, &spine)) {
+  int row = -1;
+  switch (agentui::hitDeck(layout, x, y, &row)) {
     case agentui::DeckHit::Legend:
       openLegend();
       return;
-    case agentui::DeckHit::Hero:
-      openSession(shown.hero.sid);
+    case agentui::DeckHit::Lead:
+      openSession(shown.lead.sid);
       return;
-    case agentui::DeckHit::Spine:
-      if (spine >= 0 && spine < shown.spineCount) openSession(shown.spines[spine].sid);
+    case agentui::DeckHit::Row:
+      if (row >= 0 && row < shown.rowCount) openSession(shown.rows[row].sid);
       return;
     case agentui::DeckHit::Dock:
       openGauges();
@@ -213,7 +195,7 @@ void AgentsActivity::loop() {
     case agentui::DeckHit::Back:
       return;  // wentBack() took it
     case agentui::DeckHit::None:
-      // A touch elsewhere brings ages and figures up to date, when they moved.
+      // A touch elsewhere brings the titles and the usage up to date, when they moved.
       build();
       if (nextAll != shownAll) show();
       return;
@@ -257,7 +239,7 @@ void AgentsActivity::render(RenderLock&&) {
   shown.pet.waking = false;
   agentui::drawDeck(canvas, layout, shown);
   if (agentui::deckShowsPet(shown)) agentday::petShown(false, shown.pet.thanks);
-  // Black tabs at the side keys while they page the spines.
+  // Black tabs at the side keys while they turn the page.
   if (shown.link == agentui::DeckLink::Live && shown.pages > 1) agentscreens::drawSideTabs(renderer);
   agentscreens::present(renderer, "deck", started, !opened);
   opened = true;

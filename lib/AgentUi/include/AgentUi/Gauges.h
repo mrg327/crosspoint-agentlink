@@ -8,24 +8,29 @@
 #include "Box.h"
 #include "Canvas.h"
 #include "Deck.h"
-#include "Kit.h"
+#include "Parts.h"
 
-// Gauges (PLAN 7.3): plan usage in full and every agent's context fill. Opened by a tap on the
-// Deck's dock; it never repaints by itself.
+// Gauges (docs/agentlink/overhaul/REFINE.md 6.4): the one place for figures. Plan usage in full and
+// every agent's context fill, fullest first. Opened by a tap on the Deck's usage cell; it never
+// repaints by itself. Zones, y from the top of the screen area:
+//
+//   head      0 to  56  back, the gauges glyph, the battery
+//   5h       64 to 120  the label, one gauge with its figure; under it the time to the reset as a tag
+//   week    136 to 192  the same (the warning glyph and the time left when it will run out)
+//   rule    208
+//   agents  216 on      one row of 56 px an agent: its name, a gauge, the figure
+//
+// Link lost: the lost band; the last values stay. Unknown: an empty track and no figure.
 namespace agentui {
 
 struct GaugeWindow {
   UsageRow row;
-  char figure[6] = {};       // "42%"
-  char toReset[8] = {};      // "2h10"
-  char resetClock[6] = {};   // "16:00"; "" past a day or without a clock
-  char toRunOut[8] = {};     // with RunsOut
-  char runOutClock[6] = {};  // the same rule as resetClock
+  char figure[6] = {};  // "42%"
+  char tag[8] = {};     // the time to the reset ("2h10"), or to running out (RunsOut)
 };
 
 struct GaugeAgent {
   char name[33] = {};
-  char model[17] = {};
   uint8_t ctx = 0;  // percent, known
 };
 
@@ -33,29 +38,34 @@ struct GaugesView {
   DeckLink link = DeckLink::Never;
   int8_t battery = -1;
   uint8_t agentCount = 0;
-  char host[17] = {};
   GaugeWindow windows[2];
   GaugeAgent agents[agentlink::MAX_SESSIONS];  // fullest first
   const char* windowLabel[2] = {};
 };
 
-// From the model (null while not linked: the last content stays, its figures untrusted).
+// From the model (null while not linked: the last content stays, marked Lost).
 void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, GaugesView& out);
 
-constexpr int GAUGE_BAR_W = 400;
-constexpr int GAUGE_AGENT_H = 38;
-constexpr int GAUGE_AGENT_BAR_W = 160;
+// The zones' tops, from the area's top.
+constexpr int GAUGES_WINDOW_Y[2] = {64, 136};
+constexpr int GAUGES_RULE_Y = 208;
+constexpr int GAUGES_AGENTS_Y = 216;
+constexpr int GAUGES_NAME_W = v2::INDENT_COVER - v2::GAP_ZONE;  // an agent's name; its gauge at INDENT_COVER
 
 struct GaugesLayout {
-  RailLayout rail;
-  Box windows[2];
+  v2::HeadLayout head;  // back, the gauges glyph; the battery
+  Box band;             // the lost band
+  Box labels[2];        // "5h", "wk"
+  v2::GaugeLayout gauges[2];
+  Box tags[2];  // under each gauge, at INDENT_GLYPH
   Box rule;
   Box agents[agentlink::MAX_SESSIONS];
   uint8_t agentCount = 0;  // rows that fit and have an agent
-  Box body;                // everything under the rail: a tap there leaves
 };
 
 void layoutGauges(const Box& area, const GaugesView& view, GaugesLayout& out);
+// An agent's row: its name's box and its gauge.
+void layoutGaugesAgent(const Box& row, Box& name, v2::GaugeLayout& gauge);
 void drawGauges(Canvas& canvas, const GaugesLayout& layout, const GaugesView& view);
 
 uint32_t urgentHash(const GaugesView& view);

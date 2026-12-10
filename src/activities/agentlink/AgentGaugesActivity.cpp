@@ -26,14 +26,13 @@ void AgentGaugesActivity::onEnter() {
 }
 
 void AgentGaugesActivity::loop() {
-  const agentui::Box& b = layout.rail.back;
+  // Only back leaves (REFINE.md 6.4): the back key, the back mark, the left-edge swipe, Confirm. A tap
+  // elsewhere hits nothing: nothing else is drawn to be pressed.
+  const agentui::Box& b = layout.head.back;
   if (agentscreens::wentBack(mappedInput, agentscreens::Box{b.x, b.y, b.w, b.h}) ||
       mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     finish();
-    return;
   }
-  int x = 0, y = 0;
-  if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(x, y)) finish();
 }
 
 void AgentGaugesActivity::render(RenderLock&&) {

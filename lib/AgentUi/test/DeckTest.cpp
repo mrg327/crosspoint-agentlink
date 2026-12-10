@@ -2,6 +2,7 @@
 #include <AgentUi/Tokens.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 using namespace agentui;
 using agentlink::Model;
 using scenes::NOW;
+using Kind = RecordCanvas::Kind;
 
 namespace {
 
@@ -44,81 +46,164 @@ DeckInputs liveInputs(const agentlink::Usage* usage = nullptr) {
 }
 
 std::vector<Box> tappable(const DeckLayout& l) {
-  std::vector<Box> out{l.rail.back, l.rail.marks[DECK_RAIL_LEGEND]};
+  std::vector<Box> out{l.head.back, l.legend};
+  if (l.pinShown) out.push_back(l.pin);
   if (!l.tappable) return out;
-  if (!l.hero.empty()) out.push_back(l.hero);
-  for (int i = 0; i < l.spineCount; ++i) out.push_back(l.spines[i]);
-  out.push_back(l.dock);
+  if (l.leadShown) out.push_back(l.lead);
+  for (int i = 0; i < l.rowCount; ++i) out.push_back(l.rows[i].row);
+  if (l.dockLive) out.push_back(l.usage);
   return out;
+}
+
+bool deckScene(const std::string& name) { return name.rfind("deck", 0) == 0; }
+
+int count(const RecordCanvas& c, const agentglyph::Glyph& g) {
+  int n = 0;
+  for (const auto& op : c.ops()) n += op.kind == Kind::Glyph && op.glyph == &g;
+  return n;
 }
 
 }  // namespace
 
-TEST(Deck, GeometryAddsUp) {
-  EXPECT_EQ(RAIL_H + GAP + HERO_H + GAP + DECK_SPINES * SPINE_H + STRIP_H + DOCK_H, 788);
-  EXPECT_EQ(RAIL_H + GAP + HERO_TALL_H + GAP + DECK_SPINES_TALL * SPINE_H + STRIP_H + DOCK_H, 788);
-  EXPECT_EQ(HERO_HEAD_H + HERO_META_H + 2 * W_RULE + 172, HERO_H);
-  EXPECT_EQ(HERO_HEAD_H + HERO_META_H + 2 * W_RULE + 316, HERO_TALL_H);
+TEST(Deck, ZonesAddUp) {
+  const Box area = scenes::X4PRO_AREA;
+  EXPECT_EQ(DECK_LEAD_Y + v2::LEAD_H + v2::UNIT, DECK_RULE_Y);
+  EXPECT_EQ(DECK_ROWS_Y + DECK_ROWS_FIRST * v2::ROW_H, DECK_FOOT_Y);
+  EXPECT_EQ(DECK_LEAD_Y + DECK_ROWS_LATER * v2::ROW_H, 640);  // a later page's rows end above the foot
+  EXPECT_LE(DECK_FOOT_Y + v2::FOOT_H, area.h - v2::DOCK_H);
+  DeckView v;
+  DeckLayout l;
+  layoutDeck(area, v, l);
+  EXPECT_EQ(l.lead.y - area.y, 64);
+  EXPECT_EQ(l.lead.h, 168);
+  EXPECT_EQ(l.rule.y - area.y, 240);
+  EXPECT_EQ(l.rowsZone.y - area.y, 248);
+  EXPECT_EQ(l.foot.y - area.y, 680);
+  EXPECT_EQ(l.dock.y - area.y, 716);
+  EXPECT_EQ(l.dock.bottom(), area.bottom());
+  // The dock's cells do not touch each other.
+  EXPECT_FALSE(l.usage.overlaps(l.legend));
+  EXPECT_FALSE(l.legend.overlaps(l.pin));
 }
 
 TEST(Deck, Pages) {
-  EXPECT_EQ(deckPages(0), 1);
-  EXPECT_EQ(deckPages(1), 1);
-  EXPECT_EQ(deckPages(4), 1);
-  EXPECT_EQ(deckPages(5), 1);
-  EXPECT_EQ(deckPages(6), 1);
-  EXPECT_EQ(deckPages(7), 2);
-  EXPECT_EQ(deckPages(12), 3);
+  for (const int n : {0, 1, 4, 6, 7}) EXPECT_EQ(deckPages(n), 1) << n;
+  EXPECT_EQ(deckPages(8), 2);
+  EXPECT_EQ(deckPages(12), 2);
+  EXPECT_EQ(deckPages(15), 2);
+  EXPECT_EQ(deckPages(16), 3);
+  EXPECT_EQ(deckRowsOn(0), 6);
+  EXPECT_EQ(deckRowsOn(1), 8);
+}
+
+// REFINE.md 6.2: twelve agents take two pages where they took three.
+TEST(Deck, TwelveAgentsTakeTwoPages) {
+  const auto first = scenes::makeDeckScene("deck-12");
+  const auto second = scenes::makeDeckScene("deck-12-p2");
+  DeckView a, b;
+  DeckLayout la, lb;
+  RecordCanvas ca, cb;
+  scenes::drawDeckScene(*first, ca, &a, &la);
+  scenes::drawDeckScene(*second, cb, &b, &lb);
+  EXPECT_EQ(a.sessionCount, 12);
+  EXPECT_EQ(a.pages, 2);
+  EXPECT_EQ(a.rowCount, 6);
+  EXPECT_TRUE(la.leadShown);
+  EXPECT_EQ(b.page, 1);
+  EXPECT_EQ(b.rowCount, 5);
+  EXPECT_FALSE(lb.leadShown);
+  // A later page's rows start at the lead's top; every agent is on one of the two pages, once.
+  EXPECT_EQ(lb.rows[0].row.y, lb.lead.y);
+  std::vector<uint32_t> seen{a.lead.sid};
+  for (int i = 0; i < a.rowCount; ++i) seen.push_back(a.rows[i].sid);
+  for (int i = 0; i < b.rowCount; ++i) seen.push_back(b.rows[i].sid);
+  std::sort(seen.begin(), seen.end());
+  EXPECT_EQ(std::unique(seen.begin(), seen.end()), seen.end());
+  EXPECT_EQ(seen.size(), 12u);
+  // No third page to turn to.
+  DeckInputs in = first->in;
+  in.page = 2;
+  DeckView c;
+  buildDeckView(&first->model, in, c);
+  EXPECT_EQ(c.page, 1);
+}
+
+// C7: the lead is a row grown tall and keeps its box for any number of agents, in every state.
+TEST(Deck, TheLeadsBoxIsEqualInEveryScene) {
+  const Box col = v2::column(scenes::X4PRO_AREA);
+  const Box want{col.x, scenes::X4PRO_AREA.y + DECK_LEAD_Y, col.w, v2::LEAD_H};
+  for (const std::string& name : scenes::deckSceneNames()) {
+    if (!deckScene(name)) continue;
+    const auto sc = scenes::makeDeckScene(name);
+    RecordCanvas c;
+    DeckView v;
+    DeckLayout l;
+    scenes::drawDeckScene(*sc, c, &v, &l);
+    EXPECT_TRUE(l.lead.x == want.x && l.lead.y == want.y && l.lead.w == want.w && l.lead.h == want.h) << name;
+    EXPECT_TRUE(l.leadGlyph.x == col.x && l.leadGlyph.y == want.y + v2::UNIT) << name;
+    for (int i = 0; i < 2; ++i) EXPECT_TRUE(l.lead.encloses(l.title[i]) && l.lead.encloses(l.detail[i])) << name;
+    EXPECT_TRUE(l.lead.encloses(l.pet)) << name;
+  }
+  for (const int n : {1, 2, 5, 7, 8, 12}) {
+    Model m;
+    fill(m, n, true);
+    DeckView v;
+    buildDeckView(&m, liveInputs(), v);
+    DeckLayout l;
+    layoutDeck(scenes::X4PRO_AREA, v, l);
+    EXPECT_TRUE(l.lead.y == want.y && l.lead.h == want.h) << n;
+  }
 }
 
 TEST(Deck, BoxesInsideAndTappableBoxesLargeAndApart) {
   const Box area = scenes::X4PRO_AREA;
-  for (const int n : {0, 1, 4, 5, 6, 12}) {
-    for (int page = 0; page < deckPages(n); ++page) {
-      Model m;
-      fill(m, n, true);
-      DeckInputs in = liveInputs();
-      in.page = page;
-      DeckView v;
-      buildDeckView(&m, in, v);
-      EXPECT_EQ(v.sessionCount, n);
-      EXPECT_EQ(v.tall, n <= DECK_TALL_MAX);
-      EXPECT_EQ(v.page, page);
-      DeckLayout l;
-      layoutDeck(area, v, l);
-      const std::string what = std::to_string(n) + " sessions, page " + std::to_string(page);
-      for (const Box& b : {l.rail.rail, l.strip, l.dock, l.dockRows[0], l.dockRows[1], l.empty}) {
-        EXPECT_TRUE(area.encloses(b)) << what;
+  for (const DeskPin desk : {DeskPin::None, DeskPin::On}) {
+    for (const int n : {0, 1, 4, 6, 7, 8, 12}) {
+      for (int page = 0; page < deckPages(n); ++page) {
+        Model m;
+        fill(m, n, true);
+        const agentlink::Usage usage = scenes::freshUsage();
+        DeckInputs in = liveInputs(&usage);
+        in.page = page;
+        in.desk = desk;
+        DeckView v;
+        buildDeckView(&m, in, v);
+        EXPECT_EQ(v.sessionCount, n);
+        EXPECT_EQ(v.page, page);
+        DeckLayout l;
+        layoutDeck(area, v, l);
+        const std::string what =
+            std::to_string(n) + " sessions, page " + std::to_string(page) + (desk == DeskPin::On ? ", desk" : "");
+        for (const Box& b : {l.head.head, l.lead, l.rule, l.rowsZone, l.foot, l.dock, l.usage, l.legend, l.pin}) {
+          EXPECT_TRUE(area.encloses(b)) << what;
+        }
+        const int rows = n <= 1 ? 0 : std::min(deckRowsOn(page), n - 1 - (page == 0 ? 0 : DECK_ROWS_FIRST));
+        EXPECT_EQ(l.rowCount, rows) << what;
+        for (int i = 0; i < l.rowCount; ++i) {
+          EXPECT_TRUE(area.encloses(l.rows[i].row)) << what;
+          EXPECT_FALSE(l.rows[i].row.overlaps(l.foot)) << what;
+          EXPECT_EQ(l.rows[i].row.h, desk == DeskPin::On ? v2::ROW1_H : v2::ROW_H) << what;
+          if (page == 0) {
+            EXPECT_FALSE(l.rows[i].row.overlaps(l.lead)) << what;
+          }
+        }
+        const std::vector<Box> taps = tappable(l);
+        for (size_t i = 0; i < taps.size(); ++i) {
+          EXPECT_GE(std::min(taps[i].w, taps[i].h), TOUCH_MIN) << what << " box " << i;
+          EXPECT_TRUE(area.encloses(taps[i])) << what;
+          for (size_t j = 0; j < i; ++j) EXPECT_FALSE(taps[i].overlaps(taps[j])) << what << " " << i << "/" << j;
+        }
+        RecordCanvas c;
+        drawDeck(c, l, v);
+        EXPECT_TRUE(c.inside(area)) << what;
       }
-      if (n > 0) {
-        EXPECT_TRUE(area.encloses(l.hero)) << what;
-        for (const Box& b : {l.heroHead, l.heroBody, l.heroMeta}) EXPECT_TRUE(l.hero.encloses(b)) << what;
-        EXPECT_EQ(l.heroBody.h, v.tall ? 316 : 172) << what;
-      }
-      const int per = deckSpinesPerPage(n);
-      const int expect = n <= 1 ? 0 : std::min(per, n - 1 - page * per);
-      EXPECT_EQ(l.spineCount, expect) << what;
-      for (int i = 0; i < l.spineCount; ++i) {
-        EXPECT_TRUE(area.encloses(l.spines[i])) << what;
-        EXPECT_FALSE(l.spines[i].overlaps(l.strip)) << what;
-      }
-      const std::vector<Box> taps = tappable(l);
-      for (size_t i = 0; i < taps.size(); ++i) {
-        EXPECT_GE(std::min(taps[i].w, taps[i].h), TOUCH_MIN) << what << " box " << i;
-        EXPECT_TRUE(area.encloses(taps[i])) << what;
-        for (size_t j = 0; j < i; ++j) EXPECT_FALSE(taps[i].overlaps(taps[j])) << what << " " << i << "/" << j;
-      }
-      // Everything drawn stays inside the area.
-      RecordCanvas c;
-      drawDeck(c, l, v);
-      EXPECT_TRUE(c.inside(area)) << what;
     }
   }
 }
 
 TEST(Deck, EverySceneDrawsInsideTheArea) {
   for (const std::string& name : scenes::deckSceneNames()) {
-    if (name.rfind("gauges", 0) == 0) continue;
+    if (!deckScene(name)) continue;
     const auto sc = scenes::makeDeckScene(name);
     ASSERT_TRUE(sc) << name;
     RecordCanvas c;
@@ -130,77 +215,125 @@ TEST(Deck, EverySceneDrawsInsideTheArea) {
   }
 }
 
-TEST(Deck, HeroIsTheSessionThatNeedsYou) {
-  const auto sc = scenes::makeDeckScene("deck-request");
-  DeckView v;
-  buildDeckView(&sc->model, sc->in, v);
-  EXPECT_EQ(v.hero.sid, 1u);
-  EXPECT_EQ(v.hero.look, Look::NeedsYou);
-  EXPECT_EQ(v.hero.body, HeroBody::Approval);
-  EXPECT_EQ(v.hero.kind, KIND_SHELL);
-  EXPECT_STREQ(v.hero.head, "Run shell command");
-  EXPECT_TRUE(v.hero.hasNote);
-  EXPECT_EQ(v.hero.leftS, 46u);  // 48 s window, 2 s since it came
-  EXPECT_EQ(v.sessionCount, 6);
-  EXPECT_FALSE(v.tall);
-  EXPECT_EQ(v.spineCount, 5);
-  // The other request waits too: its spine says so.
-  EXPECT_EQ(v.spines[0].sid, 5u);
-  EXPECT_EQ(v.spines[0].look, Look::Asks);
-  EXPECT_EQ(v.spines[0].line, SpineLine::Request);
+// REFINE.md 6.2 and 1.3: no frame, corner tab, countdown, note, age, meta row, context, chips or
+// figures on the Deck; no rule under an empty row; the page dots are the Kit's.
+TEST(Deck, NoFiguresAgesOrFrames) {
+  for (const std::string& name : scenes::deckSceneNames()) {
+    if (!deckScene(name)) continue;
+    const auto sc = scenes::makeDeckScene(name);
+    RecordCanvas c;
+    DeckView v;
+    DeckLayout l;
+    scenes::drawDeckScene(*sc, c, &v, &l);
+    for (const auto& op : c.ops()) {
+      if (op.kind == Kind::Text) {
+        EXPECT_EQ(op.text.find('%'), std::string::npos) << name << ": " << op.text;
+        const bool age = !l.usage.encloses(op.box) && op.text.size() <= 4 && !op.text.empty() &&
+                         isdigit(static_cast<unsigned char>(op.text[0])) &&
+                         std::string("smhd").find(op.text.back()) != std::string::npos;
+        EXPECT_FALSE(age) << name << ": " << op.text;
+      }
+      // Frames: the battery, and the page dots' rings.
+      if (op.kind == Kind::Frame) {
+        EXPECT_TRUE(l.head.battery.encloses(op.box)) << name;
+      }
+      if (op.kind == Kind::RoundFrame) {
+        EXPECT_TRUE(l.foot.encloses(op.box) && op.box.w == v2::DOT) << name;
+      }
+      // Rules: only the one between the lead and the rows, when both are drawn.
+      if (op.kind == Kind::Fill && op.box.h == v2::W_LINE && op.box.w == l.rule.w && op.box.x == l.rule.x) {
+        EXPECT_EQ(op.box.y, l.rule.y) << name;
+        EXPECT_TRUE(l.leadShown && l.rowCount > 0) << name;
+      }
+    }
+  }
 }
 
-TEST(Deck, BodiesByState) {
-  struct Case {
-    const char* scene;
-    HeroBody body;
-  };
-  for (const Case& c : {Case{"deck-question", HeroBody::Question}, Case{"deck-working", HeroBody::Working},
-                        Case{"deck-done-tall", HeroBody::Done}, Case{"deck-error", HeroBody::Failed},
-                        Case{"deck-job", HeroBody::Job}}) {
-    const auto sc = scenes::makeDeckScene(c.scene);
-    DeckView v;
-    buildDeckView(&sc->model, sc->in, v);
-    EXPECT_EQ(v.hero.body, c.body) << c.scene;
-    EXPECT_TRUE(v.tall) << c.scene;
-  }
-  // The working hero's ribbon comes from the daemon's graph when it is the hero's.
-  const auto w = scenes::makeDeckScene("deck-working");
+TEST(Deck, TheLeadIsTheSessionThatNeedsYou) {
+  const auto sc = scenes::makeDeckScene("deck-request");
+  RecordCanvas c;
   DeckView v;
-  buildDeckView(&w->model, w->in, v);
-  EXPECT_EQ(v.hero.ribbonCount, 12);
-  EXPECT_TRUE(v.hero.ribbon[11].running);
-  EXPECT_TRUE(v.hero.ribbon[3].sub);
-  EXPECT_TRUE(v.hero.ribbon[7].failed);
-  // Without it, the device's own last steps.
-  w->graph.sid = 99;
-  buildDeckView(&w->model, w->in, v);
-  EXPECT_EQ(v.hero.ribbonCount, 3);
-  EXPECT_EQ(v.hero.ribbon[2].kind, KIND_EDIT);
-  // A running job: its elapsed time against the estimate.
-  const auto j = scenes::makeDeckScene("deck-job");
-  buildDeckView(&j->model, j->in, v);
-  EXPECT_TRUE(v.hero.running);
-  EXPECT_EQ(v.hero.jobFill, 566);
-  EXPECT_EQ(v.spines[0].line, SpineLine::Exit);
-  // Done: the closing question and the replies.
+  DeckLayout l;
+  scenes::drawDeckScene(*sc, c, &v, &l);
+  ASSERT_TRUE(v.hasLead);
+  EXPECT_EQ(v.lead.sid, 1u);
+  EXPECT_EQ(v.lead.state, State::Wait);
+  EXPECT_EQ(v.lead.kind, KIND_SHELL);
+  EXPECT_STREQ(v.lead.title, "Run shell command");
+  EXPECT_EQ(std::string(v.lead.detail).rfind("npm run build", 0), 0u);
+  EXPECT_EQ(v.sessionCount, 6);
+  EXPECT_EQ(v.rowCount, 5);
+  // The lead: its 48 px state, its name, the kind glyph, the title on one line and the command on
+  // two Fine lines; no note, no countdown.
+  EXPECT_EQ(count(c, stateGlyph<48>(State::Wait)), 1);
+  EXPECT_EQ(count(c, kindGlyph<24>(KIND_SHELL)), 1);
+  const std::vector<std::string> texts = c.texts();
+  EXPECT_EQ(std::count(texts.begin(), texts.end(), std::string("webapp")), 1);
+  for (const std::string& t : texts) EXPECT_EQ(t.find("Build, then"), std::string::npos) << t;
+  int fine = 0;
+  for (const auto& op : c.ops()) fine += op.kind == Kind::Text && l.lead.encloses(op.box) && op.font == Font::Fine;
+  EXPECT_EQ(fine, 2);
+  // The other request waits too: its row says so, with the question's start.
+  EXPECT_EQ(v.rows[0].sid, 5u);
+  EXPECT_EQ(v.rows[0].state, State::Wait);
+  EXPECT_EQ(std::string(v.rows[0].line).rfind("Which port", 0), 0u);
+}
+
+// REFINE.md 6.2: a row's one Fine line by state.
+TEST(Deck, RowLinesByState) {
+  const auto sc = scenes::makeDeckScene("deck-request");
+  RecordCanvas c;
+  DeckView v;
+  DeckLayout l;
+  scenes::drawDeckScene(*sc, c, &v, &l);
+  ASSERT_EQ(v.rowCount, 5);
+  for (int i = 0; i < v.rowCount; ++i) {
+    const DeckRow& r = v.rows[i];
+    switch (r.state) {
+      case State::Work:
+        EXPECT_STREQ(r.line, "Porting the display driver") << r.name;  // what it does
+        break;
+      case State::Error:
+        EXPECT_STREQ(r.line, "npm test failed in 3 suites") << r.name;  // the error's start
+        break;
+      case State::Idle:
+        EXPECT_STREQ(r.line, "") << r.name;  // nothing
+        break;
+      default:
+        break;
+    }
+  }
+  // Three marks a row: the state, the name, the line (an idle row two).
+  for (int i = 0; i < l.rowCount; ++i) {
+    int marks = 0;
+    for (const auto& op : c.ops()) {
+      marks += (op.kind == Kind::Text || op.kind == Kind::Glyph) && l.rows[i].row.encloses(op.box);
+    }
+    EXPECT_EQ(marks, v.rows[i].line[0] ? 3 : 2) << v.rows[i].name;
+  }
+  // How it ended: a done agent's last message.
   const auto d = scenes::makeDeckScene("deck-done-tall");
-  buildDeckView(&d->model, d->in, v);
-  EXPECT_STREQ(v.hero.note, "Shall I remove the old constant too?");
-  EXPECT_EQ(v.hero.pillCount, 2);
-  EXPECT_EQ(v.spines[0].line, SpineLine::Turn);
+  DeckView dv;
+  buildDeckView(&d->model, d->in, dv);
+  EXPECT_EQ(dv.lead.state, State::Done);
+  EXPECT_EQ(std::string(dv.lead.title).rfind("The retry now backs off", 0), 0u);
+  // A job: its command, with the run glyph.
+  const auto j = scenes::makeDeckScene("deck-job");
+  DeckView jv;
+  buildDeckView(&j->model, j->in, jv);
+  EXPECT_EQ(jv.lead.kind, KIND_SHELL);
+  EXPECT_EQ(std::string(jv.lead.title).rfind("cargo build", 0), 0u);
+  EXPECT_STREQ(jv.rows[0].line, "mkdocs build");
 }
 
 TEST(Deck, PrivacyMetaHasNoTextLines) {
   const auto sc = scenes::makeDeckScene("deck-meta");
   DeckView v;
   buildDeckView(&sc->model, sc->in, v);
-  EXPECT_STREQ(v.hero.head, "");
-  EXPECT_STREQ(v.hero.note, "");
-  EXPECT_STREQ(v.hero.text, "");
-  EXPECT_STREQ(v.hero.branch, "");
-  for (int i = 0; i < v.spineCount; ++i) EXPECT_STREQ(v.spines[i].text, "") << i;
-  // What is drawn: names, ages, figures, the host. Nothing longer than a name.
+  EXPECT_STREQ(v.lead.title, "");
+  EXPECT_STREQ(v.lead.detail, "");
+  for (int i = 0; i < v.rowCount; ++i) EXPECT_STREQ(v.rows[i].line, "") << i;
+  // What is drawn: names, the host, the dock's labels. Nothing longer than a name.
   RecordCanvas c;
   DeckLayout l;
   layoutDeck(scenes::X4PRO_AREA, v, l);
@@ -217,34 +350,80 @@ TEST(Deck, LostKeepsTheLastContentAndOpensNothing) {
   down.linked = false;
   buildDeckView(nullptr, down, v);
   EXPECT_EQ(v.link, DeckLink::Lost);
-  EXPECT_EQ(v.hero.sid, 1u);
+  EXPECT_EQ(v.lead.sid, 1u);
   EXPECT_EQ(v.sessionCount, 6);
   EXPECT_EQ(v.usage[0].state, DockState::Unknown);
+  EXPECT_EQ(v.usage[0].fill, -1);
   EXPECT_NE(urgentHash(v), live);
   DeckLayout l;
   layoutDeck(scenes::X4PRO_AREA, v, l);
   EXPECT_FALSE(l.tappable);
-  EXPECT_EQ(hitDeck(l, l.hero.x + 20, l.hero.y + 20), DeckHit::None);
-  EXPECT_EQ(hitDeck(l, l.dock.x + 20, l.dock.y + 20), DeckHit::None);
-  const Box& lg = l.rail.marks[DECK_RAIL_LEGEND];
-  EXPECT_EQ(hitDeck(l, lg.x + 4, lg.y + 4), DeckHit::Legend);
-  EXPECT_EQ(hitDeck(l, l.rail.back.x + 4, l.rail.back.y + 4), DeckHit::Back);
-  // The content stays readable (the hero's name and the spines' text are drawn) and only a band
-  // along the rail is hatched: a lost link costs a small change, not a hatched screen (audit P1-4).
+  EXPECT_FALSE(l.dockLive);
+  EXPECT_EQ(hitDeck(l, l.lead.x + 20, l.lead.y + 20), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.rows[0].row.x + 20, l.rows[0].row.y + 20), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.usage.x + 20, l.usage.y + 20), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.legend.x + 4, l.legend.y + 4), DeckHit::Legend);
+  EXPECT_EQ(hitDeck(l, l.head.back.x + 4, l.head.back.y + 4), DeckHit::Back);
+  // The content stays readable and only the lost band is hatched (audit P1-4).
   RecordCanvas c;
   drawDeck(c, l, v);
   int hatched = 0;
   bool name = false;
   for (const auto& op : c.ops()) {
-    if (op.kind == RecordCanvas::Kind::Hatch) hatched += op.box.w * op.box.h;
-    name |= op.kind == RecordCanvas::Kind::Text && op.text.find(v.spines[0].name) != std::string::npos;
+    if (op.kind == Kind::Hatch) {
+      EXPECT_TRUE(l.band.encloses(op.box));
+      hatched += op.box.w * op.box.h;
+    }
+    name |= op.kind == Kind::Text && op.text.find(v.rows[0].name) != std::string::npos;
   }
   EXPECT_TRUE(name);
-  EXPECT_LE(hatched, l.rail.rail.w * DECK_LOST_BAND_H);
-  // Never linked: the same, without content.
+  EXPECT_EQ(hatched, l.band.w * l.band.h);
+  // The link struck in the head.
+  EXPECT_EQ(count(c, agentglyph::monitor_off24), 1);
+  // Never linked: the empty state of the link, not Lost.
   DeckView never;
   buildDeckView(nullptr, down, never);
   EXPECT_EQ(never.link, DeckLink::Never);
+  // Bluetooth switched off while lost: its empty state.
+  DeckInputs off = down;
+  off.radioOff = true;
+  buildDeckView(nullptr, off, v);
+  EXPECT_EQ(v.link, DeckLink::Off);
+}
+
+// REFINE.md 6.2: the empty states in the lead's place, a glyph and no sentence.
+TEST(Deck, EmptyStatesAreAGlyphAndThePet) {
+  struct Case {
+    const char* scene;
+    DeckLink link;
+    const agentglyph::Glyph* glyph;  // beside the pet, or alone without him
+    bool pet;
+  };
+  for (const Case& k :
+       {Case{"deck-empty", DeckLink::Live, &agentglyph::monitor_ok48, false},
+        Case{"deck-blot", DeckLink::Live, nullptr, true}, Case{"deck-never", DeckLink::Never, &agentglyph::bt48, true},
+        Case{"deck-nopc", DeckLink::Absent, &agentglyph::monitor_off48, true},
+        Case{"deck-btoff", DeckLink::Off, &agentglyph::bt_off48, true}}) {
+    const auto sc = scenes::makeDeckScene(k.scene);
+    RecordCanvas c;
+    DeckView v;
+    DeckLayout l;
+    scenes::drawDeckScene(*sc, c, &v, &l);
+    EXPECT_EQ(v.link, k.link) << k.scene;
+    EXPECT_EQ(deckShowsPet(v), k.pet) << k.scene;
+    EXPECT_EQ(count(c, agentglyph::pet_asleep48), k.pet ? 1 : 0) << k.scene;
+    if (k.glyph) {
+      EXPECT_EQ(count(c, *k.glyph), 1) << k.scene;
+    }
+    for (const auto& op : c.ops()) {
+      EXPECT_FALSE(op.kind == Kind::Text && l.lead.overlaps(op.box)) << k.scene << ": " << op.text;
+      if (op.kind == Kind::Glyph) {
+        EXPECT_FALSE(op.box.overlaps(l.rowsZone)) << k.scene;
+      }
+    }
+    EXPECT_FALSE(l.tappable && k.link != DeckLink::Live) << k.scene;
+    EXPECT_EQ(hitDeck(l, l.lead.x + 20, l.lead.y + 20), DeckHit::None) << k.scene;
+  }
 }
 
 TEST(Deck, HitsOpenWhatTheyShow) {
@@ -253,12 +432,20 @@ TEST(Deck, HitsOpenWhatTheyShow) {
   buildDeckView(&sc->model, sc->in, v);
   DeckLayout l;
   layoutDeck(scenes::X4PRO_AREA, v, l);
-  EXPECT_EQ(hitDeck(l, l.hero.x + 100, l.hero.y + 100), DeckHit::Hero);
-  int spine = -1;
-  EXPECT_EQ(hitDeck(l, l.spines[2].x + 100, l.spines[2].y + 10, &spine), DeckHit::Spine);
-  EXPECT_EQ(spine, 2);
-  EXPECT_EQ(hitDeck(l, l.dock.x + 100, l.dock.y + 40), DeckHit::Dock);
-  EXPECT_EQ(hitDeck(l, l.strip.x + 100, l.strip.y + 4), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.lead.x + 100, l.lead.y + 100), DeckHit::Lead);
+  int row = -1;
+  EXPECT_EQ(hitDeck(l, l.rows[2].row.x + 100, l.rows[2].row.y + 10, &row), DeckHit::Row);
+  EXPECT_EQ(row, 2);
+  EXPECT_EQ(hitDeck(l, l.usage.x + 40, l.usage.y + 40), DeckHit::Dock);
+  EXPECT_EQ(hitDeck(l, l.legend.x + 40, l.legend.y + 40), DeckHit::Legend);
+  // Nothing drawn, nothing hit: the rule, the foot, the dock between its cells, the pin off the cable.
+  EXPECT_EQ(hitDeck(l, l.rule.x + 100, l.rule.y), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.foot.x + 100, l.foot.y + 4), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.legend.right() + 8, l.dock.y + 20), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.pin.x + 20, l.pin.y + 20), DeckHit::None);
+  // Below the last row there is nothing to open.
+  const Box& last = l.rows[l.rowCount - 1].row;
+  EXPECT_EQ(hitDeck(l, last.x + 100, last.bottom() + 8), DeckHit::None);
 }
 
 TEST(Deck, UrgentHashChangesOnlyForWhatIsUrgent) {
@@ -271,32 +458,26 @@ TEST(Deck, UrgentHashChangesOnlyForWhatIsUrgent) {
   const uint32_t base = urgentHash(v);
   const uint32_t baseAll = allHash(v);
 
-  // Rides along: an age, a context figure, usage, a summary, a state that keeps the hero.
-  in.nowUnix = NOW + 600;
+  // Rides along: the clock (the pace tick), usage, a summary, a state that keeps the lead.
+  in.nowUnix = NOW + 1800;
   buildDeckView(&m, in, v);
   EXPECT_EQ(urgentHash(v), base);
   EXPECT_NE(allHash(v), baseAll);
-  m.sessionFor(2, false, 0)->ctx = 77;
   agentlink::Usage more = usage;
   more.h5 = 80;
   in.usage = &more;
   snprintf(m.sessionFor(3, false, 0)->sum, 20, "something else");
   buildDeckView(&m, in, v);
   EXPECT_EQ(urgentHash(v), base);
-  // Paging is not urgent either.
-  in.page = 1;
-  buildDeckView(&m, in, v);
-  EXPECT_EQ(urgentHash(v), base);
-  in.page = 0;
 
-  // A new request: urgent (and a new hero).
+  // A new request: urgent (and a new lead).
   auto& a = scenes::addRequest(m, 900, 3, AL_ATT_KIND_APPROVAL);
   snprintf(a.title, sizeof(a.title), "Edit");
   buildDeckView(&m, in, v);
   const uint32_t withRequest = urgentHash(v);
   EXPECT_NE(withRequest, base);
-  EXPECT_EQ(v.hero.sid, 3u);
-  // A second request on the same hero's sibling: urgent, the hero stays the first.
+  EXPECT_EQ(v.lead.sid, 3u);
+  // A second request on another agent: urgent, the lead stays the first.
   scenes::addRequest(m, 901, 2, AL_ATT_KIND_APPROVAL);
   buildDeckView(&m, in, v);
   EXPECT_NE(urgentHash(v), withRequest);
@@ -314,10 +495,10 @@ TEST(Deck, UrgentHashChangesOnlyForWhatIsUrgent) {
   buildDeckView(&m, in, v);
   EXPECT_EQ(urgentHash(v), base);
 
-  // A new hero without a request: one that fails outranks the working ones.
+  // A new lead without a request: one that fails outranks the working ones.
   m.sessionFor(2, false, 0)->state = AL_SESS_STATE_ERROR;
   buildDeckView(&m, in, v);
-  EXPECT_EQ(v.hero.sid, 2u);
+  EXPECT_EQ(v.lead.sid, 2u);
   EXPECT_NE(urgentHash(v), base);
 
   // An ended session leaves the set.
@@ -327,52 +508,120 @@ TEST(Deck, UrgentHashChangesOnlyForWhatIsUrgent) {
   EXPECT_NE(urgentHash(v), base);
 }
 
-// ---- The dock's trust rule.
-
-TEST(Deck, DeskHashMovesInStepsNotWithTheClock) {
-  // Audit P1-2: Desk mode repaints for what changed, at most every 5 minutes, not for every minute.
-  const agentlink::Usage usage = scenes::freshUsage();
-  Model m;
-  fill(m, 3, true);
-  DeckInputs in = liveInputs();  // the usage's pace moves in 5% steps, which a minute may cross
+// REFINE.md 6.3: deskHash holds no clock. A quiet desk is not repainted at all; a state, a name, a
+// line or a usage bar that moved by a 5% step is.
+TEST(Deck, DeskHashDoesNotMoveWithTheClock) {
+  const auto sc = scenes::makeDeckScene("deck-desk");
+  DeckInputs in = sc->in;
   DeckView v;
-  buildDeckView(&m, in, v);
+  buildDeckView(&sc->model, in, v);
   const uint32_t base = deskHash(v);
-  // A minute on: ages "1m" to "2m", the window's seconds, the reset time: all drawn, none hashed.
-  in.nowUnix = NOW + 60;
-  in.nowMs = scenes::NOW_MS + 60000;
-  in.battery = 2;
-  const uint32_t all = allHash(v);
-  buildDeckView(&m, in, v);
-  EXPECT_NE(allHash(v), all);
-  EXPECT_EQ(deskHash(v), base);
-  // Past the next 5-minute step of the youngest age: hashed.
-  in.nowUnix = NOW + 5 * 60;
-  buildDeckView(&m, in, v);
-  EXPECT_NE(deskHash(v), base);
-  // A state change shows at once whatever the clock.
-  in.nowUnix = NOW;
-  in.nowMs = scenes::NOW_MS;
-  snprintf(m.sessionFor(2, false, 0)->sum, 20, "something else");
-  buildDeckView(&m, in, v);
-  EXPECT_NE(deskHash(v), base);
-  // An hour of minutes, ages over an hour: at most 12 cosmetic changes.
-  Model old;
-  fill(old, 3);
-  for (uint32_t sid = 1; sid <= 3; ++sid) old.sessionFor(sid, false, 0)->tst = NOW - 7200;
-  in.usage = &usage;
+  // An hour of minutes while the reading stays fresh (it is a minute old at NOW): the pace tick and
+  // every request's answer window move, the battery drains; nothing that deskHash sees.
   int changes = 0;
-  uint32_t last = 0;
-  for (int minute = 0; minute < 60; ++minute) {
+  for (int minute = 0; minute < 59; ++minute) {
     in.nowUnix = NOW + 60 * minute;
     in.nowMs = scenes::NOW_MS + 60000u * minute;
-    buildDeckView(&old, in, v);
-    const uint32_t h = deskHash(v);
-    if (minute > 0 && h != last) ++changes;
-    last = h;
+    in.battery = static_cast<int8_t>(4 - minute / 15);
+    buildDeckView(&sc->model, in, v);
+    changes += deskHash(v) != base;
   }
-  EXPECT_LE(changes, 12);
+  EXPECT_EQ(changes, 0);
+  EXPECT_NE(allHash(v), base);  // the pace tick did move
+  in.nowUnix = NOW;
+  in.nowMs = scenes::NOW_MS;
+  in.battery = sc->in.battery;
+  // A usage bar inside its 5% step does not move it; past the step it does.
+  agentlink::Usage u = sc->usage;
+  u.h5 = 44;  // 42 and 44 share the 40% step
+  in.usage = &u;
+  buildDeckView(&sc->model, in, v);
+  EXPECT_EQ(deskHash(v), base);
+  u.h5 = 46;
+  buildDeckView(&sc->model, in, v);
+  EXPECT_NE(deskHash(v), base);
+  in.usage = &sc->usage;
+  // A state change shows.
+  agentlink::Model m = sc->model;
+  m.sessionFor(2, false, 0)->state = AL_SESS_STATE_DONE;
+  buildDeckView(&m, in, v);
+  EXPECT_NE(deskHash(v), base);
+  // A name.
+  m = sc->model;
+  snprintf(m.sessionFor(6, false, 0)->repo, 8, "manual");
+  buildDeckView(&m, in, v);
+  EXPECT_NE(deskHash(v), base);
+  // The lead's title.
+  m = sc->model;
+  snprintf(scenes::addRequest(m, 101, 1, AL_ATT_KIND_APPROVAL).title, 8, "Edit");
+  buildDeckView(&m, in, v);
+  EXPECT_NE(deskHash(v), base);
+  // A row's line is not drawn in Desk mode, so it does not count; off Desk mode it does.
+  m = sc->model;
+  snprintf(m.sessionFor(2, false, 0)->sum, 20, "something else");
+  buildDeckView(&m, in, v);
+  EXPECT_EQ(deskHash(v), base);
+  DeckInputs off = in;
+  off.desk = DeskPin::Off;
+  buildDeckView(&sc->model, off, v);
+  const uint32_t offBase = deskHash(v);
+  buildDeckView(&m, off, v);
+  EXPECT_NE(deskHash(v), offBase);
 }
+
+// Desk mode (PLAN 7.11): the pin shows only while a USB host is there and is underlined when on;
+// the rows are one line with the name in ReadBold.
+TEST(Deck, DeskModeIsOneLineRowsAndThePinUnderlined) {
+  auto sc = scenes::makeDeckScene("deck-desk");
+  RecordCanvas c;
+  DeckView v;
+  DeckLayout l;
+  scenes::drawDeckScene(*sc, c, &v, &l);
+  ASSERT_TRUE(l.pinShown);
+  EXPECT_GE(l.pin.w, TOUCH_MIN);
+  EXPECT_EQ(hitDeck(l, l.pin.x + l.pin.w / 2, l.pin.y + l.pin.h / 2), DeckHit::Pin);
+  bool underline = false;
+  for (const auto& op : c.ops()) {
+    underline |= op.kind == Kind::Fill && op.box.h == v2::W_HEAVY && op.box.w == v2::GLYPH_M && l.pin.encloses(op.box);
+  }
+  EXPECT_TRUE(underline);
+  EXPECT_EQ(count(c, agentglyph::pin32), 1);
+  ASSERT_EQ(l.rowCount, 5);
+  for (int i = 0; i < l.rowCount; ++i) {
+    EXPECT_EQ(l.rows[i].row.h, v2::ROW1_H);
+    for (const auto& op : c.ops()) {
+      if (op.kind != Kind::Text || !l.rows[i].row.encloses(op.box)) continue;
+      EXPECT_EQ(op.font, Font::ReadBold) << op.text;
+    }
+  }
+  // The lead is the same as off Desk mode.
+  DeckInputs off = sc->in;
+  off.desk = DeskPin::Off;
+  DeckView ov;
+  buildDeckView(&sc->model, off, ov);
+  DeckLayout ol;
+  layoutDeck(scenes::X4PRO_AREA, ov, ol);
+  EXPECT_TRUE(ol.lead.y == l.lead.y && ol.lead.h == l.lead.h);
+  EXPECT_EQ(ol.rows[0].row.h, v2::ROW_H);
+  RecordCanvas oc;
+  drawDeck(oc, ol, ov);
+  EXPECT_EQ(count(oc, agentglyph::pin32), 1);
+  for (const auto& op : oc.ops()) {
+    EXPECT_FALSE(op.kind == Kind::Fill && op.box.h == v2::W_HEAVY && ol.pin.encloses(op.box));
+  }
+  // The pin's state is cosmetic, not urgent: the activity repaints it on the tap itself.
+  EXPECT_EQ(urgentHash(v), urgentHash(ov));
+  EXPECT_NE(allHash(v), allHash(ov));
+  // Off the cable: no pin, and its cell takes no tap.
+  DeckView none;
+  sc->in.desk = DeskPin::None;
+  buildDeckView(&sc->model, sc->in, none);
+  layoutDeck(scenes::X4PRO_AREA, none, l);
+  EXPECT_FALSE(l.pinShown);
+  EXPECT_EQ(hitDeck(l, l.pin.x + l.pin.w / 2, l.pin.y + l.pin.h / 2), DeckHit::None);
+}
+
+// ---- The dock's trust rule (core docs/design/GAUGES.md section 2), unchanged in meaning.
 
 TEST(Dock, FreshReadingShowsTheFigureThePaceAndTheReset) {
   const agentlink::Usage u = scenes::freshUsage();
@@ -434,8 +683,8 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
   agentlink::Usage half = scenes::freshUsage();
   half.has = agentlink::USAGE_H5 | agentlink::USAGE_H5R;
   EXPECT_EQ(usageRow(half, UsageWindow::Week, NOW).state, DockState::Unknown);
-  // In the view: no usage at all draws both tracks empty and the plug, and the dock opens nothing
-  // (audit P1-1: the band never vanishes, and Gauges would be blank).
+  // In the view: no usage at all draws both tracks empty with their labels, no figure and no "0",
+  // and the usage cell opens nothing (audit P1-1: Gauges would be blank).
   Model m;
   fill(m, 2);
   DeckView v;
@@ -444,78 +693,57 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
   layoutDeck(scenes::X4PRO_AREA, v, l);
   RecordCanvas c;
   drawDeck(c, l, v);
-  bool plug = false;
   int labels = 0;
+  int tracks = 0;
   for (const auto& op : c.ops()) {
-    plug |= op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::plug20 && op.box.overlaps(l.dock);
-    labels += op.kind == RecordCanvas::Kind::Text && op.box.overlaps(l.dock);
+    if (!op.box.overlaps(l.usage)) continue;
+    labels += op.kind == Kind::Text;
+    if (op.kind == Kind::Text) {
+      EXPECT_TRUE(op.text == "5h" || op.text == "wk") << op.text;
+    }
+    if (op.kind == Kind::Fill) {
+      EXPECT_EQ(op.box.h, v2::W_LINE);  // the track alone: no fill, no tick
+      ++tracks;
+    }
+    EXPECT_NE(op.kind, Kind::Hatch);
   }
-  EXPECT_TRUE(plug);
-  EXPECT_EQ(labels, 2);  // "5h" and "wk", no figures
+  EXPECT_EQ(labels, 2);
+  EXPECT_EQ(tracks, 2);
   EXPECT_FALSE(l.dockLive);
-  EXPECT_EQ(hitDeck(l, l.dock.x + 40, l.dock.y + 20), DeckHit::None);
+  EXPECT_EQ(hitDeck(l, l.usage.x + 40, l.usage.y + 20), DeckHit::None);
+  // A reading not trusted: the same empty tracks, but the cell opens Gauges.
+  agentlink::Usage stale = scenes::freshUsage();
+  stale.at = NOW - USAGE_STALE_S;
+  buildDeckView(&m, liveInputs(&stale), v);
+  EXPECT_EQ(v.usage[0].state, DockState::Unknown);
+  EXPECT_EQ(v.usage[0].fill, -1);
+  layoutDeck(scenes::X4PRO_AREA, v, l);
+  EXPECT_EQ(hitDeck(l, l.usage.x + 40, l.usage.y + 20), DeckHit::Dock);
   // With a reading it opens Gauges.
   const agentlink::Usage fresh = scenes::freshUsage();
   buildDeckView(&m, liveInputs(&fresh), v);
   layoutDeck(scenes::X4PRO_AREA, v, l);
-  EXPECT_EQ(hitDeck(l, l.dock.x + 40, l.dock.y + 20), DeckHit::Dock);
+  EXPECT_EQ(hitDeck(l, l.usage.x + 40, l.usage.y + 20), DeckHit::Dock);
 }
 
-// Desk mode (PLAN 7.11): the pin shows only while a USB host is there; a tap on it is its own hit.
-TEST(Deck, DeskPinOnlyOnAUsbHost) {
-  auto sc = scenes::makeDeckScene("deck-desk");
-  DeckView v;
-  buildDeckView(&sc->model, sc->in, v);
-  DeckLayout l;
-  layoutDeck(scenes::X4PRO_AREA, v, l);
-  ASSERT_TRUE(l.pin);
-  const Box& pin = l.rail.marks[DECK_RAIL_PIN];
-  EXPECT_GE(pin.w, TOUCH_MIN);
-  EXPECT_EQ(hitDeck(l, pin.x + pin.w / 2, pin.y + pin.h / 2), DeckHit::Pin);
+TEST(Dock, AWindowThatRunsOutShowsItsTailToTheTracksEnd) {
+  const auto sc = scenes::makeDeckScene("deck-done-tall");  // the week runs out
   RecordCanvas c;
-  drawDeck(c, l, v);
-  bool on = false;
-  for (const auto& op : c.ops()) on = on || op.glyph == &agentglyph::pin_on28;
-  EXPECT_TRUE(on);
-  // The pin's state is cosmetic, not urgent: the activity repaints it on the tap itself.
-  DeckView off;
-  sc->in.desk = DeskPin::Off;
-  buildDeckView(&sc->model, sc->in, off);
-  EXPECT_EQ(urgentHash(v), urgentHash(off));
-  EXPECT_NE(allHash(v), allHash(off));
-  // Off the cable: no pin, and its slot takes no tap.
-  DeckView none;
-  sc->in.desk = DeskPin::None;
-  buildDeckView(&sc->model, sc->in, none);
-  layoutDeck(scenes::X4PRO_AREA, none, l);
-  EXPECT_FALSE(l.pin);
-  EXPECT_EQ(hitDeck(l, pin.x + pin.w / 2, pin.y + pin.h / 2), DeckHit::None);
-}
-
-// Audit P1-21: the hero's options and replies are words, not framed pills that look like buttons.
-TEST(Deck, HeroOptionsAreNotFramed) {
-  for (const char* name : {"deck-question", "deck-done-tall"}) {
-    const auto sc = scenes::makeDeckScene(name);
-    RecordCanvas c;
-    DeckView v;
-    DeckLayout l;
-    scenes::drawDeckScene(*sc, c, &v, &l);
-    ASSERT_GT(v.hero.pillCount, 0) << name;
-    for (int i = 0; i < v.hero.pillCount; ++i) {
-      for (const auto& op : c.ops()) {
-        if (op.kind != RecordCanvas::Kind::Text || op.text.empty()) continue;
-        if (std::string(v.hero.pills[i]).rfind(op.text.substr(0, 3), 0) != 0) continue;
-        for (const auto& f : c.ops()) {
-          EXPECT_FALSE(f.kind == RecordCanvas::Kind::RoundFrame && f.box.encloses(op.box) && f.box.h <= 40)
-              << name << ": \"" << op.text << "\" is framed";
-        }
-      }
-    }
+  DeckView v;
+  DeckLayout l;
+  scenes::drawDeckScene(*sc, c, &v, &l);
+  EXPECT_EQ(v.usage[1].state, DockState::RunsOut);
+  int tails = 0;
+  for (const auto& op : c.ops()) {
+    if (op.kind != Kind::Hatch || !l.usageTrack[1].encloses(op.box)) continue;
+    ++tails;
+    EXPECT_EQ(op.box.right(), l.usageTrack[1].right());
   }
+  EXPECT_EQ(tails, 1);
 }
 
 // The user test (H12): a request that left the reader for the PC is marked as the PC's, and the
-// hero's first content after it showed empty repaints once.
+// lead's first content after it showed empty repaints once.
 TEST(DeckUserTest, ARequestLeftForThePcIsMarked) {
   Model m;
   fill(m, 2);
@@ -527,23 +755,30 @@ TEST(DeckUserTest, ARequestLeftForThePcIsMarked) {
   in.onPc = "Answer on PC";
   DeckView v;
   buildDeckView(&m, in, v);
-  ASSERT_TRUE(v.hasHero);
-  EXPECT_EQ(v.hero.sid, 1u);
-  EXPECT_TRUE(v.hero.onPc);
-  EXPECT_EQ(v.hero.pcWhy, AL_CLEAR_WHY_EXPIRED);
+  ASSERT_TRUE(v.hasLead);
+  EXPECT_EQ(v.lead.sid, 1u);
+  EXPECT_TRUE(v.lead.onPc);
+  EXPECT_EQ(v.lead.pcWhy, AL_CLEAR_WHY_EXPIRED);
   RecordCanvas c;
   DeckLayout l;
   layoutDeck(scenes::X4PRO_AREA, v, l);
   drawDeck(c, l, v);
   EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
+  EXPECT_EQ(count(c, agentglyph::monitor24), 1);
+  const std::vector<std::string> texts = c.texts();
+  EXPECT_EQ(std::count(texts.begin(), texts.end(), std::string("Answer on PC")), 1);
 }
 
-TEST(DeckUserTest, TheHerosFirstContentIsUrgentOnce) {
+TEST(DeckUserTest, TheLeadsFirstContentIsUrgentOnce) {
   Model m;
   fill(m, 2);
   DeckView v;
   buildDeckView(&m, liveInputs(), v);
+  EXPECT_FALSE(leadHasContent(v.lead));
   const uint32_t before = urgentHash(v);
-  v.heroFilled = v.hero.sid;  // the activity's latch: the hero showed content
+  v.leadFilled = v.lead.sid;  // the activity's latch: the lead showed content
   EXPECT_NE(urgentHash(v), before);
+  snprintf(m.sessionFor(1, false, 0)->sum, 20, "Reading the code");
+  buildDeckView(&m, liveInputs(), v);
+  EXPECT_TRUE(leadHasContent(v.lead));
 }

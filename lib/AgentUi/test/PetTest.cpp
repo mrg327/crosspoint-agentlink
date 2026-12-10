@@ -207,11 +207,11 @@ TEST(Pet, HeSleepsOnTheQuietDeck) {
   scenes::drawDeckScene(*fun, b, &vb);
   EXPECT_FALSE(deckShowsPet(va));
   EXPECT_TRUE(deckShowsPet(vb));
-  EXPECT_TRUE(drew(a, agentglyph::monitor_ok120));
+  EXPECT_TRUE(drew(a, agentglyph::monitor_ok48));
   EXPECT_FALSE(drew(a, agentglyph::pet_body2_96));
   EXPECT_TRUE(drew(b, agentglyph::pet_body2_96));
   EXPECT_TRUE(drew(b, agentglyph::pet_asleep48));
-  EXPECT_FALSE(drew(b, agentglyph::monitor_ok120));
+  EXPECT_FALSE(drew(b, agentglyph::monitor_ok48));
   EXPECT_TRUE(b.inside(scenes::X4PRO_AREA));
 }
 
