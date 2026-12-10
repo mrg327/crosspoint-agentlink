@@ -1,0 +1,310 @@
+// The calm rules of REFINE.md 2 that a test can check (those marked T), over the recorded drawing
+// calls of every preview scene. A scene is checked once it is converted to the second pass and listed
+// in CONVERTED with its budget of marks and its zones; every other scene only prints its numbers.
+#include <AgentUi/Parts.h>
+#include <gtest/gtest.h>
+
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "RecordCanvas.h"
+#include "Scenes.h"
+
+using agentui::Box;
+using agentui::Font;
+using Kind = RecordCanvas::Kind;
+namespace v2 = agentui::v2;
+namespace ag = agentglyph;
+
+namespace {
+
+// What a converted scene tells the test about itself.
+struct CalmZones {
+  std::vector<Box> content;  // a message, a command, code, a book, the map, the Legend's rows: no marks
+  std::vector<Box> heads;    // a head's own slots place its text (C6 does not apply)
+  std::vector<Box> agents;   // one box an agent: a state glyph at most once in each (C3)
+  std::vector<Box> covers;   // a book's cover may be framed (C8)
+  std::vector<Box> zones;    // the screen's zones, equal across its scenes (C7)
+};
+
+struct Converted {
+  const char* scene;
+  const char* screen;  // scenes of one screen share their zones (C7)
+  int budget;          // marks (C2)
+  bool kitSheet;       // a sheet of parts side by side: no focal point (C1) and no stable zones (C7)
+  void (*zonesOf)(CalmZones& out);
+};
+
+void kit2Zones(CalmZones& out) {
+  RecordCanvas canvas;
+  std::vector<scenes::KitPart> parts;
+  scenes::drawKit2(canvas, scenes::KIT2_AREA, &parts);
+  for (const auto& p : parts) {
+    if (p.name == "head" || p.name == "slim") out.heads.push_back(p.box);
+    if (p.name == "text") out.content.push_back(p.box);
+    out.zones.push_back(p.box);
+  }
+}
+
+// The converted scenes. A stream that converts a screen adds its scenes here.
+const Converted CONVERTED[] = {
+    {"kit2", "kit2", 67, true, kit2Zones},
+};
+
+const Converted* convertedOf(const std::string& name) {
+  for (const Converted& c : CONVERTED) {
+    if (name == c.scene) return &c;
+  }
+  return nullptr;
+}
+
+bool isLarge(const RecordCanvas::Op& op) {
+  return op.kind == Kind::Glyph && op.glyph->size >= 44 && op.glyph->size < v2::PET;
+}
+bool isPet(const RecordCanvas::Op& op) { return op.kind == Kind::Glyph && op.glyph->size >= v2::PET; }
+bool isFrame(const RecordCanvas::Op& op) { return op.kind == Kind::Frame || op.kind == Kind::RoundFrame; }
+bool isDisc(const RecordCanvas::Op& op) { return op.box.w == op.box.h && op.radius * 2 == op.box.w; }
+bool isUnderline(const RecordCanvas::Op& op) {
+  return op.kind == Kind::Fill && op.ink && op.box.w == v2::GLYPH_M && op.box.h == v2::W_HEAVY;
+}
+bool within(const std::vector<Box>& boxes, const Box& b) {
+  for (const Box& o : boxes) {
+    if (o.encloses(b)) return true;
+  }
+  return false;
+}
+bool overlapY(const Box& a, const Box& b) { return a.y < b.bottom() && b.y < a.bottom(); }
+
+// The state glyphs of the first pass (R2 adds its own): one agent shows each at most once.
+bool isStateGlyph(const ag::Glyph* g) {
+  static const ag::Glyph* const STATES[] = {
+      &ag::wait28,  &ag::wait36,  &ag::wait44, &ag::wait52, &ag::work28, &ag::work36,  &ag::work44,
+      &ag::work52,  &ag::done28,  &ag::done36, &ag::done44, &ag::done52, &ag::error28, &ag::error36,
+      &ag::error44, &ag::error52, &ag::idle28, &ag::idle36, &ag::idle44, &ag::idle52,
+  };
+  for (const ag::Glyph* s : STATES) {
+    if (s == g) return true;
+  }
+  return false;
+}
+
+struct Stats {
+  int texts = 0;
+  int glyphs = 0;
+  int frames = 0;
+  int hatches = 0;
+  int marks = 0;                   // C2: text runs and glyphs outside the content, the pet as three
+  int large = 0;                   // glyphs of the answer size (44 to 52 px in the first pass, 48 in the second)
+  int heavy = 0;                   // 4 px frames and underlines
+  std::vector<std::string> style;  // weights, radii, fonts, hatches (REFINE.md 3.2 to 3.5, C5)
+  std::vector<std::string> calm;   // C1, C3, C5, C6, C8, C9
+};
+
+void fault(std::vector<std::string>& out, const char* rule, const RecordCanvas::Op& op, const char* what) {
+  char buf[160];
+  snprintf(buf, sizeof(buf), "%s: %s at %d,%d %dx%d", rule, what, op.box.x, op.box.y, op.box.w, op.box.h);
+  out.emplace_back(buf);
+}
+
+Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
+  Stats s;
+  const Box col = v2::column(area);
+  const auto& ops = canvas.ops();
+  std::vector<Box> pets, framed, cells;
+  for (const auto& op : ops) {
+    if (isPet(op)) pets.push_back(op.box);
+    if (op.kind == Kind::RoundFrame || (op.kind == Kind::RoundFill && op.ink && !isDisc(op))) {
+      framed.push_back(op.box);
+      if (op.box.h == v2::CELL_H) cells.push_back(op.box);
+    }
+  }
+  std::vector<const RecordCanvas::Op*> large;
+  std::map<std::pair<int, const ag::Glyph*>, int> statesSeen;
+  for (const auto& op : ops) {
+    // Counts.
+    if (op.kind == Kind::Text) ++s.texts;
+    if (op.kind == Kind::Glyph) ++s.glyphs;
+    if (isFrame(op)) ++s.frames;
+    if (op.kind == Kind::Hatch) ++s.hatches;
+    if ((op.kind == Kind::Text || op.kind == Kind::Glyph) && !within(z.content, op.box)) {
+      if (isPet(op)) {
+        s.marks += 3;
+      } else if (!within(pets, op.box)) {
+        ++s.marks;
+      }
+    }
+    if (isLarge(op)) large.push_back(&op);
+    if ((isFrame(op) && op.weight == v2::W_HEAVY) || isUnderline(op)) ++s.heavy;
+
+    // Style: two weights, one radius, three sizes.
+    if ((isFrame(op) || op.kind == Kind::Line) && op.weight != v2::W_LINE && op.weight != v2::W_HEAVY) {
+      fault(s.style, "line", op, ("a " + std::to_string(op.weight) + " px stroke").c_str());
+    }
+    if ((op.kind == Kind::RoundFill || op.kind == Kind::RoundFrame) && op.radius != v2::RADIUS && !isDisc(op)) {
+      fault(s.style, "corner", op, ("radius " + std::to_string(op.radius)).c_str());
+    }
+    if (op.kind == Kind::Text && (op.font == Font::Title || op.font == Font::Tiny)) {
+      fault(s.style, "type", op, ("\"" + op.text + "\" outside Read, Label and Fine").c_str());
+    }
+    // C5: a hatch is the lost band (UNIT high across the column under a head) or a gauge's tail
+    // (GAUGE_FILL_H high, centred on a track that spans it).
+    if (op.kind == Kind::Hatch) {
+      bool band = op.box.h == v2::UNIT && op.box.x == col.x && op.box.w == col.w;
+      if (band) {
+        bool underHead = false;
+        for (const Box& h : z.heads) underHead = underHead || h.bottom() == op.box.y;
+        band = underHead;
+      }
+      bool tail = false;
+      if (op.box.h == v2::GAUGE_FILL_H) {
+        for (const auto& t : ops) {
+          if (t.kind == Kind::Fill && t.box.h == v2::W_LINE && t.box.x <= op.box.x && t.box.right() >= op.box.right() &&
+              2 * t.box.y + t.box.h == 2 * op.box.y + op.box.h) {
+            tail = true;
+          }
+        }
+      }
+      if (!band && !tail) fault(s.style, "hatch", op, "a hatch outside the lost band and a gauge's tail");
+    }
+
+    // C1: a 4 px line is never a stroke of its own.
+    if (op.kind == Kind::Line && op.weight == v2::W_HEAVY) fault(s.calm, "C1", op, "a 4 px line");
+    // C3: a state glyph once an agent.
+    if (op.kind == Kind::Glyph && isStateGlyph(op.glyph)) {
+      for (size_t a = 0; a < z.agents.size(); ++a) {
+        if (z.agents[a].encloses(op.box) && ++statesSeen[{static_cast<int>(a), op.glyph}] == 2) {
+          fault(s.calm, "C3", op, "the same state twice for one agent");
+        }
+      }
+    }
+    // C5: zero draws nothing.
+    if (op.kind == Kind::Text && (op.text == "0" || op.text == "0%")) fault(s.calm, "C5", op, "a zero");
+    // C6: one column. Outside a head, a framed thing and the content, text starts on the column's
+    // edge or an indent, ends on its right edge, or follows a glyph (a tag's word, the pips' "+n").
+    if (op.kind == Kind::Text && !within(z.heads, op.box) && !within(framed, op.box) && !within(z.content, op.box)) {
+      const int in = op.box.x - col.x;
+      bool ok = in == 0 || in == v2::INDENT_GLYPH || in == v2::INDENT_PET || in == v2::INDENT_COVER ||
+                op.box.right() == col.right();
+      for (const auto& g : ops) {
+        if (g.kind == Kind::Glyph && overlapY(g.box, op.box) && op.box.x >= g.box.right() &&
+            op.box.x <= g.box.right() + v2::GAP_ZONE) {
+          ok = true;
+        }
+      }
+      if (!ok) fault(s.calm, "C6", op, ("\"" + op.text + "\" off the column's edges and indents").c_str());
+    }
+    // C8: only cells, option rows, the sheet, a cover and the page dots are framed (and the battery,
+    // a small mark).
+    if (isFrame(op)) {
+      const bool ok = (op.kind == Kind::RoundFrame && (op.radius == v2::RADIUS || isDisc(op))) ||
+                      (op.box.w <= v2::GLYPH_M && op.box.h <= v2::GLYPH_S) || within(z.covers, op.box);
+      if (!ok) fault(s.calm, "C8", op, "a frame round something that is not pressed");
+    }
+    // C9: a word in a cell is never cut.
+    if (op.kind == Kind::Text && within(cells, op.box)) {
+      const std::string& t = op.text;
+      const bool cut = (t.size() >= 3 && t.compare(t.size() - 3, 3, "...") == 0) ||
+                       (t.size() >= 3 && t.compare(t.size() - 3, 3, "\xE2\x80\xA6") == 0);
+      if (cut) fault(s.calm, "C9", op, ("\"" + t + "\" cut in a cell").c_str());
+    }
+  }
+  s.large = static_cast<int>(large.size());
+  // C1: at most two answer-size glyphs, in one zone; beside the pet at most one.
+  if (large.size() > 2) fault(s.calm, "C1", *large[2], "a third 48 px glyph");
+  if (large.size() == 2 && !overlapY(large[0]->box, large[1]->box)) {
+    fault(s.calm, "C1", *large[1], "two 48 px glyphs in two zones");
+  }
+  if (!pets.empty() && large.size() > 1) fault(s.calm, "C1", *large[1], "a second 48 px glyph beside the pet");
+  return s;
+}
+
+struct SceneRun {
+  scenes::Scene scene;
+  RecordCanvas canvas;
+  CalmZones zones;
+  Stats stats;
+  const Converted* converted = nullptr;
+};
+
+std::vector<SceneRun>& runs() {
+  static std::vector<SceneRun> all = [] {
+    std::vector<SceneRun> out;
+    for (const scenes::Scene& scene : scenes::all()) {
+      SceneRun r;
+      r.scene = scene;
+      scenes::draw(scene, r.canvas);
+      r.converted = convertedOf(scene.name);
+      if (r.converted) r.converted->zonesOf(r.zones);
+      r.stats = measure(r.canvas, scenes::areaOf(scene), r.zones);
+      out.push_back(std::move(r));
+    }
+    return out;
+  }();
+  return all;
+}
+
+}  // namespace
+
+TEST(Calm, ConvertedScenesExist) {
+  for (const Converted& c : CONVERTED) {
+    bool found = false;
+    for (const SceneRun& r : runs()) found = found || r.scene.name == c.scene;
+    EXPECT_TRUE(found) << c.scene;
+  }
+}
+
+TEST(Calm, EveryScenePrintsItsNumbers) {
+  printf("%-28s %5s %5s %6s %6s %7s %5s %5s %5s %5s\n", "scene", "marks", "texts", "glyphs", "frames", "hatches",
+         "large", "heavy", "style", "calm");
+  for (const SceneRun& r : runs()) {
+    const Stats& s = r.stats;
+    printf("%-28s %5d %5d %6d %6d %7d %5d %5d %5zu %5zu%s\n", r.scene.name.c_str(), s.marks, s.texts, s.glyphs,
+           s.frames, s.hatches, s.large, s.heavy, s.style.size(), s.calm.size(), r.converted ? "  (converted)" : "");
+  }
+}
+
+TEST(Calm, ConvertedScenesKeepTheStyle) {
+  for (const SceneRun& r : runs()) {
+    if (!r.converted) continue;
+    SCOPED_TRACE(r.scene.name);
+    for (const std::string& f : r.stats.style) ADD_FAILURE() << f;
+  }
+}
+
+TEST(Calm, ConvertedScenesKeepTheCalmRules) {
+  for (const SceneRun& r : runs()) {
+    if (!r.converted) continue;
+    SCOPED_TRACE(r.scene.name);
+    for (const std::string& f : r.stats.calm) {
+      // C1 does not apply to a sheet of parts drawn side by side.
+      if (r.converted->kitSheet && f.rfind("C1", 0) == 0) continue;
+      ADD_FAILURE() << f;
+    }
+  }
+}
+
+TEST(Calm, ConvertedScenesKeepTheirBudgetOfMarks) {
+  for (const SceneRun& r : runs()) {
+    if (!r.converted) continue;
+    EXPECT_LE(r.stats.marks, r.converted->budget) << r.scene.name;
+  }
+}
+
+TEST(Calm, ScenesOfOneScreenShareTheirZones) {
+  std::map<std::string, const SceneRun*> first;
+  for (const SceneRun& r : runs()) {
+    if (!r.converted || r.converted->kitSheet) continue;
+    const auto [it, fresh] = first.emplace(r.converted->screen, &r);
+    if (fresh) continue;
+    const auto& a = it->second->zones.zones;
+    const auto& b = r.zones.zones;
+    ASSERT_EQ(a.size(), b.size()) << r.scene.name << " against " << it->second->scene.name;
+    for (size_t i = 0; i < a.size(); ++i) {
+      EXPECT_TRUE(a[i].x == b[i].x && a[i].y == b[i].y && a[i].w == b[i].w && a[i].h == b[i].h)
+          << r.scene.name << " zone " << i;
+    }
+  }
+}

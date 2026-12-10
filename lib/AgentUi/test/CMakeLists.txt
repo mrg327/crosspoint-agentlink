@@ -46,7 +46,7 @@ target_compile_options(agentui_host PRIVATE -Wall -Wextra)
 
 add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp DeckTest.cpp
                            GaugesTest.cpp ReviewTest.cpp FocusTest.cpp FocusNowTest.cpp PulseTest.cpp ColophonTest.cpp
-                           HomeTest.cpp PartsTest.cpp)
+                           HomeTest.cpp PartsTest.cpp CalmTest.cpp)
 target_link_libraries(AgentUiTest PRIVATE agentui_host GTest::gtest_main)
 target_compile_options(AgentUiTest PRIVATE -Wall -Wextra)
 gtest_discover_tests(AgentUiTest)
