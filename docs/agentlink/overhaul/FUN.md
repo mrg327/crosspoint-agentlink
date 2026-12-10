@@ -79,11 +79,9 @@ Where he lives:
 - **The quiet Deck.** Linked, no agents: Blot sleeps where the PC-with-a-check mark was
   ([deck-blot](preview/deck-blot.png); with the fun off it is the old mark,
   [deck-empty](preview/deck-empty.png)). It tells the same thing, "all is well, nothing runs".
-- **The hub of the Colophon**, with the mood of the moment the reader was put down and the body of
-  his age. A reader left face up on the desk says at a glance whether something waited when you
-  walked away.
-- The Legend's settings row, at 28 px: one small mask of him whole, until the Legend is rebuilt
-  (R7).
+- **The hub of the Colophon**, asleep, in the body of his age, with "day N" (his age) under him in
+  Fine. The page is put down for the night: he sleeps whatever the agents' mood was.
+- The Legend: his moods in the drawn rows, and the 24 px `pet` glyph on his settings row.
 
 Blot never moves and never repaints by himself. A change of mood, of age or a touch is seen the next
 time something else paints.
@@ -98,17 +96,18 @@ A colophon is the note at the end of a book that says how it was made. This one 
 - **The dial.** 24 hours round a ring, midnight at the bottom, the morning up the left side, noon
   at the top. An hour in which a turn finished grows a spoke: one turn is 22 px, each further turn
   15 px, up to six. A spoke that ends in a ring had a failed turn in that hour. Hours with nothing
-  are a dot. A bead on the ring marks the time the page was made, to the half hour. Blot sits in
-  the hub.
-- **The counts.** Turns finished (the done mark) and, when there are any, turns failed.
+  are a dot. A bead on the ring marks the time the page was made, to the half hour. Blot sleeps in
+  the hub, with "day N" under him in Fine.
+- **The counts.** Turns finished (the 32 px done glyph) and, when there are any, turns failed (the
+  failed glyph), each count in Read.
 - **The figures.** Files changed, lines added and removed, the agents' working time: the sums of
-  the turn figures the daemon sends with a finish. A figure no finish carried is left out, never
-  shown as zero (principle 6).
-- **The week.** Seven days, the oldest at the left, today at the right over a short rule; a day
-  with a finished turn is filled. A run of two days or more is counted beside them. Today does not
-  break a run until it is over.
+  the turn figures the daemon sends with a finish, each a 24 px glyph and its figure in Fine. A
+  figure no finish carried is left out, never shown as zero (principle 6).
+- **The week.** Seven 16 px pips, the oldest at the left, today at the right over a short rule: a
+  done pip for a day with a finished turn, an idle pip for one without. A run of two days or more
+  is counted beside them in Label. Today does not break a run until it is over.
 
-There are no words on the page and no title: 2 to 4 % of the panel is ink.
+Three type sizes (Read, Label, Fine) and one word ("day"); no title: 2 to 4 % of the panel is ink.
 
 **When it shows.** The reader goes to sleep, and all of these hold:
 
@@ -195,7 +194,7 @@ still counted (it costs nothing and the page is right the day the switch goes ba
 
 | | |
 | --- | --- |
-| `lib/AgentUi/include/AgentUi/Colophon.h`, `src/Colophon.cpp` | `Mood`, `moodOf`; Blot II's `petStage`, `petBody`, `petFace`, `petMark`, `PetTouch`, `petMood`, `petWaking`; `DayLedger`, `ledgerRoll`, `ledgerNote`, `ledgerScan`, `ledgerStreak`, `ledgerDayCounts`; `ColophonView`, `layoutColophon`, `drawColophon`, `colophonDue`. Pure, as the rest of AgentUi. |
+| `lib/AgentUi/include/AgentUi/Colophon.h`, `src/Colophon.cpp` | `Mood`, `moodOf`; Blot II's `petStage`, `petBody`, `petFace`, `petMark`, `PetTouch`, `petMood`, `petWaking`; `DayLedger`, `ledgerRoll`, `ledgerNote`, `ledgerScan`, `ledgerStreak`, `ledgerDayCounts`; `ColophonView`, `layoutColophon`, `colophonPet`, `colophonAge`, `drawColophon`, `colophonDue`. Pure, as the rest of AgentUi. |
 | `lib/AgentUi/src/Parts.cpp` | `v2::drawPet`: body, face in white, mark |
 | `scripts/gen_agent_glyphs.py` | Blot's three bodies (`pet_body1_96` to `pet_body3_96`), six faces (`pet_asleep48` to `pet_waking48`; it fails if a face has ink outside its mask), `pet28`, `dial28` |
 | `lib/AgentUi/src/Home.cpp`, `Deck.cpp`, `Legend.cpp` | `HomeView::pet` and `DeckView::pet` (last, read by no hash), `deckShowsPet`; the third settings row |

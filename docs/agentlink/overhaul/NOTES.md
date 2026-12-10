@@ -282,6 +282,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R4 Deck, Desk mode and Gauges on Kit II: the lead and rows, the usage cell, one gauge part; the first pass's hero, spines and dock gone | 118 052 (+0) | 5 591 922 (-7 364) |
 | R5 Focus's shell, Request page and sheet: one head with page dots, the zones of §6.5, a bar of three cells, the sheet, 32 px kind glyphs | 118 052 (+0) | 5 594 854 (+2 932) |
 | R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | 118 052 (+0) | 5 589 170 (-5 684) |
+| R7 Review, the Legend and the Colophon: Review's head, path line and Focus bar; the Legend as one column of 24 px glyphs and phrases; the Colophon in Read, Label and Fine with Blot asleep; the 28 px masks gone | 118 052 (+0) | 5 580 366 (-8 804) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1182,6 +1183,45 @@ Without a device: `ctest --test-dir build/aui -R 'Focus|Calm'` (the Now zones eq
 `focus-now-*` scene, no word in a cell cut, Stop's hold, a sheet toggle that changes one row, the
 map's 64 cells, Details' tag lines, and the calm rules over every `focus-now-*` and `focus-trail-*`
 scene).
+
+### H19. Reading, the Legend, the sleep page
+
+R7 of the second pass ([REFINE.md](REFINE.md) §6.8, §6.10, §6.11) rebuilds Review, the Legend and
+the Colophon. Review has the head of Kit II in one font (back, the agent's name, the countdown tag
+while a request waits, the battery), a 32 px path line (the kind glyph, the path in Fine, the diff
+counts at the right), the lines (code in Fine on a 24 px pitch, 27 a page; prose in Read on 40 px,
+16 a page) and a 32 px foot line with the page dots or a notice. On a last page that answers, the
+bar of Focus's Request page takes the bottom: Deny in the left cell, Allow (hold 1 s) in the right,
+no More; the foot line then sits on the notice line above the bar and the page holds 23 code lines
+(14 of prose). The Legend is one column of twenty rows a page: a 24 px glyph and a phrase in Label,
+a caption in Fine where a group starts (states, kinds of call, actions, marks, drawn things), five
+pages, the settings on the last. The Colophon keeps its dial; Blot sleeps in its hub with "day N"
+under him, the counts in Read, the figures in Fine, the week as seven pips. It builds and passes its
+host tests. Flash 5 580 366 B, static RAM 118 052 B. Watch `ALINK review rid <n>: <kind>, <n> bytes,
+<n> lines, <n> pages`, `ALINK cmd <n> sent: <act> rid <n>`, `ALINK review rid <n>: request
+cleared` and `ALINK ui colophon draw=<ms> ...`. Tap points are fractions of the panel: Deny `0.223
+0.951`, Allow `0.777 0.951` (the Request page's).
+
+1. **Paging a diff.** Open a diff of several pages: the head does not change as you page, 1 fast
+   refresh a page, and the dots stay at the foot of the page on every page but the last, where they
+   sit just above the bar.
+2. **The last page.** Turn to the last page and tap where Deny is within 0.5 s of the turn: nothing
+   is sent. After that, Deny is in the left cell and Allow in the right, the same places as on the
+   request; Allow takes a hold of 1 s.
+3. **Answered on the PC.** Answer the request on the PC while Review is open: the cells go and the
+   foot line shows the monitor with a check and "Answered on the PC" (the log has `request cleared`).
+4. **The Legend.** One column, twenty rows a page, each glyph the one the screens draw, a tap on the
+   dots turns the page; the rows take no tap. On the last page each setting moves to its next value
+   with 1 paint, the 4 px underline under the chosen one.
+5. **The sleep page.** Let the reader sleep outside a book with the fun at 2 on a day with a
+   finished turn: the Colophon shows Blot asleep, "day N" under him and the week's seven pips; no
+   more flashes than the default sleep screen.
+
+Without a device: `ctest --test-dir build/aui -R 'Review|Legend|Colophon|Ledger|Calm'` (the head
+equal on every page, the line counts, Deny and Allow in the Request page's boxes, the 500 ms guard
+after the turn, a message's Type and On PC, every Legend line on the 32 px pitch with its phrase
+whole, every §4.4 glyph a screen draws named in the Legend, Blot and "day N" in the dial, seven
+pips, three sizes, and the calm rules over every `review-*`, `legend-*` and `colophon-*` scene).
 
 ## 7. If something looks wrong
 
