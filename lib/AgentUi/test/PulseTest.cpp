@@ -118,16 +118,26 @@ TEST(Pulse, PipsInDeckOrderWithAPlus) {
   EXPECT_EQ(v.pipRid, 104u);
   EXPECT_EQ(v.pipSid, 4u);
 
-  // Seven agents with marks: the sixth turns into a plus.
+  // Seven agents with marks: four pips are kept and the count says "+3".
   for (uint32_t sid = 10; sid < 14; ++sid) scenes::addSession(m, sid, "api", AL_SESS_STATE_WORK, sid);
   v = build(m, mem);
-  ASSERT_EQ(v.pipCount, MAX_PIPS);
-  EXPECT_EQ(v.pips[MAX_PIPS - 1], Pip::More);
-  // Exactly six: no plus.
-  m.removeSession(13);
+  ASSERT_EQ(v.pipCount, 7);
+  EXPECT_EQ(v.pips[0], Pip::NeedsYou);
+  EXPECT_EQ(v.pips[PULSE_PIPS - 1], Pip::Working);
+  RecordCanvas c;
+  drawPulse(c, scenes::X4PRO_AREA, v);
+  int glyphs = 0;
+  for (const auto& op : c.ops()) glyphs += op.kind == RecordCanvas::Kind::Glyph ? 1 : 0;
+  EXPECT_EQ(glyphs, PULSE_PIPS);
+  ASSERT_EQ(c.texts().size(), 1u);
+  EXPECT_EQ(c.texts()[0], "+3");
+  // Exactly four: no count.
+  for (uint32_t sid = 11; sid < 14; ++sid) m.removeSession(sid);
   v = build(m, mem);
-  ASSERT_EQ(v.pipCount, MAX_PIPS);
-  EXPECT_EQ(v.pips[MAX_PIPS - 1], Pip::Working);
+  ASSERT_EQ(v.pipCount, PULSE_PIPS);
+  RecordCanvas four;
+  drawPulse(four, scenes::X4PRO_AREA, v);
+  EXPECT_TRUE(four.texts().empty());
 
   // The setting off, or no link: none.
   PulseInputs off = live();
@@ -138,7 +148,7 @@ TEST(Pulse, PipsInDeckOrderWithAPlus) {
   EXPECT_EQ(build(m, mem, lost).pipCount, 0);
 }
 
-TEST(Pulse, NoPipsUnderABanner) {
+TEST(Pulse, TheHeadsAgentHasNoPipTheOthersDo) {
   Model m;
   PulseMemory mem;
   scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
@@ -146,8 +156,11 @@ TEST(Pulse, NoPipsUnderABanner) {
   request(m, 101, 1, 3000);
   const PulseView v = build(m, mem);
   EXPECT_EQ(v.kind, BannerKind::Request);
-  EXPECT_EQ(v.pipCount, 0);
-  // Swiped away: the filled mark stays and a tap on it opens the request.
+  ASSERT_EQ(v.pipCount, 1);
+  EXPECT_EQ(v.pips[0], Pip::Working);
+  EXPECT_EQ(v.pipRid, 0u);  // the head opens the request itself
+  // Set aside (the library still can; the reader no longer does): the filled mark stays and a tap on
+  // the head opens the request.
   mem.dismiss(101);
   const PulseView after = build(m, mem);
   EXPECT_EQ(after.kind, BannerKind::None);
@@ -158,8 +171,8 @@ TEST(Pulse, NoPipsUnderABanner) {
   EXPECT_NE(pipsHash(v), pipsHash(after));
 }
 
-TEST(Pulse, AnotherRequestBehindTheBannerCostsNoRepaint) {
-  // Audit P1-3: the "+n" count is drawn, not hashed; the request in front is.
+TEST(Pulse, AnotherRequestBehindTheHeadCostsNoRepaint) {
+  // Audit P1-3: another request waiting shows as its agent's pip, which is not in the head's hash.
   Model m;
   PulseMemory mem;
   scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
@@ -170,12 +183,16 @@ TEST(Pulse, AnotherRequestBehindTheBannerCostsNoRepaint) {
   const PulseView two = build(m, mem);
   ASSERT_EQ(two.kind, BannerKind::Request);
   EXPECT_EQ(two.rid, one.rid);
-  EXPECT_NE(two.more, one.more);
+  ASSERT_EQ(two.pipCount, 1);
+  EXPECT_EQ(two.pips[0], Pip::NeedsYou);
   EXPECT_EQ(bannerHash(two), bannerHash(one));
-  // The strip a banner-only paint shows holds the banner and the pips' corner.
+  EXPECT_NE(pipsHash(two), pipsHash(one));
+  // The strip a head-only paint shows holds the head and its pips: 48 px where it was 64.
   const Box area{0, 0, 480, 800};
-  EXPECT_LE(bannerBox(area).bottom(), BANNER_STRIP_H);
-  EXPECT_LE(pipsCorner(area, MAX_PIPS).bottom(), BANNER_STRIP_H);
+  v2::HeadLayout l;
+  layoutPulse(area, l);
+  EXPECT_LE(l.head.bottom(), area.y + PULSE_STRIP_H);
+  EXPECT_EQ(PULSE_STRIP_H, 48);
 }
 
 // ---- When the page paints for the Pulse (PulseGate)
@@ -256,7 +273,6 @@ TEST(Pulse, RequestDueAfterTwoSeconds) {
   EXPECT_EQ(v.rid, 101u);
   EXPECT_EQ(v.sid, 1u);
   EXPECT_STREQ(v.name, "webapp");
-  EXPECT_EQ(v.more, 0);
 
   // Hushed: the user is at its terminal.
   a.hush = true;
@@ -279,7 +295,7 @@ TEST(Pulse, RequestDueAfterTwoSeconds) {
   EXPECT_FALSE(mem.isDismissed(101));
 }
 
-TEST(Pulse, RequestBeforeFinishAndTheCount) {
+TEST(Pulse, RequestBeforeFinishAndThePips) {
   Model m;
   PulseMemory mem;
   Session& d = scenes::addSession(m, 3, "infra", AL_SESS_STATE_DONE, 5);
@@ -292,11 +308,11 @@ TEST(Pulse, RequestBeforeFinishAndTheCount) {
   PulseView v = build(m, mem);
   EXPECT_EQ(v.kind, BannerKind::Request);
   EXPECT_EQ(v.rid, 101u);
-  EXPECT_EQ(v.more, 1);
+  ASSERT_EQ(v.pipCount, 2);  // the question and the finish, as pips
+  EXPECT_EQ(v.pips[0], Pip::NeedsYou);
   mem.dismiss(101);
   v = build(m, mem);
   EXPECT_EQ(v.rid, 102u);
-  EXPECT_EQ(v.ask, KIND_ASK);
   mem.dismiss(102);
   v = build(m, mem);
   EXPECT_EQ(v.kind, BannerKind::Done);
@@ -331,28 +347,150 @@ TEST(Pulse, FinishWantedRules) {
   const PulseView v = build(m, mem);
   EXPECT_EQ(v.kind, BannerKind::Error);
   EXPECT_EQ(v.sid, 4u);
-  // Its error text (session er, proto 0.31) is what the failed banner says, and a change repaints it.
+  // Its head says the turn's summary, never the error's text (REFINE 6.9: the error's prose goes;
+  // Focus shows it), and nothing under privacy meta.
   snprintf(e.er, sizeof(e.er), "%s", "API Error: 529 Overloaded");
+  snprintf(e.sum, sizeof(e.sum), "%s", "Migrate the notes index");
   PulseInputs full = live();
   full.privacy = AL_PRIVACY_FULL;
   const PulseView withText = build(m, mem, full);
-  EXPECT_STREQ(withText.error, "API Error: 529 Overloaded");
-  EXPECT_STREQ(v.error, "");  // under privacy meta: no text
+  EXPECT_STREQ(withText.title, "Migrate the notes index");
+  PulseInputs meta = live();
+  meta.privacy = AL_PRIVACY_META;
+  EXPECT_STREQ(build(m, mem, meta).title, "");
   EXPECT_NE(bannerHash(withText), bannerHash(v));
 }
 
-// The user test: the pips and the banner sat over the book's first line. They have their own band
-// at the top of the page now, and the banner fits it.
-TEST(Pulse, TheBannerAndThePipsFitTheirBand) {
-  const Box band{scenes::X4PRO_AREA.x, scenes::X4PRO_AREA.y, scenes::X4PRO_AREA.w, PULSE_BAND_H};
-  EXPECT_TRUE(band.encloses(bannerBox(scenes::X4PRO_AREA)));
-  EXPECT_GE(PULSE_BANNER_H, TOUCH_MIN - 8);
-  EXPECT_LE(PIPS_INSET_Y + 12, PULSE_BAND_H);
+// ---- The running head (REFINE 6.9)
+
+// The user test: the marks sat over the book's first line. The head has its own band at the top of
+// the page, 32 px where the banner's was 52, and the book's first line starts under it at the
+// reader's smallest margin.
+TEST(Pulse, TheFirstLineNeverLiesUnderTheHead) {
+  EXPECT_EQ(PULSE_BAND_H, 32);
+  EXPECT_EQ(PULSE_HEAD_H, 32);
+  v2::HeadLayout l;
+  layoutPulse(scenes::X4PRO_AREA, l);
+  EXPECT_EQ(l.head.h, PULSE_HEAD_H);
+  EXPECT_EQ(l.head.y, scenes::X4PRO_AREA.y);
+  // EpubReaderActivity: marginTop = the viewable top + screenMargin + agentbanner::band().
+  for (int margin = 0; margin <= scenes::BOOK_MARGIN_MIN; ++margin) {
+    EXPECT_GE(scenes::X4PRO_AREA.y + margin + PULSE_BAND_H, l.head.bottom());
+  }
+  for (const std::string& name : scenes::pulseSceneNames()) {
+    SCOPED_TRACE(name);
+    auto sc = scenes::makePulseScene(name);
+    ASSERT_NE(sc, nullptr);
+    if (!sc->in.pips) continue;  // the marks off keep no band: the head lies over the top line
+    RecordCanvas c;
+    PulseView v;
+    scenes::drawPulseScene(*sc, c, &v);
+    RecordCanvas head;
+    drawPulse(head, scenes::X4PRO_AREA, v);
+    const Box text = scenes::bookText(*sc);
+    EXPECT_GE(text.y, l.head.bottom() + scenes::BOOK_MARGIN_MIN);
+    for (const auto& op : head.ops()) {
+      if (op.ink) EXPECT_LE(op.box.bottom(), text.y) << op.text;
+    }
+  }
+}
+
+// A page turn with the head up draws the page and the head in one pass (the reader's render calls
+// agentbanner::draw() after the page), and the polls after it ask for no paint of their own.
+TEST(Pulse, APageTurnDrawsTheHeadWithThePageInOnePass) {
+  auto sc = scenes::makePulseScene("pulse-request");
+  RecordCanvas page;
+  PulseView v;
+  scenes::drawPulseScene(*sc, page, &v);
+  ASSERT_EQ(v.kind, BannerKind::Request);
+  int lines = 0;
+  bool name = false;
+  for (const auto& op : page.ops()) {
+    if (op.kind == RecordCanvas::Kind::Text && op.font == Font::Read) ++lines;
+    name = name || (op.kind == RecordCanvas::Kind::Text && op.text == "webapp");
+  }
+  EXPECT_GT(lines, 10);
+  EXPECT_TRUE(name);
+  PulseGate gate;
+  EXPECT_TRUE(gate.offer(bannerHash(v), pipsHash(v), 5000, true, false).paint);  // the head came: 1 strip
+  // The page turns at 5 s, 6 s, 20 s: the same view, nothing to take, no strip paint.
+  for (const uint32_t now : {5000u, 6000u, 20000u}) {
+    const PulseView again = [&] {
+      PulseView out;
+      buildPulseView(&sc->model, sc->in, sc->memory, out);
+      return out;
+    }();
+    EXPECT_FALSE(gate.offer(bannerHash(again), pipsHash(again), now, true, false).take);
+  }
+}
+
+// A request while reading costs two strip paints: it comes, it goes. The gate keeps them 3 s apart.
+TEST(Pulse, ARequestCostsTwoStripPaints) {
+  Model m;
+  PulseMemory mem;
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_WORK, 5);
+  PulseGate gate;
+  int paints = 0;
+  PulseView v = build(m, mem);
+  gate.offer(bannerHash(v), pipsHash(v), 0, false, true);  // the book opens with it
+  scenes::addSession(m, 1, "webapp", AL_SESS_STATE_INPUT, 5);
+  request(m, 101, 1, 3000);
+  v = build(m, mem);
+  paints += gate.offer(bannerHash(v), pipsHash(v), 10000, true, false).paint ? 1 : 0;
+  m.clearAttention(101);
+  v = build(m, mem);
+  ASSERT_EQ(v.kind, BannerKind::None);
+  EXPECT_FALSE(gate.offer(bannerHash(v), pipsHash(v), 11000, true, false).take);  // within 3 s: held
+  paints += gate.offer(bannerHash(v), pipsHash(v), 13000, true, false).paint ? 1 : 0;
+  EXPECT_EQ(paints, 2);
+}
+
+TEST(Pulse, TouchOnTheHead) {
+  const Box area = scenes::X4PRO_AREA;
+  const int under = area.y + PULSE_HEAD_H;  // the page's first row
+  PulseView req;
+  req.kind = BannerKind::Request;
+  req.rid = 101;
+  req.sid = 1;
+  // A tap on the head, from the panel's edge to its bottom, across the width: Focus.
+  for (const int y : {0, area.y, under - 1}) {
+    EXPECT_EQ(pulseTouch(area, req, PulseGesture::Tap, area.x + 4, y), PulseAct::Open) << y;
+    EXPECT_EQ(pulseTouch(area, req, PulseGesture::Tap, area.right() - 4, y), PulseAct::Open) << y;
+  }
+  // Under the band, the page's.
+  EXPECT_EQ(pulseTouch(area, req, PulseGesture::Tap, area.x + 100, under), PulseAct::None);
+  // A request's head does not go on a swipe.
+  EXPECT_EQ(pulseTouch(area, req, PulseGesture::SwipeUp, 200, area.y + 10), PulseAct::None);
+  EXPECT_EQ(pulseTouch(area, req, PulseGesture::SwipeSide, 200, area.y + 10), PulseAct::None);
+  // A done or failed head goes on a swipe up or sideways that starts on it or just under it.
+  for (const BannerKind k : {BannerKind::Done, BannerKind::Error}) {
+    PulseView done;
+    done.kind = k;
+    done.sid = 3;
+    done.finished = 4;
+    EXPECT_EQ(pulseTouch(area, done, PulseGesture::Tap, 200, area.y + 10), PulseAct::Open);
+    EXPECT_EQ(pulseTouch(area, done, PulseGesture::SwipeUp, 200, area.y + 10), PulseAct::Dismiss);
+    EXPECT_EQ(pulseTouch(area, done, PulseGesture::SwipeSide, 200, under + PULSE_SWIPE_SLOP - 1), PulseAct::Dismiss);
+    EXPECT_EQ(pulseTouch(area, done, PulseGesture::SwipeUp, 200, under + PULSE_SWIPE_SLOP), PulseAct::None);
+  }
+  // The pips alone: a tap opens a needs-you pip's request, else it is the page's.
+  PulseView quiet;
+  quiet.pips[0] = Pip::Working;
+  quiet.pipCount = 1;
+  EXPECT_EQ(pulseTouch(area, quiet, PulseGesture::Tap, 400, area.y + 10), PulseAct::None);
+  quiet.pips[0] = Pip::NeedsYou;
+  quiet.pipRid = 106;
+  quiet.pipSid = 6;
+  EXPECT_EQ(pulseTouch(area, quiet, PulseGesture::Tap, 400, area.y + 10), PulseAct::Open);
+  EXPECT_EQ(pulseTouch(area, quiet, PulseGesture::SwipeUp, 400, area.y + 10), PulseAct::None);
 }
 
 // ---- Drawing
 
-TEST(Pulse, ScenesDrawInsideTheirBoxes) {
+TEST(Pulse, ScenesDrawTheHeadOrThePipsAlone) {
+  v2::HeadLayout l;
+  layoutPulse(scenes::X4PRO_AREA, l);
+  const Box strip{scenes::X4PRO_AREA.x, scenes::X4PRO_AREA.y, scenes::X4PRO_AREA.w, PULSE_STRIP_H};
   for (const std::string& name : scenes::pulseSceneNames()) {
     SCOPED_TRACE(name);
     auto sc = scenes::makePulseScene(name);
@@ -362,36 +500,90 @@ TEST(Pulse, ScenesDrawInsideTheirBoxes) {
     scenes::drawPulseScene(*sc, page, &v);
     RecordCanvas c;
     drawPulse(c, scenes::X4PRO_AREA, v);
-    ASSERT_FALSE(c.ops().empty());
-    if (v.kind != BannerKind::None) {
-      EXPECT_TRUE(c.inside(bannerBox(scenes::X4PRO_AREA)));
-      // No title text: the name only, and the count.
-      for (const std::string& t : c.texts()) EXPECT_TRUE(t == v.name || t[0] == '+' || t[0] == '-' || isdigit(t[0]));
+    // Ink inside the head; with the marks off, the white under it to the strip's foot.
+    for (const auto& op : c.ops()) EXPECT_TRUE((op.ink ? l.head : strip).encloses(op.box)) << op.text;
+    bool rule = false;
+    int glyphs = 0;
+    for (const auto& op : c.ops()) {
+      rule = rule || (op.kind == RecordCanvas::Kind::Fill && op.ink && op.box.y == l.rule.y && op.box.w == l.rule.w);
+      if (op.kind == RecordCanvas::Kind::Glyph) {
+        ++glyphs;
+        EXPECT_TRUE(op.glyph->size == v2::GLYPH_S || op.glyph->size == v2::PIP) << op.glyph->size;
+      }
+    }
+    if (v.kind == BannerKind::None) {
+      // Quiet: the pips alone at the right, no rule, no words.
+      EXPECT_FALSE(rule);
+      if (v.pipCount > 0) EXPECT_TRUE(l.pips.encloses(c.ops().back().box));
+      for (const std::string& t : c.texts()) EXPECT_EQ(t[0], '+');
     } else {
-      EXPECT_TRUE(c.inside(pipsBox(scenes::X4PRO_AREA, v.pipCount).inset(-PIPS_PATCH)));
-      EXPECT_TRUE(c.texts().empty());
-      const Box corner = pipsCorner(scenes::X4PRO_AREA, v.pipCount);
-      EXPECT_GE(corner.w, TOUCH_MIN);
-      EXPECT_GE(corner.h, TOUCH_MIN);
-      EXPECT_TRUE(corner.encloses(pipsBox(scenes::X4PRO_AREA, v.pipCount)));
+      // The head: one 24 px state glyph, the name and the title, the pips, a hairline. No frame, no
+      // black tab, no kind glyph, no chevron, no figures.
+      EXPECT_TRUE(rule);
+      int frames = 0;
+      for (const auto& op : c.ops())
+        frames += op.kind == RecordCanvas::Kind::Frame || op.kind == RecordCanvas::Kind::RoundFrame ? 1 : 0;
+      EXPECT_EQ(frames, 0);
+      int states = 0;
+      for (const auto& op : c.ops())
+        states += op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == v2::GLYPH_S ? 1 : 0;
+      EXPECT_EQ(states, 1);
+      EXPECT_EQ(glyphs, 1 + (v.pipCount < PULSE_PIPS ? v.pipCount : PULSE_PIPS));
+      for (const std::string& t : c.texts()) {
+        EXPECT_TRUE(t == v.name || t[0] == '+' || (v.title[0] && std::string(v.title).find(t.substr(0, 3)) == 0)) << t;
+      }
     }
   }
-  EXPECT_EQ(bannerBox(scenes::X4PRO_AREA).h, PULSE_BANNER_H);
 }
 
-TEST(Pulse, RequestLooks) {
-  auto one = scenes::makePulseScene("pulse-request");
+TEST(Pulse, HeadLooks) {
+  struct Want {
+    const char* scene;
+    const agentglyph::Glyph* state;
+    const char* title;
+  };
+  const Want wants[] = {
+      {"pulse-request", &agentglyph::wait24, "Run shell command"},
+      {"pulse-done", &agentglyph::done24, "Fix the flaky upload test"},
+      {"pulse-error", &agentglyph::error24, "Migrate the notes index"},
+  };
+  for (const Want& w : wants) {
+    SCOPED_TRACE(w.scene);
+    auto sc = scenes::makePulseScene(w.scene);
+    sc->in.privacy = AL_PRIVACY_FULL;
+    RecordCanvas c;
+    PulseView v;
+    scenes::drawPulseScene(*sc, c, &v);
+    bool state = false, title = false, nameBold = false;
+    for (const auto& op : c.ops()) {
+      state = state || (op.kind == RecordCanvas::Kind::Glyph && op.glyph == w.state);
+      // The title in Fine, whole or cut at its end to the room.
+      title = title || (op.kind == RecordCanvas::Kind::Text && op.font == Font::Fine && op.text.size() > 4 &&
+                        std::string(w.title).compare(0, 4, op.text, 0, 4) == 0);
+      nameBold = nameBold || (op.kind == RecordCanvas::Kind::Text && op.font == Font::FineBold && op.text == v.name);
+      EXPECT_NE(op.text, "API Error: 529 Overloaded");
+    }
+    EXPECT_TRUE(state);
+    EXPECT_TRUE(title);
+    EXPECT_TRUE(nameBold);
+  }
+  // More requests: their agents are pips (needs you), not a "+2" pill.
   auto more = scenes::makePulseScene("pulse-request-more");
-  RecordCanvas c1, c2;
-  PulseView v1, v2;
-  scenes::drawPulseScene(*one, c1, &v1);
-  scenes::drawPulseScene(*more, c2, &v2);
-  EXPECT_EQ(v1.more, 0);
-  EXPECT_EQ(v2.more, 2);
-  EXPECT_EQ(v1.ask, KIND_SHELL);
-  bool pill = false;
-  for (const std::string& t : c2.texts()) pill = pill || t == "+2";
-  EXPECT_TRUE(pill);
+  RecordCanvas c;
+  PulseView v;
+  scenes::drawPulseScene(*more, c, &v);
+  ASSERT_EQ(v.pipCount, 3);
+  int waiting = 0;
+  for (const auto& op : c.ops())
+    waiting += op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::wait16 ? 1 : 0;
+  EXPECT_EQ(waiting, 2);
+  // The marks off: no pips in the head, which still shows.
+  auto overlay = scenes::makePulseScene("pulse-overlay");
+  RecordCanvas o;
+  PulseView ov;
+  scenes::drawPulseScene(*overlay, o, &ov);
+  EXPECT_EQ(ov.kind, BannerKind::Request);
+  EXPECT_EQ(ov.pipCount, 0);
 }
 
 // ---- Glow

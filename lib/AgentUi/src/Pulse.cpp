@@ -2,11 +2,9 @@
 
 #include <AgentLink/Repaint.h>
 
-#include <cstdio>
 #include <cstring>
 
 #include "AgentUi/Kinds.h"
-#include "AgentUi/Text.h"
 #include "AgentUi/Tokens.h"
 
 namespace agentui {
@@ -118,13 +116,25 @@ bool pipOf(const Session& s, const bool waiting, const uint32_t nowUnix, Pip& ou
 
 // ---- The view
 
+namespace {
+
+// The request's own words: its question, else its title, else its text.
+const char* requestTitle(const Attention& a) {
+  if (a.kind == AL_ATT_KIND_QUESTION && a.questionCount > 0) return a.questions[0].text;
+  return a.title[0] ? a.title : a.text;
+}
+
+}  // namespace
+
 void buildPulseView(const Model* model, const PulseInputs& in, PulseMemory& memory, PulseView& out) {
   out = PulseView{};
   if (!model || !in.linked) return;
   const Model& m = *model;
   memory.forget(m);
+  const bool meta = in.privacy == AL_PRIVACY_META;
+  out.overlay = !in.pips;
 
-  // A due request takes the banner, the first in arrival order that was not swiped away.
+  // A due request takes the head, the first in arrival order that was not set aside.
   for (size_t i = 0; i < m.attentionCount(); ++i) {
     const Attention& a = m.attention(i);
     const Session* s = sessionOf(m, a.sid);
@@ -132,16 +142,13 @@ void buildPulseView(const Model* model, const PulseInputs& in, PulseMemory& memo
     out.kind = BannerKind::Request;
     out.rid = a.rid;
     out.sid = a.sid;
-    out.ask = a.kind == AL_ATT_KIND_QUESTION
-                  ? static_cast<uint8_t>(KIND_ASK)
-                  : toolKind(s ? s->tool : nullptr, in.privacy == AL_PRIVACY_META ? nullptr : a.text);
-    const size_t waiting = m.waitingCount() + (m.attentionOverflow() ? 1 : 0);
-    out.more = static_cast<uint8_t>(waiting > 1 ? (waiting - 1 > 99 ? 99 : waiting - 1) : 0);
     copyName(out.name, sizeof(out.name), s && s->repo[0] ? s->repo : a.title);
+    if (!meta) copyName(out.title, sizeof(out.title), requestTitle(a));
     break;
   }
-  // Else the most recent finish nobody has seen. No delay: a turn that ends in front of its
-  // terminal says so on the same delta (hush).
+  // Else the most recent finish nobody has seen, with its turn's summary (never the error's text: the
+  // glyph says it failed, Focus says how). No delay: a turn that ends in front of its terminal says so
+  // on the same delta (hush).
   if (out.kind == BannerKind::None) {
     for (size_t i = 0; i < m.sessionCount(); ++i) {
       const Session& s = m.session(i);
@@ -149,28 +156,26 @@ void buildPulseView(const Model* model, const PulseInputs& in, PulseMemory& memo
       out.kind = s.state == AL_SESS_STATE_ERROR ? BannerKind::Error : BannerKind::Done;
       out.finished = s.finished;
       out.sid = s.sid;
-      out.turn = turnChipsOf(s.turn);
       copyName(out.name, sizeof(out.name), s.repo);
-      if (out.kind == BannerKind::Error && in.privacy != AL_PRIVACY_META) copyName(out.error, sizeof(out.error), s.er);
+      out.title[0] = '\0';
+      if (!meta) copyName(out.title, sizeof(out.title), s.sum);
     }
   }
-  if (out.kind != BannerKind::None || !in.pips) return;  // the pips' corner is under the banner
+  if (!in.pips) return;
 
-  // The pips, in Deck order; a seventh agent turns the sixth mark into a plus.
+  // The pips of the other agents, in Deck order.
   uint8_t order[agentlink::MAX_SESSIONS];
   const size_t n = m.ordered(order, agentlink::MAX_SESSIONS);
   int count = 0;
   for (size_t i = 0; i < n; ++i) {
     const Session& s = m.session(order[i]);
+    if (out.kind != BannerKind::None && s.sid == out.sid) continue;
     const Attention* a = m.attentionForSession(s.sid);
     Pip p;
     if (!pipOf(s, a != nullptr, in.nowUnix, p)) continue;
-    if (count == MAX_PIPS) {
-      out.pips[MAX_PIPS - 1] = Pip::More;
-      break;
-    }
-    out.pips[count++] = p;
-    if (p == Pip::NeedsYou && out.pipRid == 0) {
+    if (count < PULSE_PIPS) out.pips[count] = p;
+    ++count;
+    if (p == Pip::NeedsYou && out.pipRid == 0 && out.kind == BannerKind::None) {
       out.pipRid = a->rid;
       out.pipSid = s.sid;
     }
@@ -185,24 +190,18 @@ uint32_t bannerHash(const PulseView& v) {
   h.add(v.rid);
   h.add(v.sid);
   h.add(v.finished);
-  h.byte(v.ask);
-  // Not the "+n" count: another request waiting behind this one costs no page refresh (audit P1-3);
-  // the count shows with the banner's next paint.
-  h.byte(v.turn.has);
-  h.byte(v.turn.tp ? 1 : 0);
-  h.add(v.turn.fc);
-  h.add(v.turn.la);
-  h.add(v.turn.lr);
-  h.add(v.turn.dur);
   h.add(v.name);
-  h.add(v.error);
+  h.add(v.title);
   return h.value();
 }
 
 uint32_t pipsHash(const PulseView& v) {
+  // Not part of the head's hash: another agent's pip changing costs no strip paint (audit P1-3); it
+  // shows with the page's next paint.
   agentlink::Fnv h;
   h.byte(v.pipCount);
-  for (int i = 0; i < v.pipCount; ++i) h.byte(static_cast<uint8_t>(v.pips[i]));
+  const int n = v.pipCount < PULSE_PIPS ? v.pipCount : PULSE_PIPS;
+  for (int i = 0; i < n; ++i) h.byte(static_cast<uint8_t>(v.pips[i]));
   h.add(v.pipRid);
   return h.value();
 }
@@ -225,115 +224,83 @@ PulseStep PulseGate::offer(const uint32_t banner, const uint32_t pips, const uin
   return s;
 }
 
-// ---- Layout
+// ---- Layout, touch and drawing
 
-Box bannerBox(const Box& area) {
-  return Box{area.x + BANNER_INSET_X, area.y + BANNER_INSET_Y, area.w - 2 * BANNER_INSET_X, PULSE_BANNER_H};
+void layoutPulse(const Box& area, v2::HeadLayout& out) {
+  v2::HeadSpec spec;
+  spec.slim = true;
+  spec.glyph = true;
+  spec.pips = true;
+  v2::layoutHead(area, spec, out);
 }
 
-Box pipsBox(const Box& area, const int count) {
-  const int w = pipsWidth(count);
-  return Box{area.right() - PIPS_INSET_X - w, area.y + PIPS_INSET_Y, w, PIP};
+PulseAct pulseTouch(const Box& area, const PulseView& view, const PulseGesture gesture, const int x, const int y) {
+  (void)x;  // the head spans the width
+  const int bottom = area.y + PULSE_HEAD_H;
+  if (gesture == PulseGesture::Tap) {
+    if (y < 0 || y >= bottom) return PulseAct::None;
+    if (view.kind == BannerKind::None) return view.pipRid != 0 ? PulseAct::Open : PulseAct::None;
+    return PulseAct::Open;
+  }
+  if (view.kind != BannerKind::Done && view.kind != BannerKind::Error) return PulseAct::None;
+  return y >= 0 && y < bottom + PULSE_SWIPE_SLOP ? PulseAct::Dismiss : PulseAct::None;
 }
-
-Box pipsCorner(const Box& area, const int count) {
-  const Box row = pipsBox(area, count);
-  int w = row.w + PIPS_INSET_X + 2 * PIPS_PATCH;
-  if (w < TOUCH_MIN + 16) w = TOUCH_MIN + 16;
-  return Box{area.right() - w, area.y, w, TOUCH_MIN + 8};
-}
-
-// ---- Draw
 
 namespace {
 
-namespace ag = agentglyph;
-
-// The name in Title, cut in the middle to `maxW`, vertically centred in `card`. Returns the width.
-int drawName(Canvas& c, const Box& card, const int x, const int maxW, const char* name) {
-  if (!name[0] || maxW <= 0) return 0;
-  char buf[48];
-  const size_t n = fitText(c, Font::BodyBold, name, strlen(name), maxW, Cut::Middle, buf, sizeof(buf));
-  if (n == 0) return 0;
-  c.text(Font::BodyBold, x, card.y + (card.h - LINE_H[static_cast<int>(Font::BodyBold)]) / 2, buf, n);
-  return c.textWidth(Font::BodyBold, buf, n);
+State headState(const BannerKind kind) {
+  switch (kind) {
+    case BannerKind::Request:
+      return State::Wait;
+    case BannerKind::Error:
+      return State::Error;
+    default:
+      return State::Done;
+  }
 }
 
-void drawRequest(Canvas& c, const Box& card, const PulseView& v) {
-  // A white card in a 4 px frame, whose left part is a black tab with a white bang.
-  c.roundFill(card, R_BTN);
-  const Box inner{card.x + BANNER_TAB_W, card.y + W_RULE, card.w - BANNER_TAB_W - W_RULE, card.h - 2 * W_RULE};
-  c.roundFill(inner, R_BTN - W_RULE, false);
-  c.fill(Box{inner.x, inner.y, R_BTN, inner.h}, false);
-  const int cx = card.x + BANNER_TAB_W / 2;
-  c.fill(Box{cx - 3, card.y + 9, 6, 20}, false);
-  c.fill(Box{cx - 3, card.y + 33, 6, 6}, false);
-
-  // From the right: the open mark, the "+n" pill, the glyph of what is asked; the name takes the rest.
-  int right = inner.right() - PAD;
-  c.glyph(ag::next28, right - 28, card.y + (card.h - 28) / 2);
-  right -= 28 + GAP;
-  if (v.more > 0) {
-    char more[6];
-    snprintf(more, sizeof(more), "+%u", static_cast<unsigned>(v.more));
-    const int pw = c.textWidth(Font::LabelBold, more, strlen(more)) + 2 * (R_CHIP / 2 + W_HAIR) + 8;
-    drawPill(c, Box{right - pw, card.y + (card.h - 36) / 2, pw, 36}, more, Font::LabelBold);
-    right -= pw + GAP;
+State pipState(const Pip p) {
+  switch (p) {
+    case Pip::NeedsYou:
+      return State::Wait;
+    case Pip::Finished:
+      return State::Done;
+    case Pip::Failed:
+      return State::Error;
+    default:
+      return State::Work;
   }
-  const agentglyph::Glyph& ask = kindGlyph<28>(v.ask);
-  c.glyph(ask, right - 28, card.y + (card.h - 28) / 2);
-  right -= 28 + 2 * GAP;
-  const int x = inner.x + PAD;
-  drawName(c, card, x, right - x, v.name);
-}
-
-void drawFinish(Canvas& c, const Box& card, const PulseView& v) {
-  const bool failed = v.kind == BannerKind::Error;
-  c.roundFill(card, R_BTN, false);
-  c.roundFrame(card, R_BTN, failed ? W_RULE : W_HAIR);
-  const int gx = card.x + PAD;
-  c.glyph(failed ? ag::error28 : ag::done28, gx, card.y + (card.h - 28) / 2);
-  const int nextX = card.right() - PAD - 28;
-  c.glyph(ag::next28, nextX, card.y + (card.h - 28) / 2);
-  const int x = gx + 28 + PAD;
-  const int room = nextX - GAP - x;
-  // A failed turn: its error's start in place of the figures, and never the tests' mark (a passing
-  // flask on a failed banner read as "tests passed"; user test).
-  TurnChips turn = v.turn;
-  if (failed) turn.has = static_cast<uint8_t>(turn.has & ~agentlink::TURN_TP);
-  const bool error = failed && v.error[0];
-  // The name takes at most half the room when there is more to show.
-  const int nameW = drawName(c, card, x, turn.has || error ? room / 2 : room, v.name);
-  const int cx = x + nameW + 2 * GAP;
-  const int lineH = LINE_H[static_cast<int>(Font::Label)];
-  const Box rest{cx, card.y + (card.h - lineH) / 2, nextX - GAP - cx, lineH};
-  if (error) {
-    char buf[64];
-    const size_t n = fitText(c, Font::Label, v.error, strlen(v.error), rest.w, Cut::End, buf, sizeof(buf));
-    if (n) c.text(Font::Label, rest.x, rest.y, buf, n);
-    return;
-  }
-  if (turn.has) drawTurnChips(c, rest, turn);
 }
 
 }  // namespace
 
 void drawPulse(Canvas& canvas, const Box& area, const PulseView& view) {
-  switch (view.kind) {
-    case BannerKind::Request:
-      drawRequest(canvas, bannerBox(area), view);
-      return;
-    case BannerKind::Done:
-    case BannerKind::Error:
-      drawFinish(canvas, bannerBox(area), view);
-      return;
-    case BannerKind::None:
-      break;
+  if (view.kind == BannerKind::None && view.pipCount == 0) return;
+  v2::HeadLayout l;
+  layoutPulse(area, l);
+  const agentglyph::Glyph* pips[PULSE_PIPS] = {};
+  const int n = view.pipCount < PULSE_PIPS ? view.pipCount : PULSE_PIPS;
+  for (int i = 0; i < n; ++i) pips[i] = &stateGlyph<16>(pipState(view.pips[i]));
+  if (view.kind == BannerKind::None) {
+    // Quiet: the pips alone at the head's right, no rule.
+    v2::drawPips(canvas, l.pips, pips, view.pipCount, PULSE_PIPS, true);
+    return;
   }
-  if (view.pipCount == 0) return;
-  const Box row = pipsBox(area, view.pipCount);
-  canvas.fill(row.inset(-PIPS_PATCH), false);
-  drawPips(canvas, row, view.pips, view.pipCount);
+  // The title takes the room fewer than four pips leave (all of it with none); with more, the count
+  // needs the whole slot.
+  if (view.pipCount == 0) {
+    l.name.w = l.pips.right() - l.name.x;
+  } else if (view.pipCount <= PULSE_PIPS) {
+    l.name.w += l.pips.w - v2::pipsWidth(view.pipCount);
+  }
+  canvas.fill(Box{area.x, area.y, area.w, view.overlay ? PULSE_STRIP_H : PULSE_HEAD_H}, false);
+  v2::HeadView hv;
+  hv.glyph = &stateGlyph<24>(headState(view.kind));
+  hv.name = view.name;
+  hv.title = view.title[0] ? view.title : nullptr;
+  hv.pips = pips;
+  hv.pipCount = view.pipCount;
+  v2::drawHead(canvas, l, hv);
 }
 
 // ---- Glow

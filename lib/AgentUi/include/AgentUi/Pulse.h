@@ -8,35 +8,41 @@
 #include "Box.h"
 #include "Canvas.h"
 #include "Kit.h"
+#include "Parts.h"
 
-// Pulse (PLAN 7.1): what a book page shows about the agents. The pips in the top right corner, the
-// banner over the top lines in its three looks, and the rules for when a request is due and when a
-// finish is wanted, which the banner and the frontlight's glow share. Pure: the reader's
+// Pulse (PLAN 7.1, REFINE.md 6.9): what a book page shows about the agents. A running head over the
+// text, as a printed book has one: the head's slim form of Kit II (32 px, a 24 px state glyph, the
+// name in FineBold, the title in Fine, the other agents as pips at its right, a hairline under it),
+// or the pips alone when nothing waits, finished or failed. Also the rules for when a request is due
+// and when a finish is wanted, which the head and the frontlight's glow share. Pure: the reader's
 // agentbanner and AgentGlow run it on the device, the tests and previews on the PC.
 namespace agentui {
 
 // The daemon's terminal window: a request answered at the PC inside it never shows.
 constexpr uint32_t PULSE_DELAY_MS = 2000;
-// The band the book keeps clear above its first line for the banner and the pips (user test: they
-// covered it). The banner is {x + 12, y + 2, w - 24, PULSE_BANNER_H} inside it, the pips mid-height
-// at its right.
-constexpr int PULSE_BANNER_H = 48;
-constexpr int BANNER_INSET_X = 12;
-constexpr int BANNER_INSET_Y = 2;
-constexpr int PULSE_BAND_H = BANNER_INSET_Y + PULSE_BANNER_H + 2;
-constexpr int BANNER_TAB_W = 44;  // the request banner's black tab
-// The pips' row: its right edge and top inside the screen area, centred in the band.
-constexpr int PIPS_INSET_X = 10;
-constexpr int PIPS_INSET_Y = BANNER_INSET_Y + (PULSE_BANNER_H - 12) / 2;
-constexpr int PIPS_PATCH = 4;  // the white patch under the row, this much larger on every side
+// The running head, from the area's top across the column.
+constexpr int PULSE_HEAD_H = v2::HEAD_SLIM_H;
+// The band the book keeps clear above its first line for the head (user test: the marks covered it),
+// while the marks are on. The head fills it.
+constexpr int PULSE_BAND_H = PULSE_HEAD_H;
+// The strip a head-only paint shows: the full width, from the top of the screen to this far below
+// the area's top (the band and two grid units under it).
+constexpr int PULSE_STRIP_H = PULSE_BAND_H + 2 * v2::UNIT;
+// Pips in the head: four, then "+n".
+constexpr int PULSE_PIPS = v2::SLIM_PIPS;
+// A swipe that sends a done or failed head away may start this far below it (a finger aimed at a
+// strip against the panel's edge lands a little low). Taps keep to the head: the page's own start
+// under it.
+constexpr int PULSE_SWIPE_SLOP = PULSE_HEAD_H;
 
 // ---- The rules.
 
 // Snoozed: snz later than now. Without the daemon's clock (nowUnix 0) a snooze still holds.
 bool pulseSnoozed(const agentlink::Session& s, uint32_t nowUnix);
 
-// What the banner remembers on the device: requests swiped away (they keep only their pip) and
-// finishes tapped or swiped away (Session::finished), gone at once and for good.
+// What the head remembers on the device: finishes tapped or swiped away (Session::finished), gone at
+// once and for good, and requests set aside (they keep only their pip; the reader sets none aside
+// since a request's head does not go on a swipe, R8).
 struct PulseMemory {
   uint32_t dismissed[agentlink::MAX_ATTENTIONS] = {};
   uint32_t hiddenDone[agentlink::MAX_SESSIONS] = {};
@@ -52,20 +58,22 @@ struct PulseMemory {
 // A request is due 2 s after it arrived, unless it is hushed (the user is at its terminal) or its
 // session is snoozed. `s` may be null (the session is not held).
 bool requestDue(const agentlink::Attention& a, const agentlink::Session* s, uint32_t nowMs, uint32_t nowUnix);
-// A finish the done banner shows: entered done / error while this link was up, not at its terminal
+// A finish the head shows: entered done / error while this link was up, not at its terminal
 // (hush), not seen on any device, not swiped away here, not snoozed.
 bool finishWanted(const agentlink::Session& s, const PulseMemory& memory, uint32_t nowUnix);
-// The mark a session shows in the corner: needs you (a waiting request), failed or finished and not
+// The pip a session shows: needs you (a waiting request), failed or finished and not
 // seen, working (starting or working); false for none (idle, ended, seen, snoozed).
 bool pipOf(const agentlink::Session& s, bool waiting, uint32_t nowUnix, Pip& out);
 
 // ---- The view.
 
+// What the head shows: nothing (the pips alone, or nothing at all), a request, a finished or a
+// failed turn.
 enum class BannerKind : uint8_t { None, Request, Done, Error };
 
 struct PulseInputs {
   bool linked = false;
-  bool pips = true;  // the pips setting
+  bool pips = true;  // the marks setting (the Legend's): pips, and the band kept for the head
   uint8_t privacy = 0;
   uint32_t nowMs = 0;
   uint32_t nowUnix = 0;
@@ -74,35 +82,35 @@ struct PulseInputs {
 struct PulseView {
   BannerKind kind = BannerKind::None;
   uint32_t rid = 0;       // Request
-  uint32_t sid = 0;       // the banner's session
+  uint32_t sid = 0;       // the head's session
   uint32_t finished = 0;  // Done / Error: Session::finished
-  uint8_t ask = 0;        // Request: the call kind asked for (KIND_ASK for a question)
-  uint8_t more = 0;       // Request: other requests waiting ("+n")
-  TurnChips turn;         // Done / Error: the turn's figures
+  bool overlay = false;   // the marks off: no band is kept, the head lies over the page's top
   char name[33] = {};
-  char error[49] = {};  // Error: the start of the error's text (proto 0.31), shown in place of the figures
-  // The pips, right to left in Deck order; the sixth is a plus when more than six agents show one.
-  Pip pips[MAX_PIPS] = {};
+  // The request's title or question, or the finished turn's summary; empty under privacy meta.
+  char title[49] = {};
+  // The other agents' pips in Deck order (the head's own agent is left out): the first PULSE_PIPS,
+  // and how many there are ("+n" past the fourth).
+  Pip pips[PULSE_PIPS] = {};
   uint8_t pipCount = 0;
-  // A needs-you pip shows: a tap on the corner opens this request.
+  // With no head, a needs-you pip shows (a request at its terminal): a tap on the head opens it.
   uint32_t pipRid = 0;
   uint32_t pipSid = 0;
 };
 
 // What the page shows now. Updates `memory` (forgets what is gone).
 void buildPulseView(const agentlink::Model* model, const PulseInputs& in, PulseMemory& memory, PulseView& out);
-// What the page draws, as a hash (the banner, the pips).
+// What the page draws, as a hash (the head, the pips).
 uint32_t bannerHash(const PulseView& v);
 uint32_t pipsHash(const PulseView& v);
 
-// Whether the page takes a new view, and paints its banner strip for it, from the view's two hashes.
-// The pips ride along with the page's next paint; a banner change paints, at most every
-// URGENT_REPAINT_MS with `settle`. `opening`: the page is about to be drawn in full (a book
-// opening), so it takes the view and asks for no paint of its own: the banner and the pips come with
-// that one render.
+// Whether the page takes a new view, and paints its strip for it, from the view's two hashes. The
+// pips ride along with the page's next paint; a head that comes, changes or goes paints, at most
+// every URGENT_REPAINT_MS with `settle`. `opening`: the page is about to be drawn in full (a book
+// opening), so it takes the view and asks for no paint of its own: the head and the
+// pips come with that one render.
 struct PulseStep {
   bool take = false;    // store the view as the page's
-  bool banner = false;  // the banner differs from the page's
+  bool banner = false;  // the head differs from the page's
   bool pips = false;    // the pips differ from the page's
   bool paint = false;   // ask for a strip paint
 };
@@ -114,22 +122,29 @@ class PulseGate {
   bool taken = false;
   uint32_t shownBanner = 0;
   uint32_t shownPips = 0;
-  uint32_t bannerAt = 0;  // nowMs when the banner last changed on the page
+  uint32_t bannerAt = 0;  // nowMs when the head last changed on the page
 };
 
-// ---- Layout and drawing.
+// ---- Layout, touch and drawing.
 
-// The banner's box in the screen area.
-// The band a banner or the pips can change: the full width from the top of the screen to below the
-// banner. A banner-only paint shows this band alone (audit P1-3).
-constexpr int BANNER_STRIP_H = PULSE_BAND_H + 12;
-Box bannerBox(const Box& area);
-// The pips' row (`count` marks, right-aligned) and the corner a tap on a needs-you mark takes:
-// at least TOUCH_MIN on each side, from the area's top right corner.
-Box pipsBox(const Box& area, int count);
-Box pipsCorner(const Box& area, int count);
+// The running head in the area: Kit II's slim head across the column, with its glyph and its pips.
+// The same boxes whatever it shows.
+void layoutPulse(const Box& area, v2::HeadLayout& out);
 
-// The banner, or the pips on their patch, over a page.
+// A touch on a book page, as the head takes it. Taps hit the head only: from the panel's top edge to
+// the head's bottom, across the width; the page's own taps start under it. A swipe that sends a head
+// away starts there or up to PULSE_SWIPE_SLOP lower.
+enum class PulseGesture : uint8_t { Tap, SwipeUp, SwipeSide };
+enum class PulseAct : uint8_t {
+  None,     // the page's
+  Open,     // Focus on the head's agent (with no head: the needs-you pip's request)
+  Dismiss,  // a done or failed head goes (a request's never does)
+};
+PulseAct pulseTouch(const Box& area, const PulseView& view, PulseGesture gesture, int x, int y);
+
+// The head, or the pips alone at its right, over a page. A head paints its band white first; with the
+// marks off (no band kept, `overlay`) it clears the whole strip a head-only paint shows, so it lies
+// over the page's top line with a clean edge under it.
 void drawPulse(Canvas& canvas, const Box& area, const PulseView& view);
 
 // ---- The glow: frontlight pulses (PLAN 7.1).
@@ -204,7 +219,7 @@ struct GlowInputs {
 };
 
 // Which pattern the model asks for now: Request when a request became due, Finish when a finish
-// the banner would show came (glow 2, or the session was armed to notify when done). Each request
+// the head would show came (glow 2, or the session was armed to notify when done). Each request
 // and finish asks once; while silent they are taken without a pulse.
 class GlowWatch {
  public:

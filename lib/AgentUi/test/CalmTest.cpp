@@ -14,6 +14,7 @@
 #include "DeckScenes.h"
 #include "FocusScenes.h"
 #include "HomeScenes.h"
+#include "PulseScenes.h"
 #include "RecordCanvas.h"
 #include "ReviewScenes.h"
 #include "Scenes.h"
@@ -192,6 +193,21 @@ void colophonZones(const std::string& scene, CalmZones& out) {
 // Two counts and three figures (a glyph and a text each), seven pips and the run: eighteen.
 constexpr int COLOPHON_BUDGET = 18;
 
+// Pulse: a book page with the running head. The book's lines are content; the head is one agent
+// (its pips are the others). The marks off keep no band, so the page starts higher: its own screen.
+void pulseZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makePulseScene(scene);
+  agentui::v2::HeadLayout l;
+  agentui::layoutPulse(scenes::X4PRO_AREA, l);
+  out.heads.push_back(l.head);
+  out.content.push_back(scenes::bookText(*sc));
+  out.agents.push_back(Box{l.head.x, l.head.y, l.pips.x - l.head.x, l.head.h});
+  out.zones = {l.head, l.glyph, l.name, l.pips, l.rule, scenes::bookText(*sc)};
+}
+
+// A state glyph, the name, the title, four pips and "+n".
+constexpr int PULSE_BUDGET = 8;
+
 constexpr int NOW_BUDGET = 20;
 constexpr int TRAIL_BUDGET = 22;
 
@@ -290,6 +306,13 @@ const Converted CONVERTED[] = {
     {"colophon-alert", "colophon", COLOPHON_BUDGET, false, colophonZones},
     {"colophon-failed", "colophon", COLOPHON_BUDGET, false, colophonZones},
     {"colophon-first", "colophon", COLOPHON_BUDGET, false, colophonZones},
+    {"pulse-page", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-pips", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-request", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-request-more", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-done", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-error", "pulse", PULSE_BUDGET, false, pulseZones},
+    {"pulse-overlay", "pulse-overlay", PULSE_BUDGET, false, pulseZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -509,6 +532,10 @@ TEST(Calm, EveryLegendPageIsConverted) {
 
 TEST(Calm, EveryColophonSceneIsConverted) {
   for (const std::string& name : scenes::colophonSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+}
+
+TEST(Calm, EveryPulseSceneIsConverted) {
+  for (const std::string& name : scenes::pulseSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
 }
 
 TEST(Calm, ConvertedScenesExist) {

@@ -21,25 +21,20 @@ namespace {
 
 using agentscreens::Box;
 
-constexpr int TAP_SLOP = 16;
-constexpr int SWIPE_SLOP = 56;
-
 // What the page shows (agentui::PulseView): written on the main loop under the render lock, read by
 // draw() on the render task.
 agentui::PulseView shown;
 agentui::PulseGate gate;  // main loop only
-// Requests swiped away and finishes hidden here (main loop only).
+// Finishes hidden here (main loop only).
 agentui::PulseMemory memory;
 
 agentui::Box toUi(const Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
-
-Box fromUi(const agentui::Box& b) { return Box{b.x, b.y, b.w, b.h}; }
 
 }  // namespace
 
 Strip stripBox(const GfxRenderer& renderer) {
   const Box area = agentscreens::screenArea(renderer);
-  return Strip{0, 0, renderer.getScreenWidth(), std::min(area.y + agentui::BANNER_STRIP_H, renderer.getScreenHeight())};
+  return Strip{0, 0, renderer.getScreenWidth(), std::min(area.y + agentui::PULSE_STRIP_H, renderer.getScreenHeight())};
 }
 
 int band() { return agentlinksvc::pipsOn() ? agentui::PULSE_BAND_H : 0; }
@@ -70,9 +65,8 @@ bool offer(const bool settle, const bool opening) {
             static_cast<unsigned>(next.pipRid));
   }
   if (step.banner) {
-    LOG_INF("ALINK", "banner: kind %u rid %u sid %u more %u%s", static_cast<unsigned>(next.kind),
-            static_cast<unsigned>(next.rid), static_cast<unsigned>(next.sid), static_cast<unsigned>(next.more),
-            opening ? ", with the page" : "");
+    LOG_INF("ALINK", "head: kind %u rid %u sid %u%s", static_cast<unsigned>(next.kind), static_cast<unsigned>(next.rid),
+            static_cast<unsigned>(next.sid), opening ? ", with the page" : "");
   }
   return step.paint;
 }
@@ -91,49 +85,40 @@ void draw(const GfxRenderer& renderer) {
 
 Touch touch(const GfxRenderer& renderer, const MappedInputManager& input, uint32_t& sid) {
   if (!input.hasTouch()) return Touch::None;
+  if (shown.kind == agentui::BannerKind::None && shown.pipRid == 0) return Touch::None;
   const agentui::Box area = toUi(agentscreens::screenArea(renderer));
-  if (shown.kind == agentui::BannerKind::None) {
-    // A needs-you mark: a tap on the corner opens its request (the MVP's dot).
-    if (shown.pipRid == 0) return Touch::None;
-    const Box corner = fromUi(agentui::pipsCorner(area, shown.pipCount));
-    int x = 0, y = 0;
-    if (!input.wasScreenTapped(x, y) || !corner.contains(x, y)) return Touch::None;
-    if (agentlink::Link* link = agentlinksvc::link()) {
-      if (!link->model().attentionFor(shown.pipRid)) return Touch::None;  // answered since
-    }
-    sid = shown.pipSid;
-    return Touch::Open;
+  int x = 0, y = 0;
+  agentui::PulseAct act = agentui::PulseAct::None;
+  const auto swipe = input.wasSwipe(&x, &y);
+  if (swipe == MappedInputManager::SwipeDir::Up) {
+    act = agentui::pulseTouch(area, shown, agentui::PulseGesture::SwipeUp, x, y);
+  } else if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) {
+    act = agentui::pulseTouch(area, shown, agentui::PulseGesture::SwipeSide, x, y);
+  } else if (input.wasScreenTapped(x, y)) {
+    act = agentui::pulseTouch(area, shown, agentui::PulseGesture::Tap, x, y);
   }
-  // Touch boxes larger than the drawn banner: a finger aimed at a 56 px strip lands a little low,
-  // and a swipe meant for it would otherwise turn the page. While the banner shows, a sideways
-  // swipe that starts anywhere in the top band (to SWIPE_SLOP below it) hides it.
-  const Box drawn = fromUi(agentui::bannerBox(area));
-  const Box band{area.x, area.y, area.w, drawn.y + drawn.h + SWIPE_SLOP - area.y};
-  const bool request = shown.kind == agentui::BannerKind::Request;
-  const Box b{drawn.x - TAP_SLOP, area.y, drawn.w + 2 * TAP_SLOP, drawn.y + drawn.h + TAP_SLOP - area.y};
-  int sx = 0, sy = 0;
-  const auto swipe = input.wasSwipe(&sx, &sy);
-  // Sideways hides either banner; up hides a done or failed one too (its pip stays while unseen).
-  const bool sideways = swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right;
-  const bool up = swipe == MappedInputManager::SwipeDir::Up && !request;
-  if ((sideways || up) && band.contains(sx, sy)) {
-    if (request) {
-      memory.dismiss(shown.rid);  // its needs-you mark stays
-    } else {
+  const bool finish = shown.kind == agentui::BannerKind::Done || shown.kind == agentui::BannerKind::Error;
+  agentlink::Link* link = agentlinksvc::link();
+  switch (act) {
+    case agentui::PulseAct::Dismiss:
       memory.hideDone(shown.finished);
       // Seen everywhere: the watch and the other screens drop it too.
-      if (agentlink::Link* link = agentlinksvc::link()) link->ack(shown.sid);
-    }
-    return Touch::Dismissed;
-  }
-  int x = 0, y = 0;
-  if (input.wasScreenTapped(x, y) && b.contains(x, y)) {
-    sid = shown.sid;
-    if (request) return Touch::Open;
-    memory.hideDone(shown.finished);
-    if (agentlink::Link* link = agentlinksvc::link()) link->ack(shown.sid);
-    // A failed turn has no message to read: Focus shows the error's text (user test).
-    return shown.kind == agentui::BannerKind::Error ? Touch::Open : Touch::OpenMessage;
+      if (link) link->ack(shown.sid);
+      return Touch::Dismissed;
+    case agentui::PulseAct::Open:
+      if (shown.kind == agentui::BannerKind::None) {
+        if (link && !link->model().attentionFor(shown.pipRid)) return Touch::None;  // answered since
+        sid = shown.pipSid;
+        return Touch::Open;
+      }
+      sid = shown.sid;
+      if (finish) {
+        memory.hideDone(shown.finished);
+        if (link) link->ack(shown.sid);
+      }
+      return Touch::Open;
+    case agentui::PulseAct::None:
+      break;
   }
   return Touch::None;
 }
