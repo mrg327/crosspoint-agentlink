@@ -279,6 +279,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R1 Foundation and sheets: Kit II and the v2 tokens, linked into no screen | 118 044 (+0) | 5 591 898 (+0) |
 | R2 The glyph set and Blot II: the house line from Lucide, the five states in ink, Blot's layers, age and touches | 118 052 (+8) | 5 593 326 (+1 428) |
 | R3 Home at a glance: the first screen on Kit II (head, pips, gauge, dock, pet), the house-line glyphs at Home's sizes | 118 052 (+0) | 5 599 286 (+5 960) |
+| R4 Deck, Desk mode and Gauges on Kit II: the lead and rows, the usage cell, one gauge part; the first pass's hero, spines and dock gone | 118 052 (+0) | 5 591 922 (-7 364) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1058,6 +1059,48 @@ a paint) and `ALINK home repaint: urgent <hash> link <n> lead <sid> state <n> re
 
 Without a device: `ctest --test-dir build/aui -R "Home|Calm"` (17 Home tests and the calm rules
 over every `home-*` scene).
+
+### H16. The Deck, the desk, the gauges
+
+R4 of the second pass ([REFINE.md](REFINE.md) §6.2 to §6.4) rebuilds the Deck as a list: the lead
+(the agent that most needs a look: its 48 px state, its name, the kind glyph and title, up to two
+Fine lines of the command) in a box of 168 px for any number of agents, then rows of 72 px (a 32 px
+state, the name, one Fine line), the page dots only with more pages, and an unframed dock (the usage
+cell with two gauges and no figures, the Legend, on a USB host the pin). Desk mode is the same
+screen with one-line rows of 56 px. Gauges is the one place for figures. It builds and passes its
+host tests. Flash 5 591 922 B, static RAM 118 052 B. The reader's own build holds eight agents
+(`AGENTLINK_MAX_SESSIONS`), so its Deck has at most two pages: the lead and six rows, then one row.
+Watch `ALINK ui deck draw=<ms> mode=fast|half` and `ALINK ui gauges draw=<ms> ...` (one line a
+paint) and `ALINK deck repaint: urgent <hash> desk <hash> link <n> sessions <n> waiting <n> lead
+<sid> page <n>` (one a paint the Deck asked for itself; `link` 0 never paired, 1 live, 2 lost,
+3 Bluetooth off, 4 not there). Tap points are fractions of the panel.
+
+1. **Five agents.** Open the Deck: the lead and four rows, each a state glyph, a name and one line
+   (what it asks, what it is doing, how it ended, the error's start; an idle row has no line). No
+   age, figure, call chip, frame or countdown anywhere; one rule, under the lead.
+2. **Eight agents.** Start agents until there are eight: the lead keeps its height (compare against
+   a photo of step 1: the rule has not moved), rows fill down to the foot, and the page dots appear
+   with the eighth. A side key or a swipe up: the second page, its row at the lead's top, the side
+   tabs black while there are two pages.
+3. **Gauges.** Tap the usage cell `0.223 0.951`: Gauges, 1 fast refresh. Each window: the label, one
+   gauge with its pace tick and figure, the time to the reset under it (the warning glyph and the
+   time left when it will run out); a rule; one row an agent with its context gauge and figure. With
+   the PC's usage forced to 100% the figure "100%" fits inside the column. A tap anywhere but back
+   does nothing; back `0.115 0.046`: the Deck.
+4. **The link.** Pull the cable (USB) or switch the PC's Bluetooth off: after the shared 10 s
+   debounce, 1 fast refresh, the 8 px band under the head and the link glyph struck; the rows stay,
+   nothing is hatched, the dock's tracks are empty and the usage cell opens nothing. Link back, open
+   Gauges, pull it again: 1 fast refresh, the band over the last values (figures and times stay,
+   nothing hatched); link back: 1 fast refresh with the values of now.
+5. **The desk.** On a USB host tap the pin `0.877 0.951`: it is underlined and the rows become one
+   line with the name larger, 1 fast refresh, and `ALINK deck desk live`. Leave it an hour with idle
+   agents: **no** `ALINK ui deck` line (0 paints). Change a state (start a turn): 1 paint within 3 s.
+   Tap the pin again: the rows have their lines back, `ALINK deck desk off`, and the next paint is a
+   clean one.
+
+Without a device: `ctest --test-dir build/aui -R "Deck|Dock|Gauges|Calm"` (the Deck's zones, two
+pages for twelve agents, the lead's box in every scene, deskHash against an hour of the clock, the
+dock's trust rule, Gauges' figures and the calm rules over every `deck-*` and `gauges*` scene).
 
 ## 7. If something looks wrong
 

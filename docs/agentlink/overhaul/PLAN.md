@@ -1066,13 +1066,17 @@ still opens the request (Focus with `requestOnly`).
 ### 7.11 Desk mode
 
 A reader standing on a USB cable beside the monitor can be a live board. While a USB host is on
-the cable the Deck's rail shows a pin. Tapped, it fills (`pin_on`) and Desk mode is on; the choice
-is kept in NVS (`alink` / `desk`). While Desk mode is on, a USB host is present and the Deck is in
-front:
+the cable the Deck's dock shows a pin (the rail's, before the second pass). Tapped, it is underlined
+and Desk mode is on; the choice is kept in NVS (`alink` / `desk`). While Desk mode is on, a USB host
+is present and the Deck is in front:
 
 - the reader does not go to sleep (`preventAutoSleep()`);
-- the Deck also repaints for changes that are not urgent, at most once a minute;
-- the hero's graph is asked for again when its call count changed, at most every 30 s.
+- the Deck's rows are one line (REFINE.md 6.3);
+- the Deck also repaints for changes that are not urgent, at most every 5 minutes
+  (`COSMETIC_REPAINT_MS`), and only for what `deskHash()` sees: a state, a name, the lead's lines,
+  a usage bar by 5% steps. It holds no clock, so a quiet desk is not repainted at all. (The first
+  pass said once a minute; the code's floor was always 5 minutes. The second pass's Deck draws no
+  calls, so the graph is no longer asked for.)
 
 Unplugged, or with another screen in front, none of this applies: on its cell the reader behaves
 exactly as without Desk mode. The panel still powers down 30 s after its last frame.
