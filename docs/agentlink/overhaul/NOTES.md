@@ -280,6 +280,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R2 The glyph set and Blot II: the house line from Lucide, the five states in ink, Blot's layers, age and touches | 118 052 (+8) | 5 593 326 (+1 428) |
 | R3 Home at a glance: the first screen on Kit II (head, pips, gauge, dock, pet), the house-line glyphs at Home's sizes | 118 052 (+0) | 5 599 286 (+5 960) |
 | R4 Deck, Desk mode and Gauges on Kit II: the lead and rows, the usage cell, one gauge part; the first pass's hero, spines and dock gone | 118 052 (+0) | 5 591 922 (-7 364) |
+| R5 Focus's shell, Request page and sheet: one head with page dots, the zones of §6.5, a bar of three cells, the sheet, 32 px kind glyphs | 118 052 (+0) | 5 594 854 (+2 932) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1101,6 +1102,48 @@ paint) and `ALINK deck repaint: urgent <hash> desk <hash> link <n> sessions <n> 
 Without a device: `ctest --test-dir build/aui -R "Deck|Dock|Gauges|Calm"` (the Deck's zones, two
 pages for twelve agents, the lead's box in every scene, deskHash against an hour of the clock, the
 dock's trust rule, Gauges' figures and the calm rules over every `deck-*` and `gauges*` scene).
+
+### H17. A request, calmly
+
+R5 of the second pass ([REFINE.md](REFINE.md) §6.5) rebuilds Focus's shell and Request page: one
+head (back, the agent's name, the countdown as a tag while a request waits, a dot a page, the
+battery) and no tabs; the request in fixed zones (the title row, the note, the text in the open with
+no frame, the notice line, the bar); a bar of three cells (Deny or Dismiss at the left, More in the
+middle, Allow or Send at the right, equal frames and 48 px glyphs, no black at rest); everything
+else on a sheet that More opens over the bar (Always allow with its rule whole, Answer on the PC,
+Read it all). It builds and passes its host tests. Flash 5 594 854 B, static RAM 118 052 B. Watch
+`ALINK focus repaint: leaf request rid <n> acts <n>` (one line a paint) and `ALINK ui focus
+draw=<ms> mode=fast|half`. Tap points are fractions of the panel: Deny `0.223 0.951`, More
+`0.5 0.951`, Allow `0.777 0.951`.
+
+1. **A short command.** Ask for a shell command of five short lines: all of it on the page, in Fine,
+   no box round it and no dog-ear at the content's bottom right.
+2. **Allow is held.** Tap Allow and let go: nothing is sent, the notice line says "Hold to confirm",
+   1 paint. Hold it 1 s: the cell goes black with a white check (the armed paint), then the result:
+   2 fast refreshes in all, and the daemon's log has the approval.
+3. **Deny is a tap.** On the next request tap Deny: sent at once (`cmd <n> sent: kind 2`).
+4. **The sheet.** Tap More: the sheet over the bar in 1 fast refresh. A tap on one of its rows
+   within 0.5 s does nothing (no `cmd` line). A tap above it `0.5 0.3`: it closes, nothing sent.
+   Back and a swipe down close it the same way.
+5. **Always allow.** More, then hold Always allow 1.5 s: the rule shown on its two Fine lines was
+   whole (compare with the daemon's), with its scope mark (folder: this project; hourglass: this
+   session) and, for a wide rule, the warning; the grant is in the daemon's log.
+6. **A rule too long.** Ask for a request whose rule does not fit two lines: the notice line says
+   "Too long: answer on the PC"; on the sheet the row says it too, has no hold mark, and a hold on
+   it does nothing.
+7. **Answered elsewhere.** With the sheet open, answer the request on the PC: the sheet closes with
+   the request (the next one, or back), and nothing is sent from the reader.
+8. **A long diff.** A diff longer than the page: its first 21 lines and the dog-ear at the bottom
+   right; a tap on the text opens Review.
+9. **The pages.** The side keys and sideways swipes turn Request, Now and Details (the Trail), and
+   the filled dot follows; a tap on the dots turns to the next page. In a form a sideways swipe
+   moves between its questions instead. With the sheet open the side keys move a 4 px frame over
+   its rows and Confirm acts on the framed one.
+
+Without a device: `ctest --test-dir build/aui -R 'Focus|Calm'` (the zones of §6.5 in every scene,
+equal Deny and Allow cells, no hit box for an absent act, the sheet's 500 ms guard and its closing on
+a change of request or rule, the locked rule row, the calm rules over every request scene and the
+two sheet scenes).
 
 ## 7. If something looks wrong
 
