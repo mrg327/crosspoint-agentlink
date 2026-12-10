@@ -10,50 +10,56 @@
 #include "Canvas.h"
 #include "Kinds.h"
 #include "Kit.h"
+#include "Parts.h"
 #include "Review.h"
 #include "Text.h"
 #include "Tokens.h"
 
-// Focus (PLAN 7.5 to 7.8): one agent as leaves you turn. The shell is a rail, a row of leaf tabs
-// and the leaf under them. The Request leaf shows what a waiting request asks (an approval with its
-// content box, a choice of options, a question, a form of questions, a notice) and its answers; the
-// Now leaf what the agent is doing and what you can do to it; the Trail leaf the turn's calls as a
-// map. The Request leaf's answers are the activity's (AgentDetailActivity's button board): the view
-// takes them in its order as `acts`. The Now leaf's acts come from focusNowActs() and what each
-// sends from focusCommand(). The layout gives each act its box at the same index. Built in loop(),
-// laid out from Tokens only, drawn through a Canvas.
+// Focus (PLAN 7.5 to 7.8, REFINE.md 6.5): one agent as pages you turn. The shell is the head (back,
+// the agent's name, the countdown while a request waits, a page dot for each page, the battery) and
+// the page under it; the lost band under the head while the link is down. The Request page shows what
+// a waiting request asks (an approval with its content in the open, a choice of options, a question,
+// a form of questions, a notice), a notice line, and its answers as one bar of three cells: the left
+// (Deny or Dismiss, a tap), More, the right (Allow or Send, a hold); the rest (Always allow with its
+// rule, Answer on the PC, Read it all) is behind More, on the sheet. The Now page shows what the agent
+// is doing and what you can do to it; the Trail page the turn's calls as a map. The Request page's
+// answers are the activity's (AgentDetailActivity's button board): the view takes them in its order
+// as `acts`. The Now page's acts come from focusNowActs() and what each sends from focusCommand(). The
+// layout gives each act its box at the same index. Built in loop(), laid out from Tokens only, drawn
+// through a Canvas.
 namespace agentui {
 
 enum class FocusLeaf : uint8_t { Request, Now, Trail };
 
 // What the Request leaf asks.
 enum class FocusVariant : uint8_t {
-  Approval,  // allow and deny (always, on PC, review), with the content box
-  Options,   // an approval answered by picking one of the daemon's options, with the content box
+  Approval,  // allow and deny (always, on PC, review), with its content
+  Options,   // an approval answered by picking one of the daemon's options, with its content
   Question,  // one question: its text, its options as rows, send
-  Form,      // several questions, one at a time behind a "1/3" pill
-  Notice,    // a notice to dismiss, with the content box
+  Form,      // several questions, one at a time behind a "1/3" tag
+  Notice,    // a notice to dismiss, with its content
 };
 
-// What the content box holds.
+// What the content shows, in the open (no frame).
 enum class FocusContent : uint8_t {
-  None,  // nothing to show (privacy meta): the kind's glyph
+  None,  // nothing to show (privacy meta): the block stays empty
   Diff,  // the review body's first lines, as Review draws them; until it is in, the path and counts
-  Plan,  // the plan's first lines in Body
-  Text,  // the request's text in Code
+  Plan,  // the plan's first lines in Read
+  Text,  // the request's text in Fine
 };
 
 // One answer, as the activity's button board has it. Its box is FocusLayout::acts at the same index.
 enum class FocusAct : uint8_t {
-  Allow,    // primary, check, hold 1 s
-  Deny,     // outline, cross, tap
-  Always,   // the standing rule, hold 1.5 s
-  OnPc,     // quiet, the monitor, tap
-  Review,   // quiet, the eye, tap: opens Review
+  Allow,    // the bar's right cell, the check, hold 1 s
+  Deny,     // the bar's left cell, the cross, tap
+  Always,   // the sheet's first row: the standing rule, hold 1.5 s
+  OnPc,     // the sheet: "Answer on the PC", tap
+  Review,   // the sheet: "Read it all", tap: opens Review
   Option,   // a row: one of the daemon's options (a grant takes a hold)
-  Toggle,   // a row: an option of question `a` (`b` its index); picked rows are inverted
-  Send,     // primary, send, hold 1 s
-  Dismiss,  // outline, check, tap: acknowledges a notice
+  Toggle,   // a row: an option of question `a` (`b` its index); a picked row has a 4 px frame and a check
+  Send,     // the bar's right cell, send, hold 1 s
+  Dismiss,  // the bar's left cell (a row of the sheet beside Deny), the check, tap: acknowledges a notice
+  More,     // the bar's middle cell, tap: opens the sheet
   Keys,     // the Now leaf: the keyboard
   Message,  // the Now leaf: the message card, opens Review
   Unqueue,  // the Now leaf: the queued message's cross, tap: drops it
@@ -70,16 +76,15 @@ struct FocusActView {
   uint8_t a = 0;
   uint8_t b = 0;
   bool picked = false;
-  bool off = false;     // drawn hatched; does nothing (the Now leaf's buttons that do not apply now)
+  bool off = false;     // does nothing (the Now leaf's buttons drawn hatched; a locked Always row)
   uint16_t holdMs = 0;  // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
-  char label[49] = {};  // an option's or a reply's text
+  char label[49] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
 };
 
-// ---- The content box's text: the start of a review body or a request's text, and its line index.
+// ---- The content's text: the start of a review body or a request's text, and its line index.
 
 constexpr size_t FOCUS_TEXT_MAX = 1024;
-constexpr size_t FOCUS_SPANS = 18;      // 15 lines, a line to tell more is there, the left-out line
-constexpr int FOCUS_BOX_LINES_MIN = 6;  // the box never holds fewer (tests)
+constexpr size_t FOCUS_SPANS = 23;  // 21 lines, a line to tell more is there, the left-out line
 
 struct FocusExcerpt {
   ReviewKind kind = ReviewKind::Command;
@@ -96,7 +101,7 @@ struct FocusExcerpt {
 // Copies `len` bytes of `text` (cut at FOCUS_TEXT_MAX on a line or character boundary). The index
 // is kept when the text and kind are what it already holds.
 void setFocusExcerpt(FocusExcerpt& out, ReviewKind kind, const char* text, size_t len, bool cut);
-// Indexes the text for a box `width` px wide, unless it already is. Needs the canvas's metrics (the
+// Indexes the text for a text box `width` px wide, unless it already is. Needs the canvas's metrics (the
 // render lock on the reader).
 void indexFocusExcerpt(const Canvas& canvas, int width, FocusExcerpt& ex);
 
@@ -110,29 +115,33 @@ constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
 struct FocusView {
   // The shell.
   FocusLeaf leaf = FocusLeaf::Now;
-  bool tabs = true;         // false when opened for its request only: no tabs
-  bool hasRequest = false;  // this agent has a waiting request: the Request tab
-  bool asks = false;        // that request is a question: its tab shows the question mark
+  bool paged = true;        // false when opened for its request only: one page, no dots
+  bool hasRequest = false;  // this agent has a waiting request: the Request page
+  bool asks = false;        // that request is a question
   bool lost = false;        // the link is down: the content stays, nothing acts
   bool job = false;         // a shell job, not an agent
   uint8_t agent = AL_AGENT_OTHER;
-  Look look = Look::Idle;  // the agent's state: the Now tab and the Now leaf
+  Look look = Look::Idle;  // the agent's state: the Now page
   int8_t battery = -1;
   bool handed = false;           // Open on PC went through: the leaf shows the PC and `pcWord` a moment
   const char* pcWord = nullptr;  // "Answer on PC", from tr()
-  uint8_t waitIndex = 0;         // the count pill "i/n" when waitCount > 1: this request's place (1-based)
+  uint8_t waitIndex = 0;         // the tag "i/n" when waitCount > 1: this request's place (1-based)
   uint8_t waitCount = 0;
-  int8_t selected = -1;  // button boards: the act Confirm works on, drawn with a ring
+  int8_t selected = -1;  // button boards: the act Confirm works on (the underline; the Now page's ring)
+  // The sheet (the activity's two bytes): open over the bar, and the row the side keys frame (-1:
+  // none). focusRequestFrom() closes it when the request or its rule changes.
+  bool sheet = false;
+  int8_t sheetRow = -1;
   uint32_t rid = 0;
   uint32_t leftS = 0;  // the answer window's seconds left as of this paint; 0 = none
   char name[33] = {};
 
-  // The Request leaf.
+  // The Request page.
   FocusVariant variant = FocusVariant::Approval;
   FocusContent content = FocusContent::Text;
   uint8_t kind = KIND_OTHER;  // the call's kind: the title's glyph
   bool failedNotice = false;  // a notice of a failure (its title glyph)
-  bool loading = false;       // Diff: the body is not in yet; the box shows the path and the counts
+  bool loading = false;       // Diff: the body is not in yet; the content shows the path and the counts
   bool hasCounts = false;
   uint32_t addN = 0;
   uint32_t delN = 0;
@@ -144,19 +153,20 @@ struct FocusView {
   char project[33] = {};
   char branch[33] = {};
   char rule[161] = {};
-  uint8_t ruleScope = 0;    // AL_RULE_SCOPE_*: the Always row's scope mark
-  bool ruleWide = false;    // the rule matches anything ("*"): a warning on the row
-  bool ruleLocked = false;  // the rule does not fit the row whole: Always is off (fitFocusRule)
+  uint8_t ruleScope = 0;           // AL_RULE_SCOPE_*: the Always row's scope mark
+  bool ruleWide = false;           // the rule matches anything ("*"): a warning on the row
+  bool ruleLocked = false;         // the rule does not fit the row whole: Always is off (fitFocusRule)
+  const char* ruleLong = nullptr;  // from tr(): what a locked rule says, on the notice line and its row
   char question[161] = {};
   FocusExcerpt excerpt;
 
   // The answers, in the activity's order.
   FocusActView acts[FOCUS_ACTS];
   uint8_t actCount = 0;
-  int8_t armed = -1;     // an act whose hold reached its time: drawn inverted
-  int8_t refused = -1;   // an act the daemon refused: its warning and dashed frame, `reason` under the actions
-  int8_t holdHint = -1;  // an act let go too early: its hold mark inverted
-  const char* holdText = nullptr;  // with holdHint, from tr(): what to do, in the Request leaf's context row
+  int8_t armed = -1;               // an act whose hold reached its time: drawn black
+  int8_t refused = -1;             // an act the daemon refused: `reason` on the notice line (the Now page: its warning)
+  int8_t holdHint = -1;            // an act let go too early: `holdText` on the notice line (a sheet row: its mark)
+  const char* holdText = nullptr;  // with holdHint, from tr(): what to do
   char reason[48] = {};
 
   // The Now leaf.
@@ -258,15 +268,14 @@ uint32_t focusActHoldMs(const FocusView& v, int act);
 
 // ---- The layout: every zone and everything you can tap. From Tokens only.
 
-constexpr int FOCUS_TABS = 3;
-constexpr int FOCUS_TAB_CELLS = 3;  // Request, Now, Trail: always three cells, an absent tab left empty
-constexpr int FOCUS_TIMER_W = 88;   // the hourglass and "300s"
-constexpr int FOCUS_PILL_W = 64;    // "1/3"
-constexpr int FOCUS_ROW_H = 72;     // an option
-constexpr int FOCUS_TITLE_H = 44;
-constexpr int FOCUS_NOTE_H = 30;
-constexpr int FOCUS_CONTEXT_H = 30;
-constexpr int FOCUS_FOOT_H = 24;   // the eye and the open mark at the box's foot
+constexpr int FOCUS_PAGES = 3;           // Request, Now, Trail: a dot each in the head
+constexpr int FOCUS_TAG_W = 72;          // the title row's "1/3": the waiting requests, a tap for the next
+constexpr int FOCUS_QTAG_W = 104;        // a form's question tag: the question mark and "2/3"
+constexpr int FOCUS_OPTION_H = 56;       // an option row in the content block
+constexpr int FOCUS_QUESTION_LINES = 5;  // Read lines a question takes at most
+constexpr int FOCUS_RULE_LINES = 2;      // Fine lines a standing rule takes at most in the sheet
+constexpr int FOCUS_SHEET_ROWS = 4;      // Always allow, Answer on the PC, Read it all, Dismiss
+// The Now leaf's first-pass parts, under the new head until R6.
 constexpr int FOCUS_STATE_H = 72;  // the Now leaf's state row
 constexpr int FOCUS_META_H = 44;
 constexpr int FOCUS_RIBBON_H = 56;
@@ -276,41 +285,50 @@ constexpr int FOCUS_CARD_H = 144;   // the message card: three lines of Body
 constexpr int FOCUS_INERT_H = 56;   // the message card without its text (privacy meta)
 constexpr int FOCUS_REPLY_H = 56;   // a suggested reply
 constexpr int FOCUS_ASK_LINES = 2;  // the agent's question, Body
-constexpr int FOCUS_REASON_H = 30;
-constexpr int FOCUS_PC_H = 56;  // the PC card: the monitor and "Answer on PC"
-constexpr int FOCUS_FAILED_H =
-    88;  // the failed card: the cross and two lines of the error  // a refusal's cross and reason, over the bar
+constexpr int FOCUS_REASON_H = 30;  // a refusal's cross and reason, over the bar
+constexpr int FOCUS_PC_H = 56;      // the PC card: the monitor and "Answer on PC"
+constexpr int FOCUS_FAILED_H = 88;  // the failed card: the cross and two lines of the error
 constexpr int FOCUS_SUMMARY_LINES = 2;
 constexpr int FOCUS_CELL = 56;  // a Trail cell
 constexpr int FOCUS_TRAIL_COLS = 8;
 constexpr int FOCUS_TRAIL_HEAD_H = 44;
 constexpr int FOCUS_TRAIL_FOOT_H = 44;
-constexpr int FOCUS_QUESTION_LINES = 5;  // Body lines a question takes at most
+
+// The head's boxes that a touch or a test needs; drawFocus lays the head out again from them to draw
+// the name and the battery (and the lost band under it).
+struct FocusHead {
+  Box head;
+  Box back;
+  Box timer;  // the countdown; empty on a page without one
+  Box dots;   // the page dots; empty with one page
+};
 
 struct FocusLayout {
-  RailLayout rail;
-  Box mark;   // the agent's mark
-  Box timer;  // the hourglass and the seconds, or the struck PC
-  Box pill;   // the count pill; empty without
-  Box tabRow;
-  uint8_t tabCount = 0;
-  Box tabs[FOCUS_TABS];
-  FocusLeaf tabLeaf[FOCUS_TABS] = {};
-  int8_t activeTab = -1;
-  Box leaf;  // everything under the tabs
+  FocusHead head;
+  uint8_t pageCount = 0;
+  FocusLeaf pageLeaf[FOCUS_PAGES] = {};
+  int8_t page = -1;  // the page shown, in pageLeaf
+  Box leaf;          // everything under the head
 
-  // The Request leaf.
-  Box title;
-  Box qpill;  // Form: the question's "1/3", a tap shows the next
-  Box note;
-  Box question;  // Question and Form: the question's text
-  Box content;   // the box's frame (a tap opens Review)
+  // The Request page's zones (REFINE.md 6.5): the same boxes for every request.
+  Box titleRow;
+  Box note;   // the agent's note, Fine at the glyph indent; empty when there is none
+  Box block;  // the content block: the text, a question and its option rows
+  Box notice;
+  v2::BarLayout bar;  // the left cell, More, the right cell
+  // In them (the kind's glyph and the title take the rest of the title row: focusTitle).
+  Box pill;      // the waiting requests' "1/3" (a tap: the next); empty with one
+  Box qpill;     // Form: the question's tag, a tap shows the next
+  Box question;  // Question and Form: the question's text; the summary's lines
+  Box content;   // the text's zone, what a tap on it opens (Review); empty without text
   Box text;      // its lines
-  Box foot;      // the eye and the open mark
   int lineH = 0;
   int boxLines = 0;
-  Box context;   // the project and the branch; a refused answer's reason in their place
-  Box sendSlot;  // Question and Form: where Send is, drawn off until every question is picked
+  // The sheet, laid out for the rows the request has whether it is open or not (fitFocusRule measures
+  // its Always row); its acts take its rows only while it is open.
+  v2::SheetLayout sheet;
+  int8_t sheetAct[v2::SHEET_ROWS] = {-1, -1, -1, -1, -1};
+  int8_t barAct[v2::BAR_SLOTS] = {-1, -1, -1};
 
   // The Now leaf. Each card is empty when it does not apply or did not fit.
   Box state;
@@ -324,8 +342,8 @@ struct FocusLayout {
   Box cardText;
   int cardLines = 0;
   Box ask;     // the agent's question (its replies are acts)
-  Box bar;     // the action bar
-  Box reason;  // a refused command's cross and reason; the hold words
+  Box nowBar;  // the Now leaf's action bar
+  Box reason;  // a refused command's cross and reason
   Box status;  // the PC card (it waits on the PC) or the failed card (the error text)
 
   // The Trail leaf.
@@ -337,6 +355,10 @@ struct FocusLayout {
 };
 
 void layoutFocus(const Box& area, const FocusView& view, FocusLayout& out);
+// The title row's glyph column and its title, left of the tags.
+void focusTitle(const FocusLayout& layout, Box* glyph, Box* title);
+// The dog-ear at the content block's bottom right, drawn when the text is cut; empty without text.
+Box focusEar(const FocusLayout& layout);
 // The Now leaf's cards in the order they are left out when the leaf is short of room.
 enum class NowCard : uint8_t { Queued, Figures, Question, Job, Message };
 // Trail cell `i` (oldest first, eight to a row) of a layout; empty past the grid.
@@ -359,20 +381,26 @@ const agentglyph::Glyph* laneKindGlyph(uint8_t laneKind);
 void drawFocus(Canvas& canvas, const FocusLayout& layout, const FocusView& view);
 
 // The Always row shows its rule whole or not at all (core STANDING-RULES.md: no ellipsis, scope and
-// breadth shown): up to FOCUS_RULE_LINES lines of Code. Sets view.ruleLocked when the rule needs
-// more, and turns the Always act off. Needs the canvas's metrics; call after layoutFocus().
-constexpr int FOCUS_RULE_LINES = 2;
+// breadth shown): up to FOCUS_RULE_LINES lines of Fine from the glyph indent to the row's right edge.
+// Sets view.ruleLocked when the rule needs more, and turns the Always act off. Needs the canvas's
+// metrics; call after layoutFocus().
 void fitFocusRule(const Canvas& canvas, const FocusLayout& layout, FocusView& view);
-// The box the Always row's rule is drawn in, for row `row`.
+// The box the Always row's rule is drawn in, for sheet row `row`.
 Box focusRuleBox(const Box& row);
 
-// More to read than the content box shows (its foot shows the eye and the open mark).
+// More to read than the content shows (the dog-ear).
 bool focusMore(const FocusLayout& layout, const FocusView& view);
 
-// What a tap at (x, y) does. `index`: the act (Act) or the tab (Tab). An act that is off is None.
-// Leaf: anywhere else on the Now or Trail leaf (the activity looks again: a touch repaints).
-enum class FocusHit : uint8_t { None, Back, Pill, Tab, QuestionPill, Content, Act, Leaf };
+// What a tap at (x, y) does. `index`: the act (Act). An act that is off is None. Dots: the head's page
+// dots (the next page). Leaf: anywhere else on the Now or Trail leaf (the activity looks again: a touch
+// repaints). Close: anywhere but the sheet while it is open (it closes, and nothing else happens).
+enum class FocusHit : uint8_t { None, Back, Pill, Dots, QuestionPill, Content, Act, Leaf, Close };
 FocusHit hitFocus(const FocusLayout& layout, const FocusView& view, int x, int y, int* index = nullptr);
+
+// What a touch would act on, as laid out: the page, the request, the sheet, every target's box and
+// every act's meaning. The activity compares it with what the last paint showed (audit P0-3) and
+// keeps touches off for TOUCH_SETTLE_MS after a paint that changed it (P0-2: a page turn, the sheet).
+uint32_t focusBoardHash(const FocusLayout& layout, const FocusView& view);
 
 // What the repaint gate compares: urgent is the request appearing or clearing, its content arriving,
 // its answers and their picks and its countdown's step, an armed hold, a refusal, the link, and the

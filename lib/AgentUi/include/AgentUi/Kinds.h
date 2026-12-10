@@ -31,10 +31,11 @@ constexpr uint8_t KIND_COUNT = 12;
 // shell call, `command` (may be null) tells git and test runs apart.
 uint8_t toolKind(const char* toolName, const char* command = nullptr);
 
-// A call kind's glyph at 36, 28, 24 or 20 px.
+// A call kind's glyph at 36, 32, 28, 24 or 20 px.
 template <int PX>
 const agentglyph::Glyph& kindGlyph(const uint8_t kind) {
-  static_assert(PX == 36 || PX == 28 || PX == 24 || PX == 20, "call kinds come at 36, 28, 24 and 20 px");
+  static_assert(PX == 36 || PX == 32 || PX == 28 || PX == 24 || PX == 20,
+                "call kinds come at 36, 32, 28, 24 and 20 px");
   using namespace agentglyph;
   if constexpr (PX == 36) {
     switch (kind) {
@@ -89,6 +90,33 @@ const agentglyph::Glyph& kindGlyph(const uint8_t kind) {
         return mcp28;
       default:
         return other28;
+    }
+  } else if constexpr (PX == 32) {
+    switch (kind) {
+      case KIND_READ:
+        return read32;
+      case KIND_EDIT:
+        return edit32;
+      case KIND_SHELL:
+        return run32;
+      case KIND_SEARCH:
+        return search32;
+      case KIND_WEB:
+        return web32;
+      case KIND_AGENT:
+        return agent32;
+      case KIND_ASK:
+        return question32;
+      case KIND_PLAN:
+        return plan32;
+      case KIND_GIT:
+        return git32;
+      case KIND_TEST:
+        return tests32;
+      case KIND_MCP:
+        return mcp32;
+      default:
+        return other32;
     }
   } else if constexpr (PX == 24) {
     switch (kind) {

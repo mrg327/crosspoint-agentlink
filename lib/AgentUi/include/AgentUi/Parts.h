@@ -123,7 +123,7 @@ void drawRow(Canvas& canvas, const RowLayout& layout, const RowView& view);
 Box underline(const Box& glyphBox, int glyphSize);
 
 // ---- Option row: a row in a 2 px frame, ROW1_H or ROW_H high. Picked: a 4 px frame and a check at
-// its right. An option that must be held has the hold mark at its right end.
+// its right. An option that must be held has the hold mark at its right end; held, the row is black.
 struct OptionView {
   const Glyph* glyph = nullptr;  // optional, in the glyph column inside the frame
   const char* text = nullptr;    // Label
@@ -131,6 +131,7 @@ struct OptionView {
   bool picked = false;
   const Glyph* check = nullptr;  // drawn when picked
   const Glyph* hold = nullptr;   // the hold mark, or null for a tap
+  bool held = false;             // black, its words and marks white
 };
 void drawOption(Canvas& canvas, const Box& box, const OptionView& view);
 
@@ -147,9 +148,10 @@ struct CellView {
 };
 void drawCell(Canvas& canvas, const Box& box, const CellView& view);
 
-// ---- Bar: three fixed slots at the bottom of the column, GAP apart: a left cell, More (FIGURE_W
-// wide) in the middle, a right cell. Deny left, Allow right; an act held is always on the right. An
-// absent act leaves its slot empty, so no cell moves.
+// ---- Bar: three fixed slots at the bottom of the column, GAP apart: a left cell, More in the middle,
+// a right cell. The two side cells are equal (Deny and Allow have equal weight) and on the grid; More
+// takes what is left between them, at least BAR_MORE_W. Deny left, Allow right; an act held is always
+// on the right. An absent act leaves its slot empty, so no cell moves.
 constexpr int BAR_SLOTS = 3;
 enum class Slot : uint8_t { Left, More, Right };
 constexpr int BAR_MORE_W = 72;
@@ -181,7 +183,8 @@ int dockHit(const DockLayout& layout, int x, int y);
 
 // ---- Sheet: a panel over the lower part of the column, anchored at its bottom (it covers the bar).
 // A 2 px frame, white, rows of ROW_H (a tall row, SHEET_TALL_H, shows a rule whole), UNIT of paper
-// inside the frame. The chosen row (side keys) has a 4 px frame.
+// inside the frame. The chosen row (side keys) has a 4 px frame; a held row is black with its glyphs
+// and words white. A tall row has its Label on its first line, whatever follows it.
 constexpr int SHEET_ROWS = 5;
 constexpr int SHEET_TALL_H = 104;
 struct SheetLayout {
@@ -191,11 +194,15 @@ struct SheetLayout {
 };
 // `tall[i]`: row i is SHEET_TALL_H high (null: none is).
 void layoutSheet(const Box& area, int count, const bool* tall, SheetLayout& out);
+constexpr int SHEET_MARKS = 2;
 struct SheetRow {
   const Glyph* glyph = nullptr;
-  const char* text = nullptr;   // Label, whole
-  const char* lines[2] = {};    // Fine; the second only in a tall row
-  const Glyph* hold = nullptr;  // the hold mark, or null for a tap
+  const char* text = nullptr;            // Label, whole
+  const char* lines[2] = {};             // Fine; the second only in a tall row
+  const Glyph* hold = nullptr;           // the hold mark, or null for a tap
+  const Glyph* marks[SHEET_MARKS] = {};  // 24 px marks on the first line, left of the hold mark
+  bool held = false;                     // black, its glyphs and words white
+  bool hint = false;                     // let go too early: the hold mark on a black patch
 };
 void drawSheet(Canvas& canvas, const SheetLayout& layout, const SheetRow* rows, int chosen = -1);
 // The row a press at (x, y) hits, -1 outside every row (the frame and its paper hit nothing).

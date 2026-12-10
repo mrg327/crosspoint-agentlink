@@ -29,11 +29,11 @@ constexpr bool reviewIsCode(const ReviewKind k) { return k == ReviewKind::Diff |
 // A span's line kind, in LineSpan::kind once indexed; REVIEW_CONT marks a wrapped continuation.
 enum ReviewLine : uint8_t {
   RL_PATH = 0,      // a diff's first line: CodeBold, cut at the start
-  RL_HUNK = 1,      // "@" or "@ 41": a dashed hairline, the line number (the span) in Tiny
+  RL_HUNK = 1,      // "@" or "@ 41": a dashed hairline, the line number (the span) in Fine
   RL_CONTEXT = 2,   // " ": Code
   RL_ADDED = 3,     // "+": a solid bar in the gutter, CodeBold
   RL_REMOVED = 4,   // "-": a hollow bar, Code (not struck: P1-17)
-  RL_LEFT_OUT = 5,  // "~ 9": a dotted hairline, the count (the span) in Tiny
+  RL_LEFT_OUT = 5,  // "~ 9": a dotted hairline, the count (the span) in Fine
   RL_PROSE = 6,     // Body
   RL_CODE = 7,      // a command: Code
 };

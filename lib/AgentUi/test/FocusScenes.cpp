@@ -138,6 +138,40 @@ void approvalActs(FocusScene& sc, const Attention& a, const bool review) {
   if (review) addAct(v, FocusAct::Review);
 }
 
+// The words and More, as rebuild() gives them: the sheet's rows say what they do in whole words, and
+// More comes last when the sheet has a row.
+void sheet(agentui::FocusView& v) {
+  bool deny = false;
+  bool rows = false;
+  for (int i = 0; i < v.actCount; ++i) deny = deny || v.acts[i].act == FocusAct::Deny;
+  for (int i = 0; i < v.actCount; ++i) {
+    agentui::FocusActView& a = v.acts[i];
+    switch (a.act) {
+      case FocusAct::Always:
+        put(a.label, "Always allow");
+        rows = true;
+        break;
+      case FocusAct::OnPc:
+        put(a.label, "Answer on the PC");
+        rows = true;
+        break;
+      case FocusAct::Review:
+        put(a.label, "Read it all");
+        rows = true;
+        break;
+      case FocusAct::Dismiss:
+        put(a.label, "Dismiss");
+        rows = rows || deny;
+        break;
+      default:
+        break;
+    }
+  }
+  if (rows) addAct(v, FocusAct::More);
+  v.ruleLong = "Too long: answer on the PC";
+  v.holdText = "Hold to confirm";
+}
+
 void question(Attention& a, const uint8_t q, const char* header, const char* text,
               std::initializer_list<const char*> opts) {
   agentlink::Question& qu = a.questions[q];
@@ -249,7 +283,7 @@ std::vector<std::string> focusSceneNames() {
           "focus-now-error",       "focus-now-meta",     "focus-now-refused",     "focus-trail-small",
           "focus-trail-full",      "focus-trail-empty",  "focus-rule-wide",       "focus-rule-locked",
           "focus-now-onpc",        "focus-now-failed",   "focus-handed",          "focus-form-summary",
-          "focus-trail-picked"};
+          "focus-trail-picked",    "focus-sheet",        "focus-sheet-locked"};
 }
 
 std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
@@ -269,7 +303,7 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
       sc->view.refused = 0;
       put(sc->view.reason, "hold too short");
     }
-  } else if (name == "focus-rule-wide" || name == "focus-rule-locked") {
+  } else if (name == "focus-rule-wide" || name == "focus-rule-locked" || name == "focus-sheet-locked") {
     // A project rule that matches anything, over two lines; one too long for the row.
     Attention& a = command(m, true);
     a.ruleScope = AL_RULE_SCOPE_PROJECT;
@@ -297,7 +331,7 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     fetched(*sc->detail, a.rid, AL_REVIEW_KIND_PLAN, REVIEW_PLAN);
     build(*sc, 5);
     approvalActs(*sc, a, true);
-  } else if (name == "focus-request-command") {
+  } else if (name == "focus-request-command" || name == "focus-sheet") {
     const Attention& a = command(m, true);
     build(*sc, 3);
     approvalActs(*sc, a, true);
@@ -519,6 +553,8 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
   } else {
     return nullptr;
   }
+  if (sc->view.leaf == FocusLeaf::Request && sc->view.hasRequest) sheet(sc->view);
+  if (name == "focus-sheet" || name == "focus-sheet-locked") sc->view.sheet = true;
   return sc;
 }
 

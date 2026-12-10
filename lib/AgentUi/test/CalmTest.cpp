@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "DeckScenes.h"
+#include "FocusScenes.h"
 #include "HomeScenes.h"
 #include "RecordCanvas.h"
 #include "Scenes.h"
@@ -95,6 +96,29 @@ void gaugesZones(const std::string& scene, CalmZones& out) {
   out.zones = {l.head.head, l.gauges[0].gauge, l.tags[0], l.gauges[1].gauge, l.tags[1], l.rule};
 }
 
+// Focus's Request page: the head, the title row, the note, the content block, the notice line, the
+// bar. The request's text, question and summary are content. With the sheet open, everything above it
+// is the page under it, so the sheet's budget counts the sheet's own marks.
+void focusZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeFocusScene(scene);
+  RecordCanvas canvas;
+  agentui::FocusLayout l;
+  scenes::drawFocusScene(*sc, canvas, &l);
+  out.heads.push_back(l.head.head);
+  if (sc->view.sheet && l.sheet.count > 0) {
+    out.content.push_back(Box{l.head.head.x, l.head.head.y, l.head.head.w, l.sheet.sheet.y - l.head.head.y});
+  } else {
+    // The request's own words: its text, its question, a form's answers so far.
+    for (const Box& b : {l.content, l.question, l.summary}) {
+      if (!b.empty()) out.content.push_back(b);
+    }
+  }
+  out.zones = {l.head.head, l.titleRow, l.note, l.block, l.notice, l.bar.bar};
+}
+
+constexpr int FOCUS_BUDGET = 14;
+constexpr int SHEET_BUDGET = 12;
+
 constexpr int DECK_BUDGET = 12;
 constexpr int DECK_PER_ROW = 3;
 constexpr int GAUGES_BUDGET = 10;
@@ -138,6 +162,23 @@ const Converted CONVERTED[] = {
     {"gauges", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
     {"gauges-unknown", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
     {"gauges-lost", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
+    {"focus-request-diff", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-request-plan", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-request-command", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-request-norule", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-request-loading", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-options", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-question", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-form", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-form-summary", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-rule-wide", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-rule-locked", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-refused", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-notice", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-handed", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-lost", "focus", FOCUS_BUDGET, false, focusZones},
+    {"focus-sheet", "focus", SHEET_BUDGET, false, focusZones},
+    {"focus-sheet-locked", "focus", SHEET_BUDGET, false, focusZones},
 };
 
 const Converted* convertedOf(const std::string& name) {

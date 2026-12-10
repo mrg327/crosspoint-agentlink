@@ -147,6 +147,10 @@ void AgentDetailActivity::rebuild() {
     if (a->offers(AL_ACTION_FOCUS)) add(Kind::Focus, tr(STR_AGENTS_OPEN_ON_PC), 0);
     // Review sends nothing: it opens the request's body or whole text.
     if (reviewable()) add(Kind::Review, tr(STR_AGENTS_REVIEW), 0);
+    // More opens the sheet, last, when the sheet has a row.
+    bool rows = false;
+    for (int i = 0; i < buttonCount; ++i) rows = rows || onSheet(buttons[i]);
+    if (rows) add(Kind::More, "", 0);
   } else {
     if (!a) rid = 0;
     lm = s ? s->lm : 0;
@@ -161,7 +165,7 @@ void AgentDetailActivity::rebuild() {
 
   // The view: the shell, the leaves and the board as acts, at the same indexes.
   agentui::FocusView& v = view;
-  v.tabs = !requestOnly;
+  v.paged = !requestOnly;
   v.lost = agentscreens::linkLost();
   v.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
   v.pcWord = tr(STR_AGENTS_ANSWER_ON_PC);
@@ -195,8 +199,16 @@ void AgentDetailActivity::rebuild() {
   v.trail = trail;
   v.earlier = tr(STR_AGENTS_EARLIER);
   if (!v.name[0] && a) agentlink::copyText(v.name, sizeof(v.name), a->title, strlen(a->title));
+  // The sheet: open only over a request shown with the link up. focusRequestFrom closes it when the
+  // request or its rule changed under it, and any hold on it drops.
+  if (!requestShown || v.lost) closeSheet();
+  v.sheet = sheetOpen;
   if (a) {
     agentui::focusRequestFrom(*a, s, &d, link->privacy(), millis(), link->unixNow(), v, reviewGone);
+    if (sheetOpen && !v.sheet) {
+      closeSheet();
+      dropHold();
+    }
   } else {
     v.hasRequest = false;
     v.rid = 0;
@@ -290,10 +302,13 @@ void AgentDetailActivity::rebuild() {
       case Kind::Review:
         out.act = FocusAct::Review;
         break;
+      case Kind::More:
+        out.act = FocusAct::More;
+        break;
       case Kind::Now:
         break;  // the Now leaf's own acts
     }
-    if (b.kind == Kind::Option || b.kind == Kind::Toggle) {
+    if (b.kind == Kind::Option || b.kind == Kind::Toggle || onSheet(b)) {
       agentlink::copyText(out.label, sizeof(out.label), b.label, strlen(b.label));
     }
   }
@@ -307,6 +322,24 @@ void AgentDetailActivity::rebuild() {
   v.refused = refused ? static_cast<int8_t>(feedbackAct) : -1;
   agentlink::copyText(v.reason, sizeof(v.reason), refused ? feedbackMsg : "", refused ? strlen(feedbackMsg) : 0);
   v.holdText = v.holdHint >= 0 ? tr(STR_AGENTS_HOLD_HINT) : nullptr;
+  v.ruleLong = tr(STR_AGENTS_RULE_TOO_LONG);
+  v.sheet = sheetOpen;
+  v.sheetRow = sheetOpen ? sheetRow : -1;
+}
+
+// The acts the sheet holds: Always, Answer on the PC, Read it all, and Dismiss beside Deny.
+bool AgentDetailActivity::onSheet(const Button& button) const {
+  if (button.kind == Kind::Always || button.kind == Kind::Focus || button.kind == Kind::Review) return true;
+  if (button.kind != Kind::Dismiss) return false;
+  for (int i = 0; i < buttonCount; ++i) {
+    if (buttons[i].kind == Kind::Deny) return true;
+  }
+  return false;
+}
+
+void AgentDetailActivity::closeSheet() {
+  sheetOpen = false;
+  sheetRow = -1;
 }
 
 // Lays out the view and indexes its content box with the panel's metrics.
@@ -322,26 +355,26 @@ void AgentDetailActivity::layout() {
       if (buttons[i].kind == Kind::Always) buttons[i].off = true;
     }
   }
+  // The side keys' frame on the sheet is the button Confirm acts on.
+  if (view.sheet && sheetRow >= 0 && sheetRow < geo.sheet.count && geo.sheetAct[sheetRow] >= 0) {
+    selected = geo.sheetAct[sheetRow];
+  } else if (selected < buttonCount && geo.acts[selected].empty() && buttons[selected].kind != Kind::Toggle) {
+    // The sheet closed over the button Confirm was on: the first one shown instead.
+    for (int i = 0; i < buttonCount; ++i) {
+      if (!geo.acts[i].empty()) {
+        selected = i;
+        break;
+      }
+    }
+  }
   // What a touch would act on, as laid out now.
   agentlink::Fnv h;
-  const auto box = [&h](const agentui::Box& b) {
-    h.add(static_cast<uint32_t>(b.x) | static_cast<uint32_t>(b.y) << 16);
-    h.add(static_cast<uint32_t>(b.w) | static_cast<uint32_t>(b.h) << 16);
-  };
-  h.byte(static_cast<uint8_t>(view.leaf));
-  h.byte(view.lost ? 1 : 0);
-  h.add(view.rid);
+  // The layout's own (the sheet open or not among it), then what each button sends.
+  h.add(agentui::focusBoardHash(geo, view));
   h.add(sid);
-  h.byte(geo.tabCount);
-  for (int i = 0; i < geo.tabCount; ++i) box(geo.tabs[i]);
-  box(geo.pill);
-  box(geo.qpill);
-  box(geo.content);
-  h.byte(view.qIndex);
   h.add(static_cast<uint32_t>(buttonCount));
   for (int i = 0; i < buttonCount; ++i) {
     const Button& b = buttons[i];
-    box(geo.acts[i]);
     h.byte(static_cast<uint8_t>(b.kind));
     h.byte(b.a);
     h.byte(b.b);
@@ -475,7 +508,17 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       return true;
     }
   }
+  if (button.kind == Kind::More) {
+    // The sheet, in one fast refresh; its rows take no press until it is on the panel and settled
+    // (the board changed: the touch guard).
+    sheetOpen = true;
+    sheetRow = -1;
+    feedback = nullptr;
+    feedbackMsg[0] = '\0';
+    return false;
+  }
   if (button.kind == Kind::Review) {
+    closeSheet();
     openReview();
     return true;
   }
@@ -489,6 +532,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     return false;
   }
   shortPress = false;
+  if (onSheet(button)) closeSheet();  // its row acted: the result shows on the page
   uint32_t id = 0;
   switch (button.kind) {
     case Kind::Approve:
@@ -527,6 +571,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
       handedCmd = id;
       break;
     case Kind::Review:
+    case Kind::More:
       break;  // opened above
     case Kind::Now:
       switch (now.cmd) {
@@ -561,7 +606,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
   pendingCmd = id;
   sentNow = button.kind == Kind::Now && id ? now.cmd : agentui::FocusCmd::None;
   // An answer to the request: once accepted its clear closes the screen. Not the agent's own commands.
-  pendingAnswers = button.kind != Kind::Focus && button.kind != Kind::Now;
+  pendingAnswers = button.kind != Kind::Focus && button.kind != Kind::Now && button.kind != Kind::More;
   // An answer sent from the reader: Blot is happy on the next paint that shows him (FUN.md).
   const bool answered = button.kind == Kind::Approve || button.kind == Kind::Always || button.kind == Kind::Deny ||
                         button.kind == Kind::Option || button.kind == Kind::Send;
@@ -587,6 +632,7 @@ bool AgentDetailActivity::switchRequest(const int step) {
   if (at >= 0 && next == at) return false;
   const Attention& a = m.attention(next);
   dropHold();
+  closeSheet();
   keepPicks();
   rid = a.rid;
   sid = a.sid;
@@ -629,6 +675,7 @@ bool AgentDetailActivity::switchAgent(const int step) {
   const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
   if (next == at) return false;
   dropHold();
+  closeSheet();
   sid = m.session(order[next]).sid;
   const Attention* a = m.attentionForSession(sid);
   rid = a ? a->rid : 0;
@@ -661,6 +708,7 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
     return;
   }
   dropHold();
+  closeSheet();
   trailSel = -1;
   leaf = to;
   selected = 0;
@@ -676,11 +724,31 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
 }
 
 void AgentDetailActivity::turnLeaf(const int step) {
-  // The tabs shown, in their order: step from the one shown, wrapping.
-  const int n = geo.tabCount;
-  if (n < 2 || geo.activeTab < 0) return;
-  const int next = ((geo.activeTab + step) % n + n) % n;
-  showLeaf(geo.tabLeaf[next]);
+  // The pages shown, in their order: step from the one shown, wrapping.
+  const int n = geo.pageCount;
+  if (n < 2 || geo.page < 0) return;
+  const int next = ((geo.page + step) % n + n) % n;
+  showLeaf(geo.pageLeaf[next]);
+}
+
+// The side keys move the sheet's frame over its rows that act, wrapping.
+bool AgentDetailActivity::moveSheetRow(const int step) {
+  const int n = geo.sheet.count;
+  if (!sheetOpen || n == 0) return false;
+  int to = sheetRow < 0 ? (step > 0 ? -1 : 0) : sheetRow;
+  for (int k = 0; k < n; ++k) {
+    to = ((to + step) % n + n) % n;
+    const int i = geo.sheetAct[to];
+    if (i >= 0 && i < buttonCount && !buttons[i].off) break;
+  }
+  sheetRow = static_cast<int8_t>(to);
+  {
+    RenderLock lock(*this);
+    rebuild();
+    layout();
+  }
+  repaint();
+  return true;
 }
 
 bool AgentDetailActivity::askGraph(const bool opening) {
@@ -941,7 +1009,14 @@ void AgentDetailActivity::loop() {
   // Never during a hold: its armed mark must not wait behind a repaint.
   if (!foldUntil && !graphWaitUntil && !hold.active() && gate.due(wantUrgent, wantAll, millis())) repaint();
 
-  if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.rail.back))) {
+  if (!hold.active() && agentscreens::wentBack(mappedInput, fromUi(geo.head.back))) {
+    // The sheet open: Back closes it and does nothing else.
+    if (sheetOpen) {
+      closeSheet();
+      refresh();
+      repaint();
+      return;
+    }
     // In a form, back goes to the question before, the picks kept (the user test's back gesture
     // closed the request and lost them).
     if (prevQuestion()) return;
@@ -952,7 +1027,9 @@ void AgentDetailActivity::loop() {
 
   if (handleTouch()) return;
 
-  const Button* button = selected < buttonCount && !view.lost ? &buttons[selected] : nullptr;
+  // A key acts only on what is drawn: never on a sheet row while the sheet is closed.
+  const Button* button =
+      selected < buttonCount && !view.lost && !geo.acts[selected].empty() ? &buttons[selected] : nullptr;
   const AgentHold::Event key = hold.pollKey(mappedInput, button ? selected : -1, button ? button->holdMs : 0, millis());
   if (key == AgentHold::Event::Down) {
     feedback = nullptr;  // a new press ends a refusal's showing
@@ -974,6 +1051,7 @@ void AgentDetailActivity::loop() {
     const Button was = button ? *button : Button{};
     if (button && activate(*button, hold.heldMs())) return;
     feedbackAct = acted;
+    if (was.kind == Kind::More && sheetOpen) sheetRow = 0;  // by key: the frame on its first row
     refresh();
     // A pick in a form moves on to the next question, as by touch.
     if (button && advanceAfterPick(was)) return;
@@ -982,9 +1060,15 @@ void AgentDetailActivity::loop() {
   }
   if (hold.active()) return;  // no navigation mid-hold
 
-  // Side keys: the previous / next leaf.
+  // Side keys: the previous / next leaf; on the sheet, its rows.
   const bool next = mappedInput.wasReleased(MappedInputManager::Button::Down);
   const bool prev = mappedInput.wasReleased(MappedInputManager::Button::Up);
+  if (sheetOpen) {
+    const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
+    const bool left = mappedInput.wasReleased(MappedInputManager::Button::Left);
+    if (next || prev || right || left) moveSheetRow(next || right ? 1 : -1);
+    return;
+  }
   if (next || prev) {
     // Without touch the "1/3" pill cannot be tapped: on the Request leaf with several waiting the side
     // keys move between the requests instead (as before Focus).
@@ -1058,10 +1142,19 @@ int AgentDetailActivity::buttonAt(const int x, const int y) const {
 bool AgentDetailActivity::handleTouch() {
   if (!mappedInput.hasTouch() || hold.byConfirm()) return false;
   if (!hold.active()) {
-    // A sideways swipe turns the leaf. Up or down from the rail or the tabs changes the agent; from a
+    // A sideways swipe turns the page. Up or down from the head changes the agent; from a
     // request's text it opens Review, to read more (audit P1-12), and elsewhere it does nothing.
     int sx = 0, sy = 0;
     const auto swipe = mappedInput.wasSwipe(&sx, &sy);
+    if (sheetOpen && swipe != MappedInputManager::SwipeDir::None) {
+      // The sheet open: a swipe down closes it and does nothing else; any other does nothing.
+      if (swipe == MappedInputManager::SwipeDir::Down) {
+        closeSheet();
+        refresh();
+        repaint();
+      }
+      return true;
+    }
     if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right) {
       // In a form a sideways swipe moves between its questions and the summary, never off the request.
       if (leaf == FocusLeaf::Request && rid && view.qCount > 1) {
@@ -1078,7 +1171,7 @@ bool AgentDetailActivity::handleTouch() {
     }
     if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
       if (view.lost) return true;
-      if (geo.rail.rail.contains(sx, sy) || geo.tabRow.contains(sx, sy)) {
+      if (geo.head.head.contains(sx, sy)) {
         switchAgent(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
       } else if (leaf == FocusLeaf::Request && geo.content.contains(sx, sy)) {
         openReview();
@@ -1098,8 +1191,14 @@ bool AgentDetailActivity::handleTouch() {
     if (mappedInput.wasScreenTapped(tx, ty)) {
       int index = -1;
       switch (agentui::hitFocus(geo, view, tx, ty, &index)) {
-        case FocusHit::Tab:
-          if (index >= 0 && index < geo.tabCount) showLeaf(geo.tabLeaf[index]);
+        case FocusHit::Dots:
+          turnLeaf(1);
+          return true;
+        case FocusHit::Close:
+          // A tap off the sheet closes it and does nothing else.
+          closeSheet();
+          refresh();
+          repaint();
           return true;
         case FocusHit::Pill:
           switchRequest(1);
@@ -1171,7 +1270,7 @@ void AgentDetailActivity::render(RenderLock&&) {
   agentui::drawFocus(canvas, geo, view);
   // Black tabs at the side keys while they turn leaves, unless they would cover an answer (the user
   // test saw them over the first option).
-  bool sideClear = geo.tabCount > 1 && !view.lost && !view.handed;
+  bool sideClear = geo.pageCount > 1 && !view.lost && !view.handed && !view.sheet;
   const agentscreens::Box area = agentscreens::screenArea(renderer);
   const agentui::Box left{area.x, area.y + area.h * 380 / 800, 10, 64};
   const agentui::Box right{area.x + area.w - 10, left.y, 10, 64};

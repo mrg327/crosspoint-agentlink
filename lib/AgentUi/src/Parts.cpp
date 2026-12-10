@@ -197,23 +197,26 @@ void drawRow(Canvas& canvas, const RowLayout& layout, const RowView& view) {
 // ---- Option row
 
 void drawOption(Canvas& canvas, const Box& box, const OptionView& view) {
-  canvas.roundFrame(box, RADIUS, view.picked ? W_HEAVY : W_LINE);
+  const bool ink = !view.held;
+  if (view.held) {
+    canvas.roundFill(box, RADIUS);
+  } else {
+    canvas.roundFrame(box, RADIUS, view.picked ? W_HEAVY : W_LINE);
+  }
   int right = box.right() - GAP_ZONE;
-  if (view.picked) right = markRight(canvas, box, view.check, right);
-  right = markRight(canvas, box, view.hold, right);
+  if (view.picked) right = markRight(canvas, box, view.check, right, ink);
+  right = markRight(canvas, box, view.hold, right, ink);
   const int top = box.h > ROW_H ? ROW_H : box.h;
-  if (view.glyph) glyphCentred(canvas, *view.glyph, Box{box.x + UNIT, box.y, GLYPH_COL, top});
+  if (view.glyph) glyphCentred(canvas, *view.glyph, Box{box.x + UNIT, box.y, GLYPH_COL, top}, ink);
   const int x = box.x + (view.glyph ? INDENT_GLYPH : GAP_ZONE);
   const int w = right - x;
   if (view.line && box.h >= ROW_H) {
-    textLeft(canvas, Font::Label, Box{x, box.y + UNIT, w, PITCH_LABEL}, view.text);
-    textLeft(canvas, Font::Fine, Box{x, box.y + UNIT + PITCH_LABEL, w, PITCH_FINE}, view.line);
+    textLeft(canvas, Font::Label, Box{x, box.y + UNIT, w, PITCH_LABEL}, view.text, ink);
+    textLeft(canvas, Font::Fine, Box{x, box.y + UNIT + PITCH_LABEL, w, PITCH_FINE}, view.line, ink);
   } else {
-    textLeft(canvas, Font::Label, Box{x, box.y, w, box.h}, view.text);
+    textLeft(canvas, Font::Label, Box{x, box.y, w, box.h}, view.text, ink);
   }
 }
-
-// ---- Cell
 
 void drawCell(Canvas& canvas, const Box& box, const CellView& view) {
   const bool ink = !view.held;
@@ -258,9 +261,9 @@ void layoutBar(const Box& area, BarLayout& out) {
   const int y = out.bar.y;
   out.slots[static_cast<int>(Slot::Left)] = Box{col.x, y, side, CELL_H};
   const int moreX = col.x + side + GAP;
-  out.slots[static_cast<int>(Slot::More)] = Box{moreX, y, BAR_MORE_W, CELL_H};
-  const int rightX = moreX + BAR_MORE_W + GAP;
-  out.slots[static_cast<int>(Slot::Right)] = Box{rightX, y, col.right() - rightX, CELL_H};
+  const int rightX = col.right() - side;
+  out.slots[static_cast<int>(Slot::More)] = Box{moreX, y, rightX - GAP - moreX, CELL_H};
+  out.slots[static_cast<int>(Slot::Right)] = Box{rightX, y, side, CELL_H};
 }
 
 void drawBar(Canvas& canvas, const BarLayout& layout, const BarView& view) {
@@ -330,19 +333,39 @@ void drawSheet(Canvas& canvas, const SheetLayout& layout, const SheetRow* rows, 
   for (int i = 0; i < layout.count; ++i) {
     const Box& r = layout.rows[i];
     const SheetRow& row = rows[i];
-    if (i == chosen) canvas.roundFrame(r, RADIUS, W_HEAVY);
-    const int right = markRight(canvas, r, row.hold, r.right() - GAP_ZONE);
-    if (row.glyph) glyphCentred(canvas, *row.glyph, Box{r.x, r.y, GLYPH_COL, ROW_H});
+    const bool ink = !row.held;
+    if (row.held) canvas.roundFill(r, RADIUS);
+    if (i == chosen) canvas.roundFrame(r, RADIUS, W_HEAVY, ink);
+    const bool tall = r.h >= SHEET_TALL_H;
+    // The first line: ROW_H in a short row, the Label's line in a tall one.
+    const Box first = tall ? Box{r.x, r.y + UNIT, r.w, PITCH_LABEL} : Box{r.x, r.y, r.w, ROW_H};
+    int right = r.right() - GAP_ZONE;
+    if (row.hold) {
+      const Box mark{right - row.hold->size, first.y + (first.h - row.hold->size) / 2, row.hold->size, row.hold->size};
+      if (row.hint) canvas.roundFill(mark.inset(-UNIT / 2), RADIUS, ink);
+      canvas.glyph(*row.hold, mark.x, mark.y, row.hint ? !ink : ink);
+      right = mark.x - GAP;
+    }
+    for (int m = SHEET_MARKS - 1; m >= 0; --m) {
+      if (!row.marks[m]) continue;
+      const Glyph& g = *row.marks[m];
+      canvas.glyph(g, right - g.size, first.y + (first.h - g.size) / 2, ink);
+      right -= g.size + GAP;
+    }
+    if (row.glyph) glyphCentred(canvas, *row.glyph, Box{r.x, first.y, GLYPH_COL, first.h}, ink);
     const int x = r.x + INDENT_GLYPH;
     const int w = right - x;
-    if (row.lines[0]) {
-      textLeft(canvas, Font::Label, Box{x, r.y + UNIT, w, PITCH_LABEL}, row.text);
-      textLeft(canvas, Font::Fine, Box{x, r.y + UNIT + PITCH_LABEL, w, PITCH_FINE}, row.lines[0]);
-      if (r.h >= SHEET_TALL_H) {
-        textLeft(canvas, Font::Fine, Box{x, r.y + UNIT + PITCH_LABEL + PITCH_FINE, w, PITCH_FINE}, row.lines[1]);
+    if (tall) {
+      textLeft(canvas, Font::Label, Box{x, first.y, w, first.h}, row.text, ink);
+      const int lw = r.right() - GAP_ZONE - x;
+      for (int k = 0; k < 2; ++k) {
+        textLeft(canvas, Font::Fine, Box{x, first.bottom() + k * PITCH_FINE, lw, PITCH_FINE}, row.lines[k], ink);
       }
+    } else if (row.lines[0]) {
+      textLeft(canvas, Font::Label, Box{x, r.y + UNIT, w, PITCH_LABEL}, row.text, ink);
+      textLeft(canvas, Font::Fine, Box{x, r.y + UNIT + PITCH_LABEL, w, PITCH_FINE}, row.lines[0], ink);
     } else {
-      textLeft(canvas, Font::Label, Box{x, r.y, w, ROW_H}, row.text);
+      textLeft(canvas, Font::Label, Box{x, r.y, w, ROW_H}, row.text, ink);
     }
   }
 }

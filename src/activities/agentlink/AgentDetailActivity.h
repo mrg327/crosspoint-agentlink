@@ -56,7 +56,7 @@ class AgentDetailActivity final : public Activity {
 
  private:
   // Now: one of the Now leaf's acts (`a` its index in the view's acts; agentui::focusCommand).
-  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Review, Now };
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Review, More, Now };
   struct Button {
     Kind kind = Kind::Focus;
     uint8_t a = 0;     // option index, or question index for Toggle; the act for Now
@@ -100,6 +100,9 @@ class AgentDetailActivity final : public Activity {
   // Shows leaf `to` (when there is one), or turns `step` leaves from the current one.
   void showLeaf(agentui::FocusLeaf to);
   void turnLeaf(int step);
+  void closeSheet();
+  bool onSheet(const Button& button) const;
+  bool moveSheetRow(int step);
   // A form: the next question (after a single pick, or the "1/3" pill), wrapping when `wrap`. Returns
   // true when it moved (and repainted).
   bool nextQuestion(bool wrap);
@@ -192,7 +195,9 @@ class AgentDetailActivity final : public Activity {
   static constexpr uint32_t HANDED_MS = 2000;
   uint32_t handedCmd = 0;
   unsigned long handedUntil = 0;
-  int8_t trailSel = -1;  // the Trail's tapped call
+  int8_t trailSel = -1;    // the Trail's tapped call
+  bool sheetOpen = false;  // the Request page's sheet (More) covers its bar
+  int8_t sheetRow = -1;    // the sheet's row framed by the side keys (-1: none)
   // A form: a single pick shows for PICK_ECHO_MS, then the next question (0: none due).
   static constexpr uint32_t PICK_ECHO_MS = 700;
   unsigned long advanceAt = 0;

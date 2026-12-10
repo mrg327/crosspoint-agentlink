@@ -154,7 +154,9 @@ TEST(Parts, BarSlotsAreFixedWhateverActsArePresent) {
   EXPECT_EQ(bar.bar.h, v2::CELL_H);
   EXPECT_EQ(bar.slots[0].x, col.x);
   EXPECT_EQ(bar.slots[2].right(), col.right());
-  EXPECT_EQ(bar.slots[1].w, v2::BAR_MORE_W);
+  EXPECT_GE(bar.slots[1].w, v2::BAR_MORE_W);
+  EXPECT_EQ(bar.slots[0].w, bar.slots[2].w);  // Deny and Allow weigh the same
+  EXPECT_EQ(bar.slots[0].w % v2::UNIT, 0);
   EXPECT_EQ(bar.slots[1].x - bar.slots[0].right(), v2::GAP);
   EXPECT_EQ(bar.slots[2].x - bar.slots[1].right(), v2::GAP);
   std::vector<Box> targets(bar.slots, bar.slots + v2::BAR_SLOTS);

@@ -131,9 +131,9 @@ TEST(FocusNow, CardsNeverOverlapTheBarAndAreLeftOutInOrder) {
       const bool wants[5] = {c.queued, c.figures && !c.working && !c.job, (c.ask && !c.working) || replyRows, c.job,
                              c.message || c.inert};
       const std::vector<Box> boxes = cardBoxes(l, v);
-      int floor = l.bar.y;
+      int floor = l.nowBar.y;
       if (!l.reason.empty()) {
-        EXPECT_LE(l.reason.bottom(), l.bar.y);
+        EXPECT_LE(l.reason.bottom(), l.nowBar.y);
         floor = l.reason.y;
       }
       const int top = (l.summary.empty() ? (l.ribbon.empty() ? l.meta : l.ribbon) : l.summary).bottom();
@@ -162,7 +162,7 @@ TEST(FocusNow, CardsNeverOverlapTheBarAndAreLeftOutInOrder) {
       for (int i = 0; i < v.actCount; ++i) {
         const FocusAct a = v.acts[i].act;
         if (a == FocusAct::Message || a == FocusAct::Unqueue || a == FocusAct::Reply) continue;
-        EXPECT_TRUE(l.bar.encloses(l.acts[i]));
+        EXPECT_TRUE(l.nowBar.encloses(l.acts[i]));
         EXPECT_GE(l.acts[i].w, TOUCH_MIN);
         EXPECT_EQ(l.acts[i].h, BTN_SECOND_H);
         ++inBar;
@@ -185,15 +185,15 @@ TEST(FocusNow, TheMessageCardGoesLast) {
   const FocusView v = nowView(c);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, v, l);
+  // Under the 56 px head the page holds the question and the card; the queue goes first.
   EXPECT_TRUE(l.queued.empty());
-  EXPECT_TRUE(l.figures.empty());
   EXPECT_FALSE(l.card.empty());
   EXPECT_FALSE(l.ask.empty());
-  // A refusal's reason takes a row: the question goes too, the message card stays.
+  // A refusal's reason takes a row: the figures go before the question, the message card stays.
   FocusView r = v;
   r.refused = static_cast<int8_t>(actOf(r, FocusAct::OnPc));
   layoutFocus(scenes::X4PRO_AREA, r, l);
-  EXPECT_TRUE(l.ask.empty());
+  EXPECT_TRUE(l.figures.empty() || !l.ask.empty());
   EXPECT_FALSE(l.card.empty());
 }
 
@@ -420,20 +420,20 @@ TEST(FocusNow, SixtyFourNodesFitTheGrid) {
   EXPECT_TRUE(trailMark(sc->view.nodes[63]).dotted);
 }
 
-// The Trail tab: only when the daemon serves graphs and the session is not a job (the view's flag);
+// The Trail page: only when the daemon serves graphs and the session is not a job (the view's flag);
 // the empty and the waiting Trail draw one mark.
 TEST(FocusNow, TrailTabAndEmptyTrail) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
-  ASSERT_EQ(l.tabCount, 2);
-  EXPECT_EQ(l.tabLeaf[1], FocusLeaf::Trail);
+  ASSERT_EQ(l.pageCount, 2);
+  EXPECT_EQ(l.pageLeaf[1], FocusLeaf::Trail);
   FocusView v = sc->view;
   v.trail = false;
   v.leaf = FocusLeaf::Trail;  // asked for, but not served: Now
   layoutFocus(scenes::X4PRO_AREA, v, l);
-  EXPECT_EQ(l.tabCount, 1);
-  EXPECT_FALSE(l.bar.empty());
+  EXPECT_EQ(l.pageCount, 1);
+  EXPECT_FALSE(l.nowBar.empty());
   EXPECT_TRUE(l.grid.empty());
   auto job = scenes::makeFocusScene("focus-now-job");
   EXPECT_FALSE(job->view.trail);
@@ -586,7 +586,7 @@ TEST(FocusUserTest, AnExpiredRequestShowsThePcCardAndTheStruckHourglass) {
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
   EXPECT_FALSE(l.status.empty());
-  EXPECT_FALSE(l.timer.empty());  // the struck hourglass, where the time left was
+  EXPECT_FALSE(l.head.timer.empty());  // the struck hourglass, where the time left was
   RecordCanvas c;
   drawFocus(c, l, sc->view);
   EXPECT_TRUE(drew(c, "Answer on PC"));

@@ -324,8 +324,8 @@ void drawReviewLine(Canvas& c, const Box& box, const int lineH, const char* sour
       }
       int right = box.right();
       if (n) {
-        const int w = c.textWidth(Font::Tiny, num, n);
-        c.text(Font::Tiny, right - w, y + (lineH - lineHeightOf(Font::Tiny)) / 2, num, n);
+        const int w = c.textWidth(Font::Fine, num, n);
+        c.text(Font::Fine, right - w, y + (lineH - lineHeightOf(Font::Fine)) / 2, num, n);
         right -= w + GAP;
       }
       brokenRule(c, box.x + REVIEW_GUTTER, right, y + lineH / 2, k == RL_LEFT_OUT);
