@@ -17,6 +17,7 @@
 #include "AgentKeysActivity.h"
 #include "AgentMessageActivity.h"
 #include "MappedInputManager.h"
+#include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
 
 using agentlink::Attention;
@@ -561,6 +562,10 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
   sentNow = button.kind == Kind::Now && id ? now.cmd : agentui::FocusCmd::None;
   // An answer to the request: once accepted its clear closes the screen. Not the agent's own commands.
   pendingAnswers = button.kind != Kind::Focus && button.kind != Kind::Now;
+  // An answer sent from the reader: Blot is happy on the next paint that shows him (FUN.md).
+  const bool answered = button.kind == Kind::Approve || button.kind == Kind::Always || button.kind == Kind::Deny ||
+                        button.kind == Kind::Option || button.kind == Kind::Send;
+  if (id && answered) agentday::petThank();
   LOG_INF("ALINK", "cmd %u sent: kind %d sid %u rid %u", static_cast<unsigned>(id), static_cast<int>(button.kind),
           static_cast<unsigned>(sid), static_cast<unsigned>(rid));
   feedback = id ? tr(STR_AGENTS_SENT) : tr(STR_AGENTS_REFUSED);

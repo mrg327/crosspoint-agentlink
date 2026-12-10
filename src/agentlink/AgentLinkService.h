@@ -45,8 +45,8 @@ agentlink::TransportMode mode();
 void describe(char* out, size_t cap);
 // A CMD:ALINK verb that main.cpp does not handle itself, upper-cased and trimmed. DUMP prints the
 // link's model on the serial console: a line for the link, one per session and request, one for
-// usage and one for the graph. DAY prints the day's ledger. False for a verb it does not know (main.cpp then answers
-// ALINK_ERR).
+// usage and one for the graph. DAY prints the day's ledger. AGE <n> sets Blot's age in days. False
+// for a verb it does not know (main.cpp then answers ALINK_ERR).
 bool command(const char* verbAndArgs);
 
 // Folio's settings (docs/agentlink/overhaul/PLAN.md 7.1, 7.11), kept in NVS namespace "alink":

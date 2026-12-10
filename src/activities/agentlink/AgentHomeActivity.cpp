@@ -24,6 +24,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
 #include "components/UITheme.h"
 #include "util/BookProgress.h"
@@ -340,7 +341,15 @@ void AgentHomeActivity::render(RenderLock&&) {
   const uint32_t started = millis();
   renderer.clearScreen();
   GfxCanvas canvas(renderer);
+  // Blot's stage and touches ride this paint, which came for another reason: no hash reads them.
+  shown.pet = agentday::petTouch();
   agentui::drawHome(canvas, layout, shown);
+  // The first paint after a wake used the waking flag, shown or not (an alert or a sad face wins);
+  // thanks is used once he showed it.
+  if (shown.blot) {
+    agentday::petShown(shown.pet.waking,
+                       shown.pet.thanks && agentui::petMood(shown.mood, shown.pet) == agentui::Mood::Happy);
+  }
   if (shown.shelf.count > 0 && shown.shelf.cover) drawCover(canvas);
   agentscreens::present(renderer, "home", started, !opened);
   opened = true;

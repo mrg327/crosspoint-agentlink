@@ -15,6 +15,7 @@
 #include "AgentGaugesActivity.h"
 #include "AgentLegendActivity.h"
 #include "MappedInputManager.h"
+#include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
 
 namespace {
@@ -251,7 +252,11 @@ void AgentsActivity::render(RenderLock&&) {
   const uint32_t started = millis();
   renderer.clearScreen();
   GfxCanvas canvas(renderer);
+  // Blot's stage and thanks ride this paint; the Deck has no waking face. No hash reads them.
+  shown.pet = agentday::petTouch();
+  shown.pet.waking = false;
   agentui::drawDeck(canvas, layout, shown);
+  if (agentui::deckShowsPet(shown)) agentday::petShown(false, shown.pet.thanks);
   // Black tabs at the side keys while they page the spines.
   if (shown.link == agentui::DeckLink::Live && shown.pages > 1) agentscreens::drawSideTabs(renderer);
   agentscreens::present(renderer, "deck", started, !opened);

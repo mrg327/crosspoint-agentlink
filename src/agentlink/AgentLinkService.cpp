@@ -562,6 +562,11 @@ bool command(const char* verbAndArgs) {
     agentday::dump();
     return true;
   }
+  // AGE <n>: Blot's age in days, for the hardware test of his three bodies.
+  if (sscanf(verbAndArgs, "AGE %u%c", &v, &extra) == 1 && v <= UINT16_MAX) {
+    agentday::setPetAge(static_cast<uint16_t>(v));
+    return true;
+  }
   if (strcmp(verbAndArgs, "DUMP") == 0) {
     const agentlink::Link* l = link();
     if (!l) {

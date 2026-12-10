@@ -17,6 +17,7 @@
 #include "AgentCanvas.h"
 #include "AgentKeysActivity.h"
 #include "MappedInputManager.h"
+#include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
 
 using agentlink::Attention;
@@ -435,6 +436,7 @@ void AgentMessageActivity::act(const ReviewHit hit, const uint32_t heldMs) {
   pendingCmd = id;
   sent = button;
   foldUntil = millis() + ANSWER_FOLD_MS;
+  agentday::petThank();  // an answer sent from the reader: Blot is happy on his next paint (FUN.md)
 }
 
 void AgentMessageActivity::loop() {

@@ -56,6 +56,7 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
 #include "agentlink/StallGuard.h"
 #if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
@@ -1005,6 +1006,10 @@ void setup() {
              mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
+#if defined(CROSSPOINT_AGENTLINK)
+    // A wake that lands on Home: Blot's first face there is his waking one (FUN.md), on that paint.
+    if (wakeupReason == HalGPIO::WakeupReason::PowerButton) agentday::petWake();
+#endif
     activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
