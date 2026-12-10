@@ -8,25 +8,35 @@ canvas is `GfxCanvas` (`src/activities/agentlink/AgentCanvas.*`), the PC's is `R
 | Header | What |
 | --- | --- |
 | `Box.h` | a rectangle and its cuts |
-| `Canvas.h` | the eight type roles (with the second pass's names `Read`, `ReadBold`, `Fine`, `FineBold`) and the canvas interface |
-| `Tokens.h` | geometry (PLAN §6.1) and the roles' line heights; the second pass's tokens in `agentui::v2` (REFINE §3.8) |
-| `Glyphs.h` | generated masks: `python3 scripts/gen_agent_glyphs.py` (needs Pillow). The house line of REFINE §4.4: Lucide drawings from `tools/lucide/` in a 2 px line up to 36 px and a 4 px line from 44 px, the five states in ink, and Blot II's parts (three bodies, six faces) |
+| `Canvas.h` | the three type sizes in two weights (`Read`, `ReadBold`, `Label`, `LabelBold`, `Fine`, `FineBold`; REFINE §3.2) and the canvas interface |
+| `Tokens.h` | the grid, the column, the indents, the heights, the line weights, the radius, the glyph and pet sizes, the pitches (REFINE §3.8) and the roles' line heights |
+| `Glyphs.h` | generated masks: `python3 scripts/gen_agent_glyphs.py` (needs Pillow). The house line of REFINE §4.4: Lucide drawings from `tools/lucide/` at 24 and 32 px in a 2 px line and at 48 px in a 4 px line, the five states in ink (also at 16 px for the pips), the hold marks, the passkey digits and Blot II's parts (three bodies, six faces) |
 | `Text.h` | `fitText` (end, middle, start cuts), `wrapText` (prose, code) |
-| `Format.h` | ages, durations, time left, counts, clock times |
-| `Kinds.h` | tool name to call kind; kind, state, mode and agent to glyph; the five states (`State`, `stateGlyph`) for the rebuilt screens |
-| `Kit.h` | rail, battery, card, buttons, bar, chip, pill, page dots, hatch, tabs, pips, ribbon (the first pass) |
-| `Parts.h` | Kit II, the second pass's sixteen parts in `agentui::v2` (REFINE §3.6): head and slim head, lost band, rule, row, option row, cell, bar, dock, sheet, gauge, pips, page dots, notice line, dog-ear, tag, pet |
-| `Legend.h` | the Legend screen |
-| `Colophon.h` | Blot's moods, his stages, faces, marks and touches; the day's ledger; the Colophon (the sleep screen; `docs/agentlink/overhaul/FUN.md`) |
+| `Format.h` | ages, durations, time left and the countdown, counts, the diff's counts, clock times |
+| `Kinds.h` | tool name to call kind; the five states (`State`, `sessionState`); kind, state and mode to glyph |
+| `Parts.h` | Kit II, the sixteen parts (REFINE §3.6): head and slim head, lost band, rule, row, option row, cell, bar, dock, sheet, gauge, pips, page dots, notice line, dog-ear, tag, pet; and the shared helpers `column`, `glyphMid`, `textLeft`, `textRight`, `textLines`, `drawSmallCross` |
+| `Home.h` | Home at a glance (REFINE §6.1) |
+| `Deck.h` | the Deck and Desk mode (§6.2, §6.3) |
+| `Gauges.h` | Gauges (§6.4) |
+| `Focus.h` | Focus: the shell, the Request page and the sheet, the Now page, Details (§6.5 to §6.7) |
+| `Review.h` | Review (§6.8) |
+| `Pulse.h` | the running head on a book page and its rules (§6.9) |
+| `Legend.h` | the Legend (§6.10) |
+| `Colophon.h` | Blot's moods, his stages, faces, marks and touches; the day's ledger; the Colophon (the sleep screen; §6.11, `docs/agentlink/overhaul/FUN.md`) |
 
-## The second pass
+## One system
 
-A screen of the second pass ([REFINE.md](../../docs/agentlink/overhaul/REFINE.md)) uses only
-`Parts.h` and `agentui::v2`'s tokens, and then joins the table of converted scenes in
-`test/CalmTest.cpp` with its budget of marks and its zones: from then on the calm rules of REFINE §2
-are checked on its scenes. `test/PartsTest.cpp` checks the parts' boxes (inside, on the 8 px grid,
-tap targets of 56 px and apart, the bar's fixed slots, the sheet's hit test). The `kit2` scene draws
-every part in its states.
+Every screen uses only `Parts.h` and `Tokens.h` (REFINE §3), and every scene is listed in
+`test/CalmTest.cpp` with its budget of marks and its zones: the calm rules of REFINE §2 are checked
+on every scene, with no exemption (`Calm.EverySceneIsChecked`). `test/PartsTest.cpp` checks the
+parts' boxes (inside, on the 8 px grid, tap targets of 56 px and apart, the bar's fixed slots, the
+sheet's hit test). The `kit2` sheet draws every part in its states; it is a picture of the kit, not a
+screen, so CalmTest does not walk it (`scenes::sheets()`).
+
+The older screens (the keyboard and its quick-reply tiles, pairing, the update screen) draw through
+`GfxRenderer` in `src/activities/agentlink/`, but take the head from `drawHead` (through
+`agentscreens::drawHeader`), and the tokens, the line, the radius and the 24, 32 and 48 px glyphs
+from here.
 
 ## Adding a screen
 
@@ -35,8 +45,8 @@ every part in its states.
    from `Tokens.h` only (layout never measures text), and `draw<Screen>(canvas, layout, view)`.
    Words come in through the view; the activity gets them from `tr()`.
 2. Add it to `test/CMakeLists.txt` (the `agentui` library), a scene to `test/Scenes.cpp` (`all()`
-   and `draw()`), and a `<Screen>Test.cpp`: boxes inside the area, tappable boxes at least
-   `TOUCH_MIN` and apart, every text call inside its zone.
+   and `draw()`), its scenes to `SCREENS` in `test/CalmTest.cpp`, and a `<Screen>Test.cpp`: boxes
+   inside the area, tappable boxes at least `TOUCH_MIN` and apart, every text call inside its zone.
 3. The activity in `src/activities/agentlink/` builds the view, lays it out under the
    `RenderLock`, hit-tests against the layout in `loop()`, and in `render()` draws through a
    `GfxCanvas` and ends with `agentscreens::present(renderer, "<screen>", started)`.

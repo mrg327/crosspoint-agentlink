@@ -4,6 +4,45 @@ The overnight overhaul of the AgentLink screens ([PLAN.md](PLAN.md)). Built and 
 **nothing has run on a panel yet**. Full notes and the long hardware tests H1 to H8:
 [NOTES.md](NOTES.md). Pictures: [preview/](preview/).
 
+## 0. The second pass (exp/folio-2)
+
+The owner found the first pass busy. The second pass ([REFINE.md](REFINE.md)) rebuilt every Folio
+screen on one system: the 8 px grid, three type sizes (Read, Label, Fine), a 2 px line and its 4 px
+double, one 6 px radius, frames only on what you press, the house-line glyphs at 24, 32 and 48 px,
+Blot II, and a calm budget a test checks on every scene. Built and host-tested only: **nothing has
+run on a panel**. The hardware tests are NOTES.md H13 to H21; H21 is the whole walk in twenty minutes.
+
+**Flash.** Branch `exp/folio-2` of the fork (the same commands as §6, with `git switch exp/folio-2`).
+No daemon change: the 0.31 daemon of the user-test fixes is the one to run. Flash 5 563 142 B (84.9%),
+28 756 B under the build before the second pass; static RAM 118 028 B.
+
+**Look first.**
+
+1. Home ([home-request](preview/home-request.png), [pair](preview/pair-home-request.png)): Blot,
+   the lead agent's name and line, one pip an agent, the book, the dock. Wake on Home: he wakes.
+2. A request while reading ([pulse-request](preview/pulse-request.png)): a running head of 32 px with a
+   hairline, not a card. Tap it: Focus's Request page ([focus-request-command](preview/focus-request-command.png)):
+   the content unframed, Deny left, More, Allow right (hold 1 s). Always allow, Answer on PC and Read
+   it all are behind More, on the sheet ([focus-sheet](preview/focus-sheet.png)).
+3. The Deck ([deck-12](preview/deck-12.png)): a lead and rows, no cards; the dock's usage cell opens
+   Gauges ([gauges](preview/gauges.png)).
+4. Focus's Now page ([focus-now-working](preview/focus-now-working.png)) and Details; Review's last page
+   ([review-diff-last](preview/review-diff-last.png)); the Legend ([legend-1](preview/legend-1.png)); the
+   Colophon on sleep.
+5. The keyboard, pairing and the update screen: the same head (back, glyph, name, battery), keys in
+   the 2 px line, no black Send key, tiles with 32 px glyphs, the passkey in 48 px digits.
+
+**Not built, or not met** (REFINE.md §10 has every stream's line):
+
+- Pulse's head adds 0.73% to 0.87% ink to a book page, against the 0.5% the plan asked (R8): the
+  hairline alone is 0.23%. A 1 px rule or no bold name would meet it; that is the owner's choice.
+- Details does not draw "+12 earlier" when the map drops calls, and tells sub-agents' lanes apart
+  only by their stems (R6): the map has no room for a lane label.
+- The older screens (keyboard, tiles, pairing, update) draw through the renderer, not the library:
+  they have no host pictures and CalmTest does not see them; H21 step 6 checks them by eye.
+- `BannerKind`, `bannerHash` and `AgentBanner` keep the first pass's names (R8).
+- Draw times, refresh counts, power and touch are host numbers until H13 to H21 run.
+
 ## 1. What is new
 
 | Screen | What |

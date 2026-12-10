@@ -284,6 +284,10 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | 118 052 (+0) | 5 589 170 (-5 684) |
 | R7 Review, the Legend and the Colophon: Review's head, path line and Focus bar; the Legend as one column of 24 px glyphs and phrases; the Colophon in Read, Label and Fine with Blot asleep; the 28 px masks gone | 118 052 (+0) | 5 580 366 (-8 804) |
 | R8 Pulse as a running head: the slim head of Kit II (32 px, the state glyph, name, title, pips, hairline) in a band of 32; the banner's card, tab, pill, chevron, figures and error text gone | 118 028 (-24) | 5 575 526 (-4 840) |
+| R9 Polish and wrap-up: the keyboard, tiles, pairing and update screens on the head part, the tokens and the 24, 32 and 48 px glyphs; the first Kit, the old tokens, Title and Tiny, the first pass's glyph sizes and `Look` gone; `agentui::v2` lifted | 118 028 (+0) | 5 563 142 (-12 384) |
+
+The second pass ends at 5 563 142 B, 28 756 B under its baseline (5 591 898 B) and 88 756 B under its
+hard limit (5 651 898 B); static RAM is 16 B under the baseline (118 044 B).
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1256,6 +1260,46 @@ RAM 118 028 B. Watch `ALINK head: kind <n> rid <n> sid <n>`, `ALINK pips: <n> ma
 Without a device: `ctest --test-dir build/aui -R 'Pulse|Glow|Calm'` (the first line under the head
 at the smallest margin, a page turn drawing the page and the head in one pass, two strip paints for
 a request, the touch rules, the head's looks, and the calm rules over every `pulse-*` scene).
+
+### H21. The walk
+
+R9 of the second pass ([REFINE.md](REFINE.md)) ends it: every Folio screen is on Kit II, and the older
+screens take its head, its line and radius and its glyph sizes (the keyboard, the quick-reply tiles,
+pairing, the update screen). Nothing of the first pass is left: no first Kit, no Title or Tiny, no 20,
+28, 36, 44 or 52 px glyph, no sixth state glyph. It builds and passes its host tests. Flash 5 563 142 B,
+static RAM 118 028 B. Twenty minutes, in this order; count the refreshes from the `ALINK ui <screen>
+draw=<ms> mode=fast|half` lines (one a paint) and the `ALINK banner strip` lines.
+
+1. **Wake on Home** with the power button. Blot wakes (his waking face; no paint of its own: the wake's
+   paint shows it). 1 `ui home` line.
+2. **A request arrives while reading.** The running head: the solid disc, the name, the title, a
+   hairline; 1 `banner strip` line, the text unmoved.
+3. **Open it, read it, More, close, hold Allow, back to the book.** A tap on the head: 1 `ui focus`.
+   The Request page shows the content with a dog-ear when it goes on. More: the sheet, 1 fast; close
+   it: 1 fast. No press counts for 500 ms after the sheet's paint. Hold Allow (the right cell) 1 s: it
+   turns black for the hold, 1 paint when it ends, then the result. Back: the book, 1 `banner strip`
+   line as the head goes.
+4. **The Deck with five agents.** One lead, four rows, the dock: 1 `ui deck`. **Gauges** from the dock's
+   usage cell: 1 `ui gauges`; back.
+5. **Desk mode** on USB, the Deck pinned, 10 quiet minutes: 0 `ui deck` lines (`deck desk` once on
+   entry), and no paint for the clock.
+6. **Now, Stop, a reply by keyboard.** Focus's Now page: 1 `ui focus`. Hold Stop 1 s while the agent
+   works. Type: the keyboard (1 `ui keys`): its head is the back chevron, the keyboard glyph and the
+   repository in Label, the battery at the right; the keys in a 2 px line with the 6 px radius; Send
+   is a framed key with the 32 px send glyph, not black. The tiles key shows 32 px tiles. Send a reply.
+7. **Details** (the third page dot): the four tag lines and the map, 1 `ui focus`.
+8. **A diff in Review to its last page.** Turn pages with the side keys (1 `ui review` each); the last
+   page's bar is Deny left and Allow right, no press for 500 ms after the turn.
+9. **The Legend** from the dock: 1 `ui legend` a page.
+10. **Sleep.** The Colophon: Blot asleep with "day N", the counts, the week as seven pips.
+
+On every screen: one heavy thing at most (the pet, one 48 px glyph or the answer pair), the 2 px line
+and its 4 px double only, three type sizes, the 6 px radius only, no frame round content, no hatch but
+the lost band and a gauge's tail. Pairing (`ui pair`) and the update screen show the same head with the
+Bluetooth or download glyph, a 48 px glyph above the passkey in 48 px digits or above the gauge.
+
+Without a device: `ctest --test-dir build/aui` (CalmTest walks every scene: `Calm.EverySceneIsChecked`,
+the style, the calm rules and the budgets) and `ctest --test-dir build/al`.
 
 ## 7. If something looks wrong
 

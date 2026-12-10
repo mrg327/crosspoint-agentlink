@@ -5,6 +5,12 @@ Status: plan, written 2026-12-09 for an overnight build on the experimental bran
 hardware. The owner reviews the result on an Xteink X4 Pro with
 [MORNING.md](MORNING.md), which the builders fill in as they go.
 
+**The second pass replaces parts of this plan.** After the owner's first look, the screens were rebuilt
+on one system ([REFINE.md](REFINE.md), branch `exp/folio-2`). REFINE.md §3 replaces §6 (the design
+system) and its §6 replaces the screens of §7 here; its §7 replaces the budgets of §11 where they
+differ. What else the second pass changed is listed under §6 and §7 below. This plan keeps the
+model, the interaction, the architecture, the protocol and the rules for builders.
+
 The first version of AgentLink on the reader is described in [../MVP.md](../MVP.md) and
 [../PLAN.md](../PLAN.md). Folio replaces its screens and adds to its data, and keeps its link, its
 pairing, its keyboard, its firmware update and its drain log as they are.
@@ -173,6 +179,16 @@ Rules that hold everywhere:
 
 ## 6. Design system
 
+> **Replaced by [REFINE.md](REFINE.md) §3.** What the second pass changed: the 8 px grid with a 16 px
+> margin and three indents (64, 112, 160); three type sizes, Read, Label and Fine (Title and Tiny are
+> gone from Folio, and `agentui::Font` has six values); a 2 px line and its 4 px double (6 px and 3 px
+> lines are gone); one radius, 6 px; frames only on cells, option rows and the sheet; hatch only for
+> the lost band and a gauge's tail; Kit II's sixteen parts in `Parts.h` (the first Kit, `Kit.h`, its
+> cards, buttons in five styles, chips, pills, tabs, ribbon and spine, is gone); the house-line glyphs
+> at 24, 32 and 48 px with the states also at 16 (the 20, 28, 36, 44 and 52 px sizes and the sixth
+> state glyph, the question, are gone; a waiting question is the Wait state); the refresh policy of
+> §6.5 is unchanged. The text of §6 below is the first pass's, kept for its reasons.
+
 ### 6.1 Geometry
 
 The screen is 480 x 800 in portrait. The bezel covers a little of each edge, so everything is laid
@@ -329,6 +345,16 @@ bypass is `warn20`. The default mode shows nothing.
   time left when it was painted.
 
 ## 7. Screens
+
+> **Replaced by [REFINE.md](REFINE.md) §6.** What the second pass changed: Home at a glance (Blot, the
+> lead, one pip an agent, the book, a dock); the Deck as a lead and rows with no hero, spines or cards;
+> Gauges with one gauge part; Focus with page dots for its three pages (no tabs), a bar of three cells
+> (Deny or Dismiss left, More, Allow or Send right, held) and the More sheet holding Always allow,
+> Answer on the PC, Read it all, Open on the PC, Notify, Snooze and Run again; Details with four tag
+> lines and the map (no ribbon, chips or meta line); Review with Focus's bar on its last page; Pulse
+> as a running head of 32 px (no card, pill or chevron); the Legend as one column of 24 px glyphs and
+> phrases; the Colophon in the three type sizes with Blot asleep; the keyboard, tiles, pairing and
+> update screens on the head part and the tokens. The mockups below are the first pass's.
 
 The mockups are 58 columns wide, 8 px a column. They are not to scale from top to bottom: the
 notes at the right give the real heights. They show layout and content, not pixels; the pictures

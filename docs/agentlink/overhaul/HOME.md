@@ -141,7 +141,8 @@ Power: no timer, no fetch, no keep-awake, no hold of the pairing window.
 The growth is Home being the first screen built on Kit II: the parts it links (the head, the pips,
 the gauge, the dock, the battery; about 2.8 KB that later streams share) and the house-line glyphs
 at its sizes that nothing linked before (the 48 px states and link glyphs, the 32 px dock, the 24 px
-kinds; about 4 KB). The first pass's sizes they stand beside go in R9.
+kinds; about 4 KB). The first pass's sizes they stood beside are gone since R9, which made Kit II
+the one Kit (`agentui`, no `v2`) and left one glyph set: 16, 24, 32 and 48 px (flash 5 563 142 B).
 
 Heap while Home is open: the activity is under 6 KB (asserted), of which two views and a layout are
 under 4 KB (asserted). The classic Home's cover snapshot buffer (48 KB) is not taken: a paint reads

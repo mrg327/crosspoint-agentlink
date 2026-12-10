@@ -46,7 +46,7 @@ screen and costs a third of what he did:
    check and discs every other screen draws for an agent (§4.4 of REFINE.md). His private marks of
    the first pass (a bang, dots, a cross, a plus, "zZ") are gone.
 
-`v2::drawPet(canvas, box, mood, stage, waking)` draws the three. He always shows the most pressing
+`agentui::drawPet(canvas, box, mood, stage, waking)` draws the three. He always shows the most pressing
 thing (`agentui::moodOf`):
 
 | Mood | When | Face | Mark |
@@ -195,7 +195,7 @@ still counted (it costs nothing and the page is right the day the switch goes ba
 | | |
 | --- | --- |
 | `lib/AgentUi/include/AgentUi/Colophon.h`, `src/Colophon.cpp` | `Mood`, `moodOf`; Blot II's `petStage`, `petBody`, `petFace`, `petMark`, `PetTouch`, `petMood`, `petWaking`; `DayLedger`, `ledgerRoll`, `ledgerNote`, `ledgerScan`, `ledgerStreak`, `ledgerDayCounts`; `ColophonView`, `layoutColophon`, `colophonPet`, `colophonAge`, `drawColophon`, `colophonDue`. Pure, as the rest of AgentUi. |
-| `lib/AgentUi/src/Parts.cpp` | `v2::drawPet`: body, face in white, mark |
+| `lib/AgentUi/src/Parts.cpp` | `agentui::drawPet`: body, face in white, mark |
 | `scripts/gen_agent_glyphs.py` | Blot's three bodies (`pet_body1_96` to `pet_body3_96`), six faces (`pet_asleep48` to `pet_waking48`; it fails if a face has ink outside its mask), `pet28`, `dial28` |
 | `lib/AgentUi/src/Home.cpp`, `Deck.cpp`, `Legend.cpp` | `HomeView::pet` and `DeckView::pet` (last, read by no hash), `deckShowsPet`; the third settings row |
 | `src/agentlink/AgentDay.*` | the ledger on the device: load, count, store, draw, `CMD:ALINK DAY`; Blot's age and the two touches (`petTouch`, `petWake`, `petThank`, `petShown`, `setPetAge`) |
