@@ -11,20 +11,21 @@
 
 class GfxCanvas;
 
-// Folio's Home (docs/agentlink/overhaul/HOME.md): the agents and the book share the first screen.
-// Drawn by lib/AgentUi (Home.h): the agents' card (Blot, the counts by state, usage, the Deck's hero
-// for the agent that matters most), the books' card (the book being read, and the books read before
-// while no agent shows) and a dock (library, files, the plugins or the catalog, transfer, settings).
-// A tap on the hero opens that agent (AgentDetailActivity), elsewhere on the agents' card the Deck
-// (AgentsActivity); on the book, the book; on the empty shelf, the library. The upper side key opens
-// the Deck, the lower one the book. On boards with front keys Left and Right choose a dock mark and
-// Confirm opens it (with none chosen: the waiting request, else the book); Back opens the book.
+// Folio's Home (docs/agentlink/overhaul/HOME.md, REFINE.md 6.1): a glance at the agents and the book.
+// Drawn by lib/AgentUi (Home.h) in zones of fixed size: the head (the link, the Legend, the battery),
+// the agents (Blot with his state mark, the lead agent's name and title, the others as pips), the
+// book being read, three books read before, and an unframed dock (library, files, the plugins or the
+// catalog, transfer, settings). A tap on Blot or the pips opens the Deck (AgentsActivity); on the
+// lead's name and title, Focus on it (AgentDetailActivity) while it waits or works, else the Deck; on
+// the book, the book; on the empty shelf, the library. The upper side key opens the Deck, the lower
+// one the book. On boards with front keys Left and Right choose a dock glyph (the 4 px underline) and
+// Confirm opens it (with none chosen: the lead's request, else the book); Back opens the book.
 //
-// Repaints by itself only for agentui::urgentHash(HomeView) (which requests wait, whether an agent
-// shows at all, the link lost under shown agents), at most every 3 s (agentlink::RepaintGate);
-// everything else rides along with those repaints, a touch or a return from another screen. No
-// timer, no fetch: the hero's calls come from what the link already holds. Paints through the agent
-// screens' one refresh cadence. It does not keep the reader awake and does not hold the pair window.
+// Repaints by itself only for agentui::urgentHash(HomeView) (the link's state, the lead's identity,
+// state, request and title, the pips), at most every 3 s (agentlink::RepaintGate); everything else
+// rides along with those repaints, a touch or a return from another screen. No timer, no fetch.
+// Paints through the agent screens' one refresh cadence. It does not keep the reader awake and does
+// not hold the pair window.
 //
 // The activity is named "Home", like the classic HomeActivity it stands in for while
 // agentlinksvc::homeOn(): the control centre's tap band and the sleep screen's rules key on that name.
@@ -49,7 +50,7 @@ class AgentHomeActivity final : public Activity {
   // Back from a child: what it shows is current; the activity manager repaints.
   void returned();
   void openDeck();
-  void openHero();
+  void openLead();
   void openBook(int index);
   void openDock(int index);
   // Render task: makes the cover's thumbnail when the card has none yet (once per visit).

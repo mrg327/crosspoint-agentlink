@@ -34,14 +34,15 @@ void standInCover(RecordCanvas& c, const agentui::Box& b) {
   }
   c.fill(Box{b.x + 12, b.y + b.h - 34, b.w - 24, 4}, true);
   const char* t = "MOBY-DICK";
-  c.text(agentui::Font::CodeBold, b.x + 12, b.y + 74, t, strlen(t), true);
+  c.text(agentui::Font::FineBold, b.x + 12, b.y + 74, t, strlen(t), true);
 }
 
 }  // namespace
 
 std::vector<std::string> homeSceneNames() {
-  return {"home-request", "home-question", "home-working", "home-done",  "home-failed", "home-quiet", "home-nopc",
-          "home-btoff",   "home-lost",     "home-nobook",  "home-first", "home-plain",  "home-keys",  "home-nousage"};
+  return {"home-request", "home-question", "home-working", "home-done",  "home-failed",
+          "home-quiet",   "home-unpaired", "home-nopc",    "home-btoff", "home-lost",
+          "home-nobook",  "home-first",    "home-plain",   "home-keys",  "home-many"};
 }
 
 std::unique_ptr<HomeScene> makeHomeScene(const std::string& name) {
@@ -52,9 +53,9 @@ std::unique_ptr<HomeScene> makeHomeScene(const std::string& name) {
   static const From from[] = {
       {"home-request", "deck-request"}, {"home-question", "deck-question"}, {"home-working", "deck-working"},
       {"home-done", "deck-done-tall"},  {"home-failed", "deck-error"},      {"home-quiet", "deck-blot"},
-      {"home-nopc", "deck-never"},      {"home-btoff", "deck-never"},       {"home-lost", "deck-request"},
-      {"home-nobook", "deck-working"},  {"home-first", "deck-never"},       {"home-plain", "deck-request"},
-      {"home-keys", "deck-working"},    {"home-nousage", "deck-nousage"},
+      {"home-unpaired", "deck-never"},  {"home-nopc", "deck-never"},        {"home-btoff", "deck-never"},
+      {"home-lost", "deck-request"},    {"home-nobook", "deck-working"},    {"home-first", "deck-never"},
+      {"home-plain", "deck-request"},   {"home-keys", "deck-working"},      {"home-many", "deck-12"},
   };
   const char* deck = nullptr;
   for (const From& f : from) {
@@ -67,6 +68,9 @@ std::unique_ptr<HomeScene> makeHomeScene(const std::string& name) {
   if (!sc->deck) return nullptr;
   sc->in.deck = sc->deck->in;
   sc->in.deck.blot = name != "home-plain";  // the fun ships on
+  sc->in.paired = name == "home-nopc";      // a PC known and not there; the others never paired
+  sc->in.pair = "Pair with a PC";
+  sc->in.radioOffWord = "Bluetooth is off";
   sc->in.noBook = "No open book";
   sc->in.dock[0] = agentui::HomeDock::Library;
   sc->in.dock[1] = agentui::HomeDock::Files;
@@ -74,7 +78,7 @@ std::unique_ptr<HomeScene> makeHomeScene(const std::string& name) {
   sc->in.dock[3] = agentui::HomeDock::Settings;
   sc->in.dockCount = 4;
   if (name == "home-keys") {
-    // A board with front keys, the plugins switched on: five marks, the second chosen.
+    // A board with front keys, the plugins switched on: five glyphs, the second chosen.
     sc->in.dock[2] = agentui::HomeDock::Plugins;
     sc->in.dock[3] = agentui::HomeDock::Transfer;
     sc->in.dock[4] = agentui::HomeDock::Settings;

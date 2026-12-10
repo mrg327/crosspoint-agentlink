@@ -101,6 +101,9 @@ void AgentHomeActivity::build() {
   agentscreens::deckInputs(in.deck);
   in.deck.linked = live;
   in.radioOff = agentlinksvc::radioOff();
+  in.paired = agentlinksvc::knowsPc();
+  in.pair = tr(STR_AGENTS_PAIR_PC);
+  in.radioOffWord = tr(STR_AGENTS_BT_OFF);
   in.shelf = &shelf;
   in.dockCount = dockCount;
   for (int i = 0; i < dockCount; ++i) in.dock[i] = dock[i];
@@ -124,9 +127,10 @@ void AgentHomeActivity::show() {
     agentui::layoutHome(toUi(agentscreens::screenArea(renderer)), shown, layout);
   }
   shownAll = nextAll;
-  LOG_INF("ALINK", "home repaint: urgent %08x link %u hero %u waiting %u", static_cast<unsigned>(nextUrgent),
-          static_cast<unsigned>(next.link), static_cast<unsigned>(next.hasHero ? next.hero.sid : 0),
-          static_cast<unsigned>(next.waitCount));
+  LOG_INF("ALINK", "home repaint: urgent %08x link %u lead %u state %u request %u pips %u",
+          static_cast<unsigned>(nextUrgent), static_cast<unsigned>(next.link),
+          static_cast<unsigned>(next.hasLead ? next.lead.sid : 0), static_cast<unsigned>(next.lead.state),
+          static_cast<unsigned>(next.lead.rid), static_cast<unsigned>(next.pipCount));
   gate.show(nextUrgent, nextAll, millis());
   requestUpdate();
 }
@@ -161,7 +165,7 @@ void AgentHomeActivity::loop() {
     openDeck();
     return;
   }
-  // The side keys: the upper one for the upper card, the lower one for the lower.
+  // The side keys: the upper one for the agents, the lower one for the book.
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
     openDeck();
     return;
@@ -187,8 +191,8 @@ void AgentHomeActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (dockSel >= 0) {
       openDock(dockSel);
-    } else if (layout.heroOpens && shown.heroWaits) {
-      openHero();
+    } else if (layout.leadOpens && shown.lead.state == agentui::State::Wait) {
+      openLead();
     } else {
       openBook(0);
     }
@@ -202,8 +206,8 @@ void AgentHomeActivity::loop() {
     case agentui::HomeHit::Deck:
       openDeck();
       return;
-    case agentui::HomeHit::Hero:
-      openHero();
+    case agentui::HomeHit::Lead:
+      openLead();
       return;
     case agentui::HomeHit::Book:
       openBook(0);
@@ -240,9 +244,9 @@ void AgentHomeActivity::openDeck() {
   startActivityForResult(std::move(agents), [this](const ActivityResult&) { returned(); });
 }
 
-void AgentHomeActivity::openHero() {
-  if (!shown.hasHero || shown.hero.sid == 0) return;
-  auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, shown.hero.sid);
+void AgentHomeActivity::openLead() {
+  if (!shown.hasLead || shown.lead.sid == 0) return;
+  auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, shown.lead.sid);
   if (!detail) {
     LOG_ERR("ALINK", "OOM: detail screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
     return;

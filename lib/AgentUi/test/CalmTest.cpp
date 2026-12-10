@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "HomeScenes.h"
 #include "RecordCanvas.h"
 #include "Scenes.h"
 
@@ -49,9 +50,38 @@ void kit2Zones(CalmZones& out) {
   }
 }
 
+// Home's zones are the same in every scene (HomeTest holds it), so they come from an empty view.
+void homeZones(CalmZones& out) {
+  agentui::HomeView view;
+  agentui::HomeLayout l;
+  agentui::layoutHome(scenes::X4PRO_AREA, view, l);
+  out.heads.push_back(l.head.head);
+  out.content.push_back(l.cover);  // the book's own cover (a stand-in in the scenes)
+  out.covers.push_back(l.cover);
+  out.agents.push_back(Box{l.agents.x, l.agents.y, l.agents.w, l.lead.h});  // the lead; the pips are others
+  out.zones = {l.head.head, l.agents, l.rules[0], l.book, l.rules[1], l.recent, l.dock.dock};
+}
+
+constexpr int HOME_BUDGET = 28;
+
 // The converted scenes. A stream that converts a screen adds its scenes here.
 const Converted CONVERTED[] = {
     {"kit2", "kit2", 67, true, kit2Zones},
+    {"home-request", "home", HOME_BUDGET, false, homeZones},
+    {"home-question", "home", HOME_BUDGET, false, homeZones},
+    {"home-working", "home", HOME_BUDGET, false, homeZones},
+    {"home-done", "home", HOME_BUDGET, false, homeZones},
+    {"home-failed", "home", HOME_BUDGET, false, homeZones},
+    {"home-quiet", "home", HOME_BUDGET, false, homeZones},
+    {"home-unpaired", "home", HOME_BUDGET, false, homeZones},
+    {"home-nopc", "home", HOME_BUDGET, false, homeZones},
+    {"home-btoff", "home", HOME_BUDGET, false, homeZones},
+    {"home-lost", "home", HOME_BUDGET, false, homeZones},
+    {"home-nobook", "home", HOME_BUDGET, false, homeZones},
+    {"home-first", "home", HOME_BUDGET, false, homeZones},
+    {"home-plain", "home", HOME_BUDGET, false, homeZones},
+    {"home-keys", "home", HOME_BUDGET, false, homeZones},
+    {"home-many", "home", HOME_BUDGET, false, homeZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -250,6 +280,10 @@ std::vector<SceneRun>& runs() {
 }
 
 }  // namespace
+
+TEST(Calm, EveryHomeSceneIsConverted) {
+  for (const std::string& name : scenes::homeSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+}
 
 TEST(Calm, ConvertedScenesExist) {
   for (const Converted& c : CONVERTED) {
