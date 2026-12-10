@@ -4,6 +4,7 @@
 #include <AgentUi/Colophon.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Preferences.h>
 #include <TrustedTime.h>
@@ -136,15 +137,16 @@ bool posterDue() {
 void drawPoster(GfxRenderer& renderer) {
   const uint32_t started = millis();
   agentui::ColophonView view;
-  agentui::buildColophon(view, stored.ledger, pageUnix, stored.tzMin, mood, agentui::petStage(petAge));
+  agentui::buildColophon(view, stored.ledger, pageUnix, stored.tzMin, petAge);
+  view.dayWord = tr(STR_AGENTS_DAY);
   const agentscreens::Box a = agentscreens::screenArea(renderer);
   agentui::ColophonLayout layout;
   agentui::layoutColophon(agentui::Box{a.x, a.y, a.w, a.h}, layout);
   GfxCanvas canvas(renderer);
   agentui::drawColophon(canvas, layout, view);
-  LOG_INF("ALINK", "ui colophon draw=%u done %u failed %u run %u mood %u", static_cast<unsigned>(millis() - started),
+  LOG_INF("ALINK", "ui colophon draw=%u done %u failed %u run %u day %u", static_cast<unsigned>(millis() - started),
           static_cast<unsigned>(view.done), static_cast<unsigned>(view.failed), static_cast<unsigned>(view.streak),
-          static_cast<unsigned>(view.mood));
+          static_cast<unsigned>(view.age));
 }
 
 void dump() {

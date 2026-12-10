@@ -1,4 +1,5 @@
 #include <AgentUi/Colophon.h>
+#include <AgentUi/Kinds.h>
 #include <AgentUi/Tokens.h>
 #include <gtest/gtest.h>
 
@@ -250,10 +251,11 @@ TEST(Colophon, TheFullDayReadsAsItWas) {
   EXPECT_EQ(v.hours[11], 0x11);
   EXPECT_EQ(v.hours[3], 0);
   const auto texts = c.texts();
-  ASSERT_EQ(texts.size(), 6u);  // done, failed, three chips, the run
-  EXPECT_EQ(texts[0], "30");
-  EXPECT_EQ(texts[1], "1");
-  EXPECT_EQ(texts[5], "5");
+  ASSERT_EQ(texts.size(), 7u);  // his age, done, failed, three figures, the run
+  EXPECT_EQ(texts[0], "day 12");
+  EXPECT_EQ(texts[1], "30");
+  EXPECT_EQ(texts[2], "1");
+  EXPECT_EQ(texts[6], "5");
 }
 
 TEST(Colophon, AFigureNobodySentIsLeftOut) {
@@ -261,6 +263,63 @@ TEST(Colophon, AFigureNobodySentIsLeftOut) {
   RecordCanvas c;
   scenes::drawColophonScene(*sc, c);
   const auto texts = c.texts();
-  ASSERT_EQ(texts.size(), 1u);  // one turn; no chips, no run yet
-  EXPECT_EQ(texts[0], "1");
+  ASSERT_EQ(texts.size(), 2u);  // his age and one turn; no figures, no run yet
+  EXPECT_EQ(texts[0], "day 1");
+  EXPECT_EQ(texts[1], "1");
+}
+
+TEST(Colophon, ThePetSleepsInTheDialWithHisDayUnderHim) {
+  for (const std::string& name : scenes::colophonSceneNames()) {
+    const auto sc = scenes::makeColophonScene(name);
+    RecordCanvas c;
+    ColophonView v;
+    ColophonLayout l;
+    scenes::drawColophonScene(*sc, c, &v, &l);
+    const Box pet = colophonPet(l);
+    const Box age = colophonAge(l);
+    EXPECT_TRUE(l.dial.encloses(pet)) << name;
+    EXPECT_TRUE(l.dial.encloses(age)) << name;
+    EXPECT_EQ(age.y, pet.bottom()) << name;
+    bool drawn = false, said = false;
+    for (const auto& op : c.ops()) {
+      if (pet.encloses(op.box) && op.kind != RecordCanvas::Kind::Text) drawn = true;
+      if (op.kind == RecordCanvas::Kind::Text && age.overlaps(op.box)) {
+        EXPECT_TRUE(l.dial.encloses(op.box)) << name;
+        EXPECT_EQ(op.box.y, age.y) << name;
+        EXPECT_EQ(op.font, Font::Code) << name;
+        EXPECT_EQ(op.text, "day " + std::to_string(sc->age)) << name;
+        said = true;
+      }
+    }
+    EXPECT_TRUE(drawn) << name;
+    EXPECT_TRUE(said) << name;
+  }
+}
+
+TEST(Colophon, TheWeekIsSevenPips) {
+  const auto sc = scenes::makeColophonScene("colophon-day");
+  RecordCanvas c;
+  ColophonView v;
+  ColophonLayout l;
+  scenes::drawColophonScene(*sc, c, &v, &l);
+  int pips = 0, done = 0;
+  for (const auto& op : c.ops()) {
+    if (op.kind != RecordCanvas::Kind::Glyph || !l.week.encloses(op.box)) continue;
+    ++pips;
+    if (op.glyph == &stateGlyph<16>(State::Done)) ++done;
+  }
+  EXPECT_EQ(pips, COLOPHON_DAYS);
+  EXPECT_EQ(done, __builtin_popcount(v.days & 0x7F));
+}
+
+TEST(Colophon, ThreeSizesOnly) {
+  for (const std::string& name : scenes::colophonSceneNames()) {
+    const auto sc = scenes::makeColophonScene(name);
+    RecordCanvas c;
+    scenes::drawColophonScene(*sc, c);
+    for (const auto& op : c.ops()) {
+      if (op.kind != RecordCanvas::Kind::Text) continue;
+      EXPECT_TRUE(op.font == Font::Read || op.font == Font::Label || op.font == Font::Fine) << name << " " << op.text;
+    }
+  }
 }

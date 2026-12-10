@@ -10,9 +10,10 @@
 #include "Glyphs.h"
 
 // Folio's two fun features (docs/agentlink/overhaul/FUN.md). Blot: a drop of ink whose face shows how
-// the agents are doing. The Colophon: the day's closing page, drawn as the sleep screen: a 24-hour
-// dial with one spoke for each hour a turn finished in, the day's figures and the last seven days.
-// Neither paints by itself: both are drawn on a refresh that happens anyway.
+// the agents are doing. The Colophon (REFINE.md 6.11): the day's closing page, drawn as the sleep
+// screen in the three type sizes: a 24-hour dial with one spoke for each hour a turn finished in and
+// Blot asleep in its hub with his age under him, the day's counts and figures, and the last seven days
+// as seven pips. Neither paints by itself: both are drawn on a refresh that happens anyway.
 namespace agentui {
 
 // ---- Blot II (FUN.md, REFINE.md 5.4): a body for his age, a face for his mood drawn in white over
@@ -99,9 +100,9 @@ constexpr int DIAL_SPOKE_TURNS = 6;  // a spoke grows up to this many turns
 constexpr int DIAL_R = DIAL_SPOKE_R + DIAL_SPOKE_MIN + (DIAL_SPOKE_TURNS - 1) * DIAL_SPOKE_STEP + 8;
 
 struct ColophonView {
-  Mood mood = Mood::Asleep;
-  uint8_t petStage = 2;         // petStage() of his age
-  uint16_t minute = NO_MINUTE;  // the local minute of the day the page was made at
+  uint16_t age = 0;               // Blot's age in days ("day 12" under him; none for 0)
+  const char* dayWord = nullptr;  // from tr(): "day"
+  uint16_t minute = NO_MINUTE;    // the local minute of the day the page was made at
   uint8_t hours[24] = {};
   uint8_t figs = 0;
   uint16_t done = 0;
@@ -115,14 +116,18 @@ struct ColophonView {
 };
 
 struct ColophonLayout {
-  Box dial;     // the square the dial is drawn in
-  Box counts;   // finished and failed turns
-  Box figures;  // the day's chips
-  Box week;     // the last seven days
+  Box dial;     // the square the dial is drawn in; Blot asleep in its hub, his age under him
+  Box counts;   // finished and failed turns: a 32 px state glyph and a figure in Read each
+  Box figures;  // the day's tags: a 24 px glyph and a Fine figure each
+  Box week;     // the last seven days as pips, and the run in Label
 };
 
-void buildColophon(ColophonView& view, const DayLedger& ledger, uint32_t nowUnix, int offsetMinutes, Mood mood,
-                   uint8_t petStage = 2);
+// Blot's box in the dial's hub, and the line of his age under him.
+Box colophonPet(const ColophonLayout& layout);
+Box colophonAge(const ColophonLayout& layout);
+
+// He sleeps on the Colophon whatever the agents do (REFINE.md 5.3): his body is his age's.
+void buildColophon(ColophonView& view, const DayLedger& ledger, uint32_t nowUnix, int offsetMinutes, uint16_t ageDays);
 void layoutColophon(const Box& area, ColophonLayout& out);
 void drawColophon(Canvas& canvas, const ColophonLayout& layout, const ColophonView& view);
 // Whether the Colophon has a day to show: the ledger is for the day of `nowUnix` and a turn finished

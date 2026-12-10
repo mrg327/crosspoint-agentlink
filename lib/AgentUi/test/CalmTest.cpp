@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "ColophonScenes.h"
 #include "DeckScenes.h"
 #include "FocusScenes.h"
 #include "HomeScenes.h"
@@ -177,6 +178,20 @@ void legendZones(const std::string& scene, CalmZones& out) {
 
 constexpr int LEGEND_BUDGET = 8;
 
+// The Colophon: the dial (with Blot in its hub) is the page's picture; under it the counts, the
+// figures and the week. It has no head.
+void colophonZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeColophonScene(scene);
+  RecordCanvas canvas;
+  agentui::ColophonLayout l;
+  scenes::drawColophonScene(*sc, canvas, nullptr, &l);
+  out.content.push_back(l.dial);
+  out.zones = {l.dial, l.counts, l.figures, l.week};
+}
+
+// Two counts and three figures (a glyph and a text each), seven pips and the run: eighteen.
+constexpr int COLOPHON_BUDGET = 18;
+
 constexpr int NOW_BUDGET = 20;
 constexpr int TRAIL_BUDGET = 22;
 
@@ -270,6 +285,11 @@ const Converted CONVERTED[] = {
     {"legend-3", "legend", LEGEND_BUDGET, false, legendZones},
     {"legend-4", "legend", LEGEND_BUDGET, false, legendZones},
     {"legend-5", "legend", LEGEND_BUDGET, false, legendZones},
+    {"colophon-day", "colophon", COLOPHON_BUDGET, false, colophonZones},
+    {"colophon-busy", "colophon", COLOPHON_BUDGET, false, colophonZones},
+    {"colophon-alert", "colophon", COLOPHON_BUDGET, false, colophonZones},
+    {"colophon-failed", "colophon", COLOPHON_BUDGET, false, colophonZones},
+    {"colophon-first", "colophon", COLOPHON_BUDGET, false, colophonZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -485,6 +505,10 @@ TEST(Calm, EveryLegendPageIsConverted) {
   for (int p = 1; p <= agentui::legendPages(scenes::X4PRO_AREA); ++p) {
     EXPECT_TRUE(convertedOf("legend-" + std::to_string(p))) << p;
   }
+}
+
+TEST(Calm, EveryColophonSceneIsConverted) {
+  for (const std::string& name : scenes::colophonSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
 }
 
 TEST(Calm, ConvertedScenesExist) {

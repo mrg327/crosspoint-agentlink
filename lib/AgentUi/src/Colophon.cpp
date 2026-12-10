@@ -5,7 +5,6 @@
 
 #include "AgentUi/Format.h"
 #include "AgentUi/Kinds.h"
-#include "AgentUi/Kit.h"
 #include "AgentUi/Parts.h"
 #include "AgentUi/Tokens.h"
 
@@ -236,10 +235,9 @@ bool colophonDue(const DayLedger& l, const uint32_t nowUnix, const int offsetMin
 }
 
 void buildColophon(ColophonView& v, const DayLedger& l, const uint32_t nowUnix, const int offsetMinutes,
-                   const Mood mood, const uint8_t petStage) {
+                   const uint16_t ageDays) {
   v = ColophonView{};
-  v.mood = mood;
-  v.petStage = petStage;
+  v.age = ageDays;
   if (nowUnix) v.minute = static_cast<uint16_t>((localSeconds(nowUnix, offsetMinutes) % DAY_S) / 60);
   memcpy(v.hours, l.hours, sizeof(v.hours));
   v.figs = l.figs;
@@ -255,11 +253,13 @@ void buildColophon(ColophonView& v, const DayLedger& l, const uint32_t nowUnix, 
 
 namespace {
 
-constexpr int COUNTS_H = 52;
-constexpr int FIGURES_H = 32;
-constexpr int WEEK_H = 40;
-constexpr int DAY_DOT = 16;
-constexpr int DAY_STEP = 34;
+constexpr int COUNTS_H = v2::PITCH_READ;
+constexpr int FIGURES_H = v2::FOOT_H;
+constexpr int WEEK_H = v2::FOOT_H;
+constexpr int PET_LIFT = 8;     // Blot sits this much above the hub's centre, his age under him
+constexpr int COUNT_GAP = 32;   // between the finished and the failed count
+constexpr int FIGURE_GAP = 24;  // between the day's tags
+constexpr int TODAY_RULE = 6;   // the short rule under today's pip, this far below it
 
 // Sines of 0 to 90 degrees every 7.5, in 1024ths: the 24 spokes sit on the odd steps, the half
 // hours of the day's hand on all 48.
@@ -283,7 +283,8 @@ void disc(Canvas& c, const int cx, const int cy, const int d, const bool ink = t
   c.roundFill(Box{cx - d / 2, cy - d / 2, d, d}, d / 2, ink);
 }
 
-void drawDial(Canvas& c, const Box& box, const ColophonView& v) {
+void drawDial(Canvas& c, const ColophonLayout& l, const ColophonView& v) {
+  const Box& box = l.dial;
   const int cx = box.x + box.w / 2;
   const int cy = box.y + box.h / 2;
   for (int h = 0; h < 24; ++h) {
@@ -308,11 +309,11 @@ void drawDial(Canvas& c, const Box& box, const ColophonView& v) {
     if (failed > 0) disc(c, x, y, 8, false);  // an hour with a failed turn ends in a ring
   }
   // The hub, with a tick at midnight, six, noon and eighteen.
-  c.roundFrame(Box{cx - DIAL_HUB_R, cy - DIAL_HUB_R, 2 * DIAL_HUB_R, 2 * DIAL_HUB_R}, DIAL_HUB_R, W_HAIR);
-  c.fill(Box{cx - 1, cy - DIAL_HUB_R, W_HAIR, 8});
-  c.fill(Box{cx - 1, cy + DIAL_HUB_R - 8, W_HAIR, 8});
-  c.fill(Box{cx - DIAL_HUB_R, cy - 1, 8, W_HAIR});
-  c.fill(Box{cx + DIAL_HUB_R - 8, cy - 1, 8, W_HAIR});
+  c.roundFrame(Box{cx - DIAL_HUB_R, cy - DIAL_HUB_R, 2 * DIAL_HUB_R, 2 * DIAL_HUB_R}, DIAL_HUB_R, v2::W_LINE);
+  c.fill(Box{cx - 1, cy - DIAL_HUB_R, v2::W_LINE, 8});
+  c.fill(Box{cx - 1, cy + DIAL_HUB_R - 8, v2::W_LINE, 8});
+  c.fill(Box{cx - DIAL_HUB_R, cy - 1, 8, v2::W_LINE});
+  c.fill(Box{cx + DIAL_HUB_R - 8, cy - 1, 8, v2::W_LINE});
   // The time the page was made: a bead on the hub.
   if (v.minute != NO_MINUTE) {
     int x = 0, y = 0;
@@ -321,15 +322,28 @@ void drawDial(Canvas& c, const Box& box, const ColophonView& v) {
     disc(c, x, y, 14);
     disc(c, x, y, 6, false);
   }
-  v2::drawPet(c, Box{cx - BLOT / 2, cy - BLOT / 2, BLOT, BLOT}, v.mood, v.petStage, false);
+  // Blot asleep in the hub, his age under him.
+  v2::drawPet(c, colophonPet(l), Mood::Asleep, petStage(v.age), false);
+  if (v.age > 0 && v.dayWord) {
+    char day[24];
+    const int n = snprintf(day, sizeof(day), "%s %u", v.dayWord, static_cast<unsigned>(v.age));
+    if (n > 0) {
+      const Box& line = colophonAge(l);
+      const size_t len = static_cast<size_t>(n) < sizeof(day) ? static_cast<size_t>(n) : sizeof(day) - 1;
+      const int w = c.textWidth(Font::Fine, day, len);
+      c.text(Font::Fine, line.x + (line.w - w) / 2, line.y + (line.h - c.lineHeight(Font::Fine)) / 2, day, len);
+    }
+  }
 }
 
-// A 44 px mark and its count in Title; returns the width (measure only without a canvas to draw on).
-int countWidth(const Canvas& c, const char* fig) { return 44 + GAP + c.textWidth(Font::Title, fig, strlen(fig)); }
+// A 32 px state glyph and its count in Read; returns the width.
+int countWidth(const Canvas& c, const char* fig) {
+  return v2::GLYPH_M + v2::GAP + c.textWidth(Font::Read, fig, strlen(fig));
+}
 
 void drawCount(Canvas& c, const Box& row, const int x, const ag::Glyph& g, const char* fig) {
   c.glyph(g, x, row.y + (row.h - g.size) / 2);
-  c.text(Font::Title, x + 44 + GAP, row.y + (row.h - LINE_H[static_cast<int>(Font::Title)]) / 2, fig, strlen(fig));
+  c.text(Font::Read, x + g.size + v2::GAP, row.y + (row.h - c.lineHeight(Font::Read)) / 2, fig, strlen(fig));
 }
 
 void drawCounts(Canvas& c, const Box& row, const ColophonView& v) {
@@ -337,72 +351,68 @@ void drawCounts(Canvas& c, const Box& row, const ColophonView& v) {
   char done[8], failed[8];
   formatCount(done, sizeof(done), v.done);
   formatCount(failed, sizeof(failed), v.failed);
-  const int gap = 28;
-  const int w =
-      (v.done ? countWidth(c, done) : 0) + (v.failed ? countWidth(c, failed) : 0) + (v.done && v.failed ? gap : 0);
+  const int w = (v.done ? countWidth(c, done) : 0) + (v.failed ? countWidth(c, failed) : 0) +
+                (v.done && v.failed ? COUNT_GAP : 0);
   int x = row.x + (row.w - w) / 2;
   if (v.done) {
-    drawCount(c, row, x, ag::done44, done);
-    x += countWidth(c, done) + gap;
+    drawCount(c, row, x, stateGlyph<32>(State::Done), done);
+    x += countWidth(c, done) + COUNT_GAP;
   }
-  if (v.failed) drawCount(c, row, x, ag::error44, failed);
+  if (v.failed) drawCount(c, row, x, stateGlyph<32>(State::Error), failed);
 }
 
 void drawFigures(Canvas& c, const Box& row, const ColophonView& v) {
-  // Up to three chips, centred: files, lines, the agents' time. A figure nobody sent is left out.
-  struct Chip {
+  // Up to three tags, centred: files, lines, the agents' time. A figure nobody sent is left out.
+  struct Tag {
     const ag::Glyph* glyph;
     char text[24];
-  } chips[3];
+    int w;
+  } tags[3];
   int n = 0;
   if (v.figs & agentlink::TURN_FC) {
-    chips[n].glyph = &ag::files20;
-    formatCount(chips[n++].text, sizeof(chips[0].text), v.files);
+    tags[n].glyph = &ag::files24;
+    formatCount(tags[n++].text, sizeof(tags[0].text), v.files);
   }
   if (v.figs & (agentlink::TURN_LA | agentlink::TURN_LR)) {
-    char a[10], r[10];
-    formatCount(a, sizeof(a), v.added);
-    formatCount(r, sizeof(r), v.removed);
-    chips[n].glyph = &ag::diff20;
-    snprintf(chips[n++].text, sizeof(chips[0].text), "+%s -%s", a, r);
+    tags[n].glyph = &ag::diff24;
+    formatDiff(tags[n++].text, sizeof(tags[0].text), v.added, v.removed);
   }
   if (v.figs & agentlink::TURN_DUR) {
-    chips[n].glyph = &ag::clock20;
-    formatDuration(chips[n++].text, sizeof(chips[0].text), v.seconds);
+    tags[n].glyph = &ag::clock24;
+    formatDuration(tags[n++].text, sizeof(tags[0].text), v.seconds);
   }
-  const int gap = 20;
-  int w = n > 1 ? (n - 1) * gap : 0;
-  for (int i = 0; i < n; ++i) w += chipWidth(c, chips[i].glyph, chips[i].text);
+  int w = n > 1 ? (n - 1) * FIGURE_GAP : 0;
+  for (int i = 0; i < n; ++i) {
+    tags[i].w = v2::GLYPH_S + v2::GAP + c.textWidth(Font::Fine, tags[i].text, strlen(tags[i].text));
+    w += tags[i].w;
+  }
   int x = row.x + (row.w - w) / 2;
   for (int i = 0; i < n; ++i) {
-    const int cw = chipWidth(c, chips[i].glyph, chips[i].text);
-    if (x + cw > row.right()) break;
-    drawChip(c, Box{x, row.y, cw, row.h}, chips[i].glyph, chips[i].text);
-    x += cw + gap;
+    if (x + tags[i].w > row.right()) break;
+    v2::drawTag(c, Box{x, row.y, tags[i].w, row.h}, tags[i].glyph, tags[i].text);
+    x += tags[i].w + FIGURE_GAP;
   }
 }
 
 void drawWeek(Canvas& c, const Box& row, const ColophonView& v) {
-  // Seven days, the oldest at the left, today at the right over a short rule; a day with a finished
-  // turn is filled. A run of two days or more is counted beside them.
+  // Seven pips, the oldest at the left, today at the right over a short rule: done for a day with a
+  // finished turn, idle for one without. A run of two days or more is counted beside them in Label.
+  const ag::Glyph* pips[COLOPHON_DAYS];
+  for (int i = 0; i < COLOPHON_DAYS; ++i) {
+    const int ago = COLOPHON_DAYS - 1 - i;
+    pips[i] = &stateGlyph<16>(v.days & (1u << ago) ? State::Done : State::Idle);
+  }
   char run[12] = "";
   if (v.streak >= 2) formatCount(run, sizeof(run), v.streak);
-  const int runW = run[0] ? GAP + c.textWidth(Font::LabelBold, run, strlen(run)) : 0;
-  const int dotsW = (COLOPHON_DAYS - 1) * DAY_STEP + DAY_DOT;
-  int x = row.x + (row.w - dotsW - runW) / 2;
-  const int y = row.y + (row.h - DAY_DOT) / 2;
-  for (int i = COLOPHON_DAYS - 1; i >= 0; --i, x += DAY_STEP) {
-    const Box dot{x, y, DAY_DOT, DAY_DOT};
-    if (v.days & (1u << i)) {
-      c.roundFill(dot, DAY_DOT / 2);
-    } else {
-      c.roundFrame(dot, DAY_DOT / 2, W_HAIR);
-    }
-    if (i == 0) c.fill(Box{x, y + DAY_DOT + 6, DAY_DOT, W_HAIR});
-  }
+  const int pipsW = v2::pipsWidth(COLOPHON_DAYS);
+  const int runW = run[0] ? v2::GAP_ZONE + c.textWidth(Font::Label, run, strlen(run)) : 0;
+  const int x = row.x + (row.w - pipsW - runW) / 2;
+  const Box at{x, row.y, pipsW, row.h};
+  v2::drawPips(c, at, pips, COLOPHON_DAYS, COLOPHON_DAYS);
+  const int pipY = row.y + (row.h - v2::PIP) / 2;
+  c.fill(Box{at.right() - v2::PIP, pipY + v2::PIP + TODAY_RULE, v2::PIP, v2::W_LINE});
   if (run[0]) {
-    c.text(Font::LabelBold, x - DAY_STEP + DAY_DOT + GAP,
-           row.y + (row.h - LINE_H[static_cast<int>(Font::LabelBold)]) / 2, run, strlen(run));
+    c.text(Font::Label, at.right() + v2::GAP_ZONE, row.y + (row.h - c.lineHeight(Font::Label)) / 2, run, strlen(run));
   }
 }
 
@@ -412,19 +422,31 @@ void layoutColophon(const Box& area, ColophonLayout& out) {
   out = ColophonLayout{};
   // The dial as large as the width allows, the rest stacked under it and the stack centred.
   const int side = area.w < 2 * DIAL_R ? area.w : 2 * DIAL_R;
-  const int stack = side + GAP * 2 + COUNTS_H + GAP + FIGURES_H + GAP * 4 + WEEK_H;
+  const int stack = side + v2::GAP_ZONE + COUNTS_H + v2::GAP + FIGURES_H + 2 * v2::GAP_ZONE + WEEK_H;
   int y = area.y + (area.h > stack ? (area.h - stack) / 2 : 0);
   out.dial = Box{area.x + (area.w - side) / 2, y, side, side};
-  y += side + GAP * 2;
-  out.counts = Box{area.x, y, area.w, COUNTS_H};
-  y += COUNTS_H + GAP;
-  out.figures = Box{area.x + PAD, y, area.w - 2 * PAD, FIGURES_H};
-  y += FIGURES_H + GAP * 4;
-  out.week = Box{area.x, y, area.w, WEEK_H};
+  y += side + v2::GAP_ZONE;
+  const Box col = v2::column(area);
+  out.counts = Box{col.x, y, col.w, COUNTS_H};
+  y += COUNTS_H + v2::GAP;
+  out.figures = Box{col.x, y, col.w, FIGURES_H};
+  y += FIGURES_H + 2 * v2::GAP_ZONE;
+  out.week = Box{col.x, y, col.w, WEEK_H};
+}
+
+Box colophonPet(const ColophonLayout& l) {
+  const int cx = l.dial.x + l.dial.w / 2;
+  const int cy = l.dial.y + l.dial.h / 2;
+  return Box{cx - BLOT / 2, cy - BLOT / 2 - PET_LIFT, BLOT, BLOT};
+}
+
+Box colophonAge(const ColophonLayout& l) {
+  const Box pet = colophonPet(l);
+  return Box{pet.x, pet.bottom(), pet.w, v2::PITCH_FINE};
 }
 
 void drawColophon(Canvas& canvas, const ColophonLayout& layout, const ColophonView& view) {
-  drawDial(canvas, layout.dial, view);
+  drawDial(canvas, layout, view);
   drawCounts(canvas, layout.counts, view);
   drawFigures(canvas, layout.figures, view);
   drawWeek(canvas, layout.week, view);

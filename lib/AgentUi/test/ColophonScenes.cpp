@@ -8,7 +8,6 @@
 using agentlink::Model;
 using agentlink::Session;
 using agentui::DayLedger;
-using agentui::Mood;
 
 namespace scenes {
 
@@ -82,7 +81,7 @@ std::unique_ptr<ColophonScene> makeColophonScene(const std::string& name) {
         {21, 10, false, 2, 29, 5, 340},
     };
     sc->nowUnix = colophonAt(21, 40);
-    sc->mood = Mood::Happy;
+    sc->age = 12;
     fill(*sc, 4, DAY, sizeof(DAY) / sizeof(DAY[0]));
   } else if (name == "colophon-busy") {
     // Lunch: agents still at work, a run of twelve days.
@@ -91,7 +90,7 @@ std::unique_ptr<ColophonScene> makeColophonScene(const std::string& name) {
         {11, 7, false, 2, 45, 12, 480}, {11, 52, false, 2, 38, 6, 520},
     };
     sc->nowUnix = colophonAt(12, 30);
-    sc->mood = Mood::Busy;
+    sc->age = 40;
     fill(*sc, 11, DAY, sizeof(DAY) / sizeof(DAY[0]));
   } else if (name == "colophon-alert") {
     // Put down while a request waits; yesterday was a day off.
@@ -101,7 +100,7 @@ std::unique_ptr<ColophonScene> makeColophonScene(const std::string& name) {
         {15, 30, false, 3, 90, 40, 1100},
     };
     sc->nowUnix = colophonAt(16, 10);
-    sc->mood = Mood::Alert;
+    sc->age = 3;
     see(sc->ledger, 90, Finish{11, 0, false, 1, 5, 1, 100}, 3, colophonAt(12, 0, 3));
     see(sc->ledger, 91, Finish{11, 0, false, 1, 5, 1, 100}, 2, colophonAt(12, 0, 2));
     fill(*sc, 0, DAY, sizeof(DAY) / sizeof(DAY[0]));
@@ -113,13 +112,13 @@ std::unique_ptr<ColophonScene> makeColophonScene(const std::string& name) {
         {18, 30, true, 0, 0, 0, 900},
     };
     sc->nowUnix = colophonAt(18, 50);
-    sc->mood = Mood::Sad;
+    sc->age = 21;
     fill(*sc, 2, DAY, sizeof(DAY) / sizeof(DAY[0]));
   } else if (name == "colophon-first") {
     // The first day: one turn, from an agent that sends no figures, and nothing running.
     static constexpr Finish DAY[] = {{7, 30, false, 0, 0, 0, 0}};
     sc->nowUnix = colophonAt(7, 45);
-    sc->mood = Mood::Asleep;
+    sc->age = 1;
     fill(*sc, 0, DAY, 1);
   } else {
     return nullptr;
@@ -130,7 +129,8 @@ std::unique_ptr<ColophonScene> makeColophonScene(const std::string& name) {
 void drawColophonScene(const ColophonScene& scene, RecordCanvas& canvas, agentui::ColophonView* view,
                        agentui::ColophonLayout* layout) {
   agentui::ColophonView v;
-  agentui::buildColophon(v, scene.ledger, scene.nowUnix, COLOPHON_TZ_MIN, scene.mood);
+  agentui::buildColophon(v, scene.ledger, scene.nowUnix, COLOPHON_TZ_MIN, scene.age);
+  v.dayWord = "day";
   agentui::ColophonLayout l;
   agentui::layoutColophon(X4PRO_AREA, l);
   agentui::drawColophon(canvas, l, v);

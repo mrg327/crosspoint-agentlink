@@ -17,7 +17,7 @@ constexpr int COLOPHON_TZ_MIN = 60;
 struct ColophonScene {
   std::string name;
   agentui::DayLedger ledger;
-  agentui::Mood mood = agentui::Mood::Asleep;
+  uint16_t age = 0;  // Blot's age in days
   uint32_t nowUnix = 0;
 };
 
