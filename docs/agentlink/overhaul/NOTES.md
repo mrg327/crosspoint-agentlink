@@ -283,6 +283,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R5 Focus's shell, Request page and sheet: one head with page dots, the zones of §6.5, a bar of three cells, the sheet, 32 px kind glyphs | 118 052 (+0) | 5 594 854 (+2 932) |
 | R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | 118 052 (+0) | 5 589 170 (-5 684) |
 | R7 Review, the Legend and the Colophon: Review's head, path line and Focus bar; the Legend as one column of 24 px glyphs and phrases; the Colophon in Read, Label and Fine with Blot asleep; the 28 px masks gone | 118 052 (+0) | 5 580 366 (-8 804) |
+| R8 Pulse as a running head: the slim head of Kit II (32 px, the state glyph, name, title, pips, hairline) in a band of 32; the banner's card, tab, pill, chevron, figures and error text gone | 118 028 (-24) | 5 575 526 (-4 840) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1222,6 +1223,39 @@ equal on every page, the line counts, Deny and Allow in the Request page's boxes
 after the turn, a message's Type and On PC, every Legend line on the 32 px pitch with its phrase
 whole, every §4.4 glyph a screen draws named in the Legend, Blot and "day N" in the dial, seven
 pips, three sizes, and the calm rules over every `review-*`, `legend-*` and `colophon-*` scene).
+
+### H20. A running head
+
+R8 of the second pass ([REFINE.md](REFINE.md) §6.9) turns Pulse into a running head, as a printed
+book has one: 32 px across the column over the text where the banner was a framed card of 48 px in
+a band of 52. A request, a finished or a failed turn shows its state glyph (24 px: the solid disc, the
+ring with the check, the disc with the cross), the agent's name in Fine bold, the request's title or
+the turn's summary in Fine cut to the room, the other agents as 16 px pips at the right (four, then
+"+n") and a 2 px hairline under it. With nothing waiting, finished or failed, the pips stand alone at
+the right with no rule. The black tab, the kind glyph, the "+2" pill, the chevron, the turn's figures
+and the error's text are gone. The band kept above the text is 32 px (marks on), the strip a head-only
+paint shows 48 px from the panel's top. It builds and passes its host tests. Flash 5 575 526 B, static
+RAM 118 028 B. Watch `ALINK head: kind <n> rid <n> sid <n>`, `ALINK pips: <n> marks, needs you rid
+<n>` and `ALINK banner strip: <ms> ms, fast, no grey pass`.
+
+1. **Reading with the marks on.** A strip of 32 px above the text, the pips at its right while agents
+   live, nothing else. A page of this book holds as many lines as without Folio, or one fewer.
+2. **A request arrives.** The solid disc, the name and the title on that line, a hairline under it,
+   1 strip refresh (one `banner strip` line); the text under it did not move. Other agents' pips stay
+   at its right; another request waiting shows as its agent's pip, with no refresh of its own.
+3. **Tap it.** Anywhere on the head, from the panel's top edge down to the hairline: Focus on that
+   agent. Back: the book, with the head gone or showing the next request. A tap just under the
+   hairline is the page's. A sideways or upward swipe on a request's head leaves it where it is.
+4. **A finished turn.** The ring with the check and the turn's summary; swipe up on the head (or
+   sideways): gone, 1 strip refresh, and the agent is acked on the other screens. A tap instead opens
+   Focus's Now page with the last message.
+5. **The marks off** (the Legend's setting). No strip is kept: the text starts at the top. A request
+   draws the head over the page's top line, white down to the strip's foot, and takes it away again
+   when answered (2 strip refreshes, at least 3 s apart).
+
+Without a device: `ctest --test-dir build/aui -R 'Pulse|Glow|Calm'` (the first line under the head
+at the smallest margin, a page turn drawing the page and the head in one pass, two strip paints for
+a request, the touch rules, the head's looks, and the calm rules over every `pulse-*` scene).
 
 ## 7. If something looks wrong
 
