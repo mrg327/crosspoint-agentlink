@@ -37,7 +37,8 @@ target_include_directories(agentlink_core PUBLIC ${AGENTLINK_ROOT}/include)
 target_compile_options(agentlink_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(agentlink_core PUBLIC agentlink_detools)
 # The X4 Pro's model limits (platformio.agentlink.ini, env agentlink-x4pro): 12 sessions, 4 requests.
-target_compile_definitions(agentlink_core PUBLIC AGENTLINK_MAX_SESSIONS=12 AGENTLINK_MAX_ATTENTIONS=4)
+target_compile_definitions(agentlink_core PUBLIC AGENTLINK_MAX_SESSIONS=15 AGENTLINK_MAX_ATTENTIONS=4
+                           AGENTLINK_MAX_QUESTIONS=6 AGENTLINK_MAX_QUESTION_OPTS=6 AGENTLINK_QUESTION_DESC_CAP=121)
 
 add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp OtaTest.cpp StrokeTest.cpp)
 target_include_directories(AgentLinkTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

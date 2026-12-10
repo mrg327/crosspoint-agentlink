@@ -128,7 +128,10 @@ State sessionState(const uint8_t state, const bool waiting) {
   if (waiting) return State::Wait;
   switch (state) {
     case AL_SESS_STATE_INPUT:
-      return State::Wait;
+      // No request held here: the daemon's `clear` (answered, expired, or handed to the PC) already
+      // ran, but the session stays in input until its next delta. Showing it still needs the owner
+      // (audit: a stale "!") would be wrong; the turn is live, same as pipOf's fallback.
+      return State::Work;
     case AL_SESS_STATE_ERROR:
       return State::Error;
     case AL_SESS_STATE_WORK:

@@ -14,7 +14,7 @@ namespace agentlink {
 class CborReader;
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 31;
+constexpr uint32_t PROTO_MINOR = 32;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -70,6 +70,14 @@ constexpr uint32_t POWER_SPAN_MINOR = 29;
 constexpr uint32_t GRAPH_MINOR = 22;
 // Review bodies (core REVIEW.md, cmd review, attention keys 17-21): a daemon of proto >= 0.30.
 constexpr uint32_t REVIEW_MINOR = 30;
+// Proto 0.32 (core PROTOCOL.md §6a, Editing any word): kb_cands tl and sel, cmd kb_sel and cmd
+// kb_text (answered by one kb_text). Sent only to a daemon this new.
+constexpr uint32_t KB_SEL_MINOR = 32;
+constexpr size_t KB_TEXT_MAX = 1024;  // kb_text.text: one page of the composition
+// Proto 0.32 questions: ask_q qk/df/dt/ot, caps.ql, kb_start rid/qi (an answer keyboard), cmd answer
+// tx and result qi. Sent only to a daemon this new.
+constexpr uint32_t QUESTIONS_MINOR = 32;
+constexpr size_t DRAFT_PREVIEW_MAX = 48;  // the device's copy of a typed answer, for the form
 // cmd type: an arg from this value up names the session's own suggested reply (session.rp); below
 // it, the welcome's replies (core device.rs SESSION_REPLY_BASE).
 constexpr uint32_t SESSION_REPLY_BASE = 100;
@@ -183,6 +191,7 @@ struct CmdOutcome {
   bool ok = false;
   uint8_t err = 0;
   char msg[48] = {};
+  uint8_t qi = KB_ERR_NONE;  // a refused answer: the question to turn to (proto 0.32); KB_ERR_NONE = none
 };
 
 // One full text fetched with cmd detail: an open request's (rid), or a session's last message
@@ -231,6 +240,29 @@ struct KbCands {
   uint8_t err = KB_ERR_NONE;          // a result err (denied, unsupported, stale); KB_ERR_NONE = none
   char cands[KB_MAX_CANDS][25] = {};  // each ≤ 24 chars (ext/keys.cddl), cut on a UTF-8 boundary
   bool hasLine = false;               // carried `line` (proto 0.27): the latest one's is Link::kbLine()
+  bool hasTl = false;                 // carried `tl` (proto 0.32)
+  uint32_t tl = 0;                    // the whole composition's length in bytes
+  uint32_t selOff = 0;                // the selected word (proto 0.32): byte offset and length;
+  uint32_t selLen = 0;                // selLen 0 = no word selected
+};
+
+// One page of the composition (kb_text, proto 0.32), into a buffer the caller owns.
+struct KbTextPage {
+  enum class State : uint8_t { Idle, Waiting, Done, Failed };
+  State state = State::Idle;
+  uint32_t off = 0;  // where `text` starts in the composition
+  uint32_t len = 0;  // bytes in the caller's buffer
+  uint32_t tl = 0;
+  uint32_t selOff = 0;
+  uint32_t selLen = 0;
+  uint8_t err = KB_ERR_NONE;
+};
+
+// A typed answer kept by the daemon (proto 0.32): the device keeps a preview for the form.
+struct AnswerDraft {
+  uint32_t rid = 0;
+  uint8_t mask = 0;  // bit qi: question qi has a typed answer
+  char preview[MAX_QUESTIONS][DRAFT_PREVIEW_MAX + 1] = {};
 };
 
 class Link {
@@ -299,7 +331,9 @@ class Link {
   uint32_t approveRule(uint32_t rid, uint32_t holdMs);
   uint32_t deny(uint32_t rid);
   uint32_t reply(uint32_t rid, uint8_t option, uint32_t holdMs);
-  uint32_t answer(uint32_t rid, const uint8_t* picks, size_t count, uint32_t holdMs);
+  // picks: an option bitmask per question; typed: bit qi answers question qi with its draft (only to
+  // a daemon >= 0.32, and only where the device holds a draft).
+  uint32_t answer(uint32_t rid, const uint8_t* picks, size_t count, uint32_t holdMs, uint8_t typed = 0);
   uint32_t focus(uint32_t sid, uint32_t rid);
   uint32_t ack(uint32_t sid);
   // Starts fetching the full text of `rid` into detail().
@@ -333,6 +367,13 @@ class Link {
   // kb_start: opens (or, with the same kid, re-lays out) the keyboard for session `sid`. Its
   // kb_cands are kept from then until kbEnd.
   uint32_t kbStart(uint32_t kid, uint32_t sid, const KeyRect* keys, size_t count);
+  // An answer keyboard (proto 0.32): composes the draft for question `qi` of request `rid`. 0 (not
+  // sent) to an older daemon or for a question that takes no typed answer.
+  uint32_t kbStartAnswer(uint32_t kid, uint32_t rid, uint8_t qi, const KeyRect* keys, size_t count);
+  // The open keyboard composes an answer (its send key is Done, without a hold).
+  bool kbAnswering() const { return kbOpenKid != 0 && kbAnsRid != 0; }
+  // Typed answers the daemon holds for `rid`; nullptr when none.
+  const AnswerDraft* answerDraft(uint32_t rid) const { return rid != 0 && draft.rid == rid ? &draft : nullptr; }
   uint32_t kbStroke(uint32_t seq, const StrokePoint* pts, size_t count);
   uint32_t kbPick(uint8_t index);
   // One character needs a daemon with proto ≥ 0.27 (0, not sent, below: an older one would erase
@@ -340,8 +381,17 @@ class Link {
   uint32_t kbDel(KbDel what);
   // The daemon takes kb_del arg 1 and sends kb_cands.line (proto ≥ 0.27).
   bool kbEditing() const { return minor >= KB_EDIT_MINOR; }
-  // 0 (not sent) under KB_SEND_HOLD_MS.
+  // 0 (not sent) under KB_SEND_HOLD_MS; an answer keyboard's Done needs no hold.
   uint32_t kbSend(uint32_t holdMs);
+  // Proto 0.32: select the word at byte `off` of the composition (kb_sel), or clear the selection
+  // (off < 0). 0 (not sent) to an older daemon.
+  bool kbSelecting() const { return minor >= KB_SEL_MINOR; }
+  uint32_t kbSel(int64_t off);
+  // Proto 0.32: fetch the composition from byte `off` into `buf` (cmd kb_text); kbTextPage() follows
+  // the answer. The buffer must stay valid until the page is Done or Failed, or kbTextRelease().
+  uint32_t kbText(uint32_t off, char* buf, size_t cap);
+  const KbTextPage& kbTextPage() const { return kbPage; }
+  void kbTextRelease();
   // Closes the keyboard; `erase` asks the daemon to erase what it typed and did not send.
   uint32_t kbEnd(bool erase);
   uint32_t kbKid() const { return kbOpenKid; }
@@ -384,7 +434,7 @@ class Link {
   void sendPong(uint32_t re);
   void sendPing();
   uint32_t sendCmd(uint8_t op, uint32_t sid, uint32_t rid, int64_t arg, uint32_t holdMs, uint32_t rh,
-                   const uint8_t* picks, size_t pickCount);
+                   const uint8_t* picks, size_t pickCount, uint8_t typed = 0);
   bool sendEnvelope(uint8_t type, const uint8_t* body, size_t bodyLen, uint32_t re, uint32_t& idOut);
   void requestResync();
   void changed() { ++ver; }
@@ -406,6 +456,10 @@ class Link {
   // Asks for the last message from det.len (a first ask or a resume).
   void askLastMessage();
   uint32_t sendKbCmd(uint8_t op, int64_t arg, uint32_t holdMs);
+  bool decodeKbText(const uint8_t* body, size_t len);
+  uint32_t kbStartWith(uint32_t kid, uint32_t sid, uint32_t rid, uint8_t qi, const KeyRect* keys, size_t count);
+  void closeKeyboard();
+  void keepDraft();
 
   LinkPort& port;
   LinkConfig cfg;
@@ -430,6 +484,14 @@ class Link {
   KbCands kbRing[KB_CANDS_RING];
   char kbLineText[KB_LINE_MAX + 1] = {};  // only the latest kb_cands' line is kept
   uint8_t kbTilesN = 0;
+  uint32_t kbAnsRid = 0;  // an answer keyboard: its request and question
+  uint8_t kbAnsQi = 0;
+  uint32_t kbDoneId = 0;  // an answer keyboard's kb_send, until its result
+  AnswerDraft draft;      // one request's typed answers at a time
+  KbTextPage kbPage;
+  uint32_t kbTextId = 0;
+  char* kbTextBuf = nullptr;
+  size_t kbTextCap = 0;
   char kbTileIds[KB_MAX_TILES][KB_TILE_ID_MAX + 1] = {};  // 104 B: the open keyboard's tiles
   FwHandler* fwHandler = nullptr;
   uint32_t powerId = 0;  // the last power report sent

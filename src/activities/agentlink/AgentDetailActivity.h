@@ -58,7 +58,7 @@ class AgentDetailActivity final : public Activity {
 
  private:
   // Now: one of the Now leaf's acts (`a` its index in the view's acts; agentui::focusCommand).
-  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Send, Dismiss, Focus, Review, More, Now };
+  enum class Kind : uint8_t { Approve, Always, Deny, Option, Toggle, Answer, Send, Dismiss, Focus, Review, More, Now };
   struct Button {
     Kind kind = Kind::Focus;
     uint8_t a = 0;     // option index, or question index for Toggle; the act for Now
@@ -90,6 +90,9 @@ class AgentDetailActivity final : public Activity {
   // The request has more to read than its box: a review body, or a text cut to its start.
   bool reviewable() const;
   void openKeys();
+  // The answer keyboard for question `qi` of the current request (kbStartAnswer): Done keeps its
+  // draft and closes, back here.
+  void openAnswerKeys(uint8_t qi);
   // Back from the message or the keyboard: rebuild and mark what the panel will show.
   void returned();
   // Ends a press in progress without acting: the request, the agent or the leaf under it changed
@@ -205,7 +208,11 @@ class AgentDetailActivity final : public Activity {
   static constexpr uint32_t PICK_ECHO_MS = 700;
   unsigned long advanceAt = 0;
   void keepPicks();
-  void restorePicks();
+  // Restores a kept form's picks and page for this rid; false when there was none (a fresh form:
+  // applyDefaultPicks() pre-selects its df's instead).
+  bool restorePicks();
+  // A fresh form's non-typed-only questions start with their df (default picks); never auto-submits.
+  void applyDefaultPicks();
   bool goToQuestion(int to);
   bool prevQuestion();
   Button shortPressed;

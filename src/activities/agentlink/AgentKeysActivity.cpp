@@ -6,11 +6,13 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
 
 #include "AgentDetailActivity.h"
+#include "AgentReviewActivity.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkService.h"
 #include "fontIds.h"
@@ -76,10 +78,32 @@ const agentglyph::Glyph* tileGlyph(const char* id) {
 
 bool isLetter(const uint16_t cp) { return cp >= 'a' && cp <= 'z'; }
 bool isSymbol(const uint16_t cp) { return cp > 0x20 && cp < 0x7F && !isLetter(cp); }
+
+// The byte offset of each of `lines` (agentscreens::wrapLines() of `text`) within `text`: wrapLines
+// only ever breaks at a space, so a greedy walk recovers each row and skips the one byte of space
+// it swallowed there. starts[lines.size()] is the offset just past the last row shown.
+std::vector<size_t> rowStarts(const std::string& text, const std::vector<std::string>& lines) {
+  std::vector<size_t> starts;
+  starts.reserve(lines.size() + 1);
+  size_t cursor = 0;
+  for (const auto& l : lines) {
+    const size_t pos = l.empty() ? cursor : text.find(l, cursor);
+    const size_t start = pos == std::string::npos ? cursor : pos;  // past a newline or extra spaces
+    starts.push_back(start);
+    cursor = start + l.size();
+    if (cursor < text.size() && text[cursor] == ' ') ++cursor;
+  }
+  starts.push_back(cursor);
+  return starts;
+}
 }  // namespace
 
 AgentKeysActivity::AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid)
     : Activity("AgentKeys", renderer, mappedInput), sid(sid) {}
+
+AgentKeysActivity::AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid,
+                                     const uint32_t rid, const uint8_t qi)
+    : Activity("AgentKeys", renderer, mappedInput), sid(sid), answering(true), ansRid(rid), ansQi(qi) {}
 
 void AgentKeysActivity::onEnter() {
   Activity::onEnter();
@@ -98,7 +122,16 @@ void AgentKeysActivity::onEnter() {
     RenderLock lock(*this);
     buildLayout();
   }
-  sendLayout();
+  if (!sendLayout() && answering) {
+    // No typed answer to compose (an older daemon, or this question takes none): nothing was
+    // opened at the daemon, so there is nothing to close either.
+    closed = true;
+    ActivityResult r;
+    r.isCancelled = true;
+    setResult(std::move(r));
+    finish();
+    return;
+  }
   repaint();  // the keyboard, once: a half refresh
 }
 
@@ -177,9 +210,11 @@ bool AgentKeysActivity::sendLayout() {
     rects[n++] = agentlink::KeyRect{keys[i].cp, static_cast<int16_t>(b.x), static_cast<int16_t>(b.y),
                                     static_cast<uint16_t>(b.w), static_cast<uint16_t>(b.h)};
   }
-  const uint32_t id = link->kbStart(kid, sid, rects, n);
-  LOG_INF("ALINK", "keys open: kid %u sid %u, %u keys%s -> %u", static_cast<unsigned>(kid), static_cast<unsigned>(sid),
-          static_cast<unsigned>(n), symbols ? " (symbols)" : "", static_cast<unsigned>(id));
+  const uint32_t id = answering ? link->kbStartAnswer(kid, ansRid, ansQi, rects, n) : link->kbStart(kid, sid, rects, n);
+  if (answering) startCmd = id;  // watch for a later daemon-side refusal (stale rid / denied qi)
+  LOG_INF("ALINK", "keys open: kid %u sid %u, %u keys%s%s -> %u", static_cast<unsigned>(kid),
+          static_cast<unsigned>(sid), static_cast<unsigned>(n), symbols ? " (symbols)" : "",
+          answering ? " (answer)" : "", static_cast<unsigned>(id));
   return id != 0;
 }
 
@@ -207,6 +242,10 @@ void AgentKeysActivity::apply(const agentlink::KbCands& c) {
   if (c.hasLine) {
     // Proto 0.27: the daemon's own state; the text is its line (Link::kbLine, taken in loop()).
     takeCands();
+    compHasTl = c.hasTl;
+    if (c.hasTl) compTl = c.tl;
+    selOff = c.selOff;
+    selLen = c.selLen;
     return;
   }
   if (cp == agentlink::KB_CP_SPACE) {
@@ -293,6 +332,49 @@ size_t AgentKeysActivity::wordCount() const {
   return n;
 }
 
+bool AgentKeysActivity::selectable() const {
+  const Link* link = agentlinksvc::link();
+  return link && link->kbSelecting() && compHasTl;
+}
+
+bool AgentKeysActivity::selBusy() const {
+  return pickCmd != 0 || delCmd != 0 || sendCmd != 0 || replyCmd != 0 || selCmd != 0 || strokeSeq != 0;
+}
+
+int64_t AgentKeysActivity::textHitAt(const int x, const int y) const {
+  if (!selectable() || !textBox.contains(x, y)) return NO_WORD_HIT;
+  const int font = agentscreens::BODY_FONT_ID;
+  const int lineH = renderer.getLineHeight(font);
+  const int innerW = textBox.w - 32;
+  const int maxLines = std::max(1, (textBox.h - 28) / lineH);
+  const std::string text = composed();
+  const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, text, innerW, 64);
+  const int first = std::max(0, static_cast<int>(lines.size()) - maxLines);
+  const std::vector<size_t> starts = rowStarts(text, lines);
+  const int64_t lineBase = static_cast<int64_t>(compTl) - static_cast<int64_t>(text.size());
+  for (int i = first; i < static_cast<int>(lines.size()); ++i) {
+    const int top = textBox.y + 14 + (i - first) * lineH;
+    if (y < top || y >= top + lineH) continue;
+    const std::string& row = lines[i];
+    int wx = textBox.x + 16;
+    size_t wordStart = 0;
+    while (wordStart <= row.size()) {
+      size_t wordEnd = row.find(' ', wordStart);
+      if (wordEnd == std::string::npos) wordEnd = row.size();
+      if (wordEnd > wordStart) {
+        const std::string word = row.substr(wordStart, wordEnd - wordStart);
+        const int ww = renderer.getTextWidth(font, word.c_str());
+        if (x >= wx && x < wx + ww) return lineBase + static_cast<int64_t>(starts[i] + wordStart);
+        wx += ww + renderer.getSpaceWidth(font);
+      }
+      if (wordEnd >= row.size()) break;
+      wordStart = wordEnd + 1;
+    }
+    return -1;  // on this row, but not on a word: empty space
+  }
+  return -1;  // not on any rendered row: empty text-box space
+}
+
 uint32_t AgentKeysActivity::contentHash() const {
   agentlink::Fnv h;
   h.add(composed().c_str());
@@ -304,6 +386,11 @@ uint32_t AgentKeysActivity::contentHash() const {
   h.byte(needsYou ? 1 : 0);
   h.byte(symbols ? 1 : 0);
   h.byte(tilesShown ? 1 : 0);
+  h.byte(selLen > 0 ? 1 : 0);
+  if (selLen > 0) {
+    h.add(selOff);
+    h.add(selLen);
+  }
   if (tilesShown) {
     const Link* link = agentlinksvc::link();
     for (uint8_t i = 0; i < tileCount(); ++i) h.add(link->kbTile(i));
@@ -342,11 +429,43 @@ void AgentKeysActivity::openRequest() {
 
 void AgentKeysActivity::returned() {
   down = false;
-  const Link* link = agentlinksvc::link();
+  Link* link = agentlinksvc::link();
+  if (link && !closed && link->kbKid() != kid) {
+    // An answer keyboard opened from that form took the link's one keyboard: open ours again.
+    agentlinksvc::setTyping(true);
+    sendLayout();
+  }
+  const agentlink::Attention* att = link ? link->model().attentionForSession(sid) : nullptr;
   RenderLock lock(*this);
-  needsYou = link && link->model().attentionForSession(sid) != nullptr;
+  needsYou = att && att->rid != ansRid;                  // the question being answered is open by design
   if (!needsYou && err == Err::Denied) err = Err::None;  // answered: taps type again
   shownHash = contentHash();                             // the activity manager repaints this screen now
+}
+
+void AgentKeysActivity::openReview() {
+  auto screen = makeUniqueNoThrow<AgentReviewActivity>(renderer, mappedInput, answering, composed());
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: review screen (%u bytes)", static_cast<unsigned>(sizeof(AgentReviewActivity)));
+    return;
+  }
+  LOG_INF("ALINK", "keys: review of kid %u opened", static_cast<unsigned>(kid));
+  startActivityForResult(std::move(screen), [this](const ActivityResult& r) { returnedFromReview(r); });
+}
+
+void AgentKeysActivity::returnedFromReview(const ActivityResult& result) {
+  down = false;
+  if (!result.isCancelled) {
+    // The review's Send/Done was accepted (it waited for the result itself): close this screen
+    // the same way its own Send does (kb_end keeps the draft; an answer keyboard is likely closed
+    // already, which kbEnd(false) then no-ops on harmlessly).
+    sendWords = wordCount();
+    close(true);
+    return;
+  }
+  // Back, or a word tap there (kb_sel already sent): loop() reads the link fresh next pass.
+  if (const auto* sel = std::get_if<IntervalResult>(&result.data)) selCmd = sel->value;
+  RenderLock lock(*this);
+  shownHash = contentHash();
 }
 
 bool AgentKeysActivity::swipeableAt(const int key, const int x) const {
@@ -367,6 +486,7 @@ void AgentKeysActivity::sendSwipe(Link& link) {
   if (link.kbStroke(seq + 1, path.points(), path.size())) {
     ++seq;
     pendingCp[seq % PENDING] = CP_SWIPE;
+    strokeSeq = seq;  // a selection, if any, is busy until this is answered
   }
   LOG_DBG("ALINK", "keys: swipe seq %u, %u points, %u ms", static_cast<unsigned>(seq),
           static_cast<unsigned>(path.size()), static_cast<unsigned>(path.durationMs()));
@@ -409,7 +529,16 @@ int AgentKeysActivity::keyAt(const int x, const int y) const {
 
 int AgentKeysActivity::candAt(const int x, const int y) const {
   if (tilesShown || !stripBox.contains(x, y)) return -1;
-  return (x - stripBox.x) * static_cast<int>(agentlink::KB_MAX_CANDS) / stripBox.w;
+  // A selected word adds a Delete cell at the right: one more column, not counted here.
+  const int cols = static_cast<int>(agentlink::KB_MAX_CANDS) + (selLen > 0 ? 1 : 0);
+  const int col = (x - stripBox.x) * cols / stripBox.w;
+  return col < static_cast<int>(agentlink::KB_MAX_CANDS) ? col : -1;
+}
+
+bool AgentKeysActivity::deleteAt(const int x, const int y) const {
+  if (selLen == 0 || tilesShown || !stripBox.contains(x, y)) return false;
+  const int cols = static_cast<int>(agentlink::KB_MAX_CANDS) + 1;
+  return (x - stripBox.x) * cols / stripBox.w == static_cast<int>(agentlink::KB_MAX_CANDS);
 }
 
 void AgentKeysActivity::handleTouch() {
@@ -425,6 +554,8 @@ void AgentKeysActivity::handleTouch() {
     downCand = candAt(x, y);
     downTile = tileAt(x, y);
     downStrip = !tilesShown && stripBox.contains(x, y);
+    downText = textBox.contains(x, y);
+    downDelete = deleteAt(x, y);
     downSwipeable = swipeableAt(downKey, x);
     path.begin(x, y);
   }
@@ -445,7 +576,12 @@ void AgentKeysActivity::handleTouch() {
     const bool stillOn = k.box.contains(lastX, lastY);
     if (k.cp == CP_SEND) {
       if (!stillOn) return;
-      if (held >= agentlink::KB_SEND_HOLD_MS) {
+      if (answering) {
+        // Done: a tap, no hold (the daemon keeps the draft and closes the keyboard itself).
+        holdHint = false;
+        sendCmd = link->kbSend(0);
+        sendWords = wordCount();
+      } else if (held >= agentlink::KB_SEND_HOLD_MS) {
         holdHint = false;
         sendCmd = link->kbSend(static_cast<uint32_t>(held));
         sendWords = wordCount();
@@ -497,6 +633,32 @@ void AgentKeysActivity::handleTouch() {
     if (link->kbStroke(seq + 1, pts, 2)) {
       ++seq;
       pendingCp[seq % PENDING] = k.cp;
+      strokeSeq = seq;  // a selection, if any, is busy until this is answered
+    }
+    return;
+  }
+  // The Delete cell, right of the candidates while a word is selected: erases it (the daemon
+  // clears the selection too, same as a word backspace).
+  if (downDelete && deleteAt(lastX, lastY) && err == Err::None) {
+    holdHint = false;
+    delCmd = link->kbDel(agentlink::KbDel::Word);
+    return;
+  }
+  // Holding the text box opens the full-composition review; a short tap there selects or clears
+  // the tapped word (only once nothing of ours is still unanswered, so the offset is trusted).
+  if (downText && textBox.contains(lastX, lastY)) {
+    if (held >= TEXT_HOLD_MS) {
+      // Reviewing hands the composition's bookkeeping to another screen, which sends its own
+      // kb_text/kb_sel/kb_send: wait for anything of ours still unanswered first, same as a tap.
+      if (!selBusy()) openReview();
+      return;
+    }
+    if (selectable() && !selBusy()) {
+      const int64_t hit = textHitAt(lastX, lastY);
+      if (hit != NO_WORD_HIT) {
+        const int64_t off = (hit >= 0 && selLen > 0 && static_cast<uint32_t>(hit) == selOff) ? -1 : hit;
+        selCmd = link->kbSel(off);
+      }
     }
     return;
   }
@@ -504,6 +666,7 @@ void AgentKeysActivity::handleTouch() {
   if (downTile >= 0 && tileAt(lastX, lastY) == downTile && err != Err::Unsupported) {
     replyCmd = link->kbReply(static_cast<uint8_t>(downTile));
     replyAt = millis();
+    replyWait = true;  // the repaint waits for this too, but only up to REPLY_WAIT_MS
     LOG_INF("ALINK", "keys: tile %d -> %u", downTile, static_cast<unsigned>(replyCmd));
     showTiles(false);
     return;
@@ -531,13 +694,19 @@ void AgentKeysActivity::loop() {
   // keyboard it kept keeps its words).
   if (link->welcomeCount() != welcomes && link->state() == agentlink::LinkState::Linked) {
     welcomes = link->welcomeCount();
+    // Nothing sent before it will be answered: unblock selBusy().
+    strokeSeq = 0;
+    pickCmd = delCmd = replyCmd = selCmd = 0;
     sendLayout();
   }
   const agentlink::CmdOutcome& out = link->lastOutcome();
-  const bool waits = link->model().attentionForSession(sid) != nullptr;
+  const agentlink::Attention* att = link->model().attentionForSession(sid);
+  const bool waits = att && att->rid != ansRid;  // the question being answered is open by design
   bool sent = false;
+  bool startRefused = false;
   if (consumed != link->kbCandsReceived() || (pickCmd && out.id == pickCmd) || (sendCmd && out.id == sendCmd) ||
-      (delCmd && out.id == delCmd) || (replyCmd && out.id == replyCmd) || waits != needsYou) {
+      (delCmd && out.id == delCmd) || (replyCmd && out.id == replyCmd) || (selCmd && out.id == selCmd) ||
+      (startCmd && out.id == startCmd) || waits != needsYou) {
     RenderLock lock(*this);  // render() reads the composition
     if (waits != needsYou) {
       needsYou = waits;
@@ -548,7 +717,10 @@ void AgentKeysActivity::loop() {
       // Every answer in order: below 0.27 the composition is rebuilt from them. From 0.27 the
       // latest carries the line (queued taps get one answer, for the latest seq).
       while (consumed < link->kbCandsReceived()) {
-        if (const agentlink::KbCands* c = link->kbCands(consumed)) apply(*c);
+        if (const agentlink::KbCands* c = link->kbCands(consumed)) {
+          apply(*c);
+          if (strokeSeq && c->seq == strokeSeq) strokeSeq = 0;  // this stroke is answered
+        }
         ++consumed;
       }
       const char* l = link->kbLine();
@@ -569,7 +741,16 @@ void AgentKeysActivity::loop() {
     }
     if (replyCmd && out.id == replyCmd) {
       replyCmd = 0;  // the kb_cands before the result carried the new line
+      replyWait = false;
       if (!out.ok) refused(out);
+    }
+    if (selCmd && out.id == selCmd) {
+      selCmd = 0;
+      if (!out.ok) refused(out);  // the kb_cands answering kb_sel already carried sel either way
+    }
+    if (startCmd && out.id == startCmd) {
+      startCmd = 0;
+      startRefused = !out.ok;  // an unknown rid (stale) or a bad qi/non-typed question (denied)
     }
     if (sendCmd && out.id == sendCmd) {
       sendCmd = 0;
@@ -581,6 +762,11 @@ void AgentKeysActivity::loop() {
   if (relayout) {
     relayout = false;
     sendLayout();
+  }
+  if (startRefused) {
+    closed = true;  // no kb_end: the daemon never opened it
+    close(false);   // never really opened at the daemon: nothing to keep, no stuck screen
+    return;
   }
   if (sent) {
     close(true);
@@ -599,9 +785,11 @@ void AgentKeysActivity::loop() {
   handleTouch();
 
   // No feedback per tap or swipe: the box and the candidates repaint once the touches pause, and
-  // after a tile tap once the daemon answered it (one repaint for the keys and the new line).
-  if (replyCmd && millis() - replyAt >= REPLY_WAIT_MS) replyCmd = 0;
-  if (!down && !replyCmd && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
+  // after a tile tap once the daemon answered it (one repaint for the keys and the new line), or
+  // once the UI gives up waiting for that answer (replyCmd itself stays set: selBusy() still
+  // blocks kb_sel on the real, unbounded answer, not this display-only timeout).
+  if (replyWait && millis() - replyAt >= REPLY_WAIT_MS) replyWait = false;
+  if (!down && !replyWait && millis() - lastTapAt >= PAUSE_MS && contentHash() != shownHash) repaint();
 }
 
 void AgentKeysActivity::render(RenderLock&&) {
@@ -619,10 +807,34 @@ void AgentKeysActivity::render(RenderLock&&) {
   const bool spaced = !text.empty() && text.back() == ' ';
   const std::vector<std::string> lines = agentscreens::wrapLines(renderer, font, text, innerW, 64);
   const int first = std::max(0, static_cast<int>(lines.size()) - maxLines);
+  // The selected word (proto 0.32), if it falls inside the shown tail: drawn inverted, taking
+  // priority over the spaced-cursor/current-word drawing below (mutually exclusive by protocol:
+  // typing of any kind clears the selection first).
+  const bool hasSel = compHasTl && selLen > 0;
+  const int64_t lineBase = hasSel ? static_cast<int64_t>(compTl) - static_cast<int64_t>(text.size()) : 0;
+  const int64_t selStart = static_cast<int64_t>(selOff) - lineBase;
+  const int64_t selEnd = selStart + static_cast<int64_t>(selLen);
+  const bool selShown = hasSel && selStart >= 0 && selEnd <= static_cast<int64_t>(text.size());
+  const std::vector<size_t> rows = selShown ? rowStarts(text, lines) : std::vector<size_t>();
   int y = textBox.y + 14;
   for (int i = first; i < static_cast<int>(lines.size()); ++i, y += lineH) {
     const std::string& line = lines[i];
     const bool last = i + 1 == static_cast<int>(lines.size());
+    if (selShown && static_cast<int64_t>(rows[i]) <= selStart && selEnd <= static_cast<int64_t>(rows[i + 1]) &&
+        selEnd - static_cast<int64_t>(rows[i]) <= static_cast<int64_t>(line.size())) {
+      const size_t localOff = static_cast<size_t>(selStart - static_cast<int64_t>(rows[i]));
+      const std::string head = line.substr(0, localOff);
+      const std::string word = line.substr(localOff, selLen);
+      const std::string tail = line.substr(localOff + selLen);
+      const int hx = textBox.x + 16;
+      const int wx = hx + (head.empty() ? 0 : renderer.getTextWidth(font, head.c_str()));
+      if (!head.empty()) renderer.drawText(font, hx, y, head.c_str());
+      const int ww = renderer.getTextWidth(font, word.c_str());
+      renderer.fillRect(wx, y, ww, lineH, true);
+      renderer.drawText(font, wx, y, word.c_str(), false);
+      if (!tail.empty()) renderer.drawText(font, wx + ww, y, tail.c_str());
+      continue;
+    }
     const size_t cut = line.rfind(' ');
     // After a space tap: the words, then a short bar where the next word goes.
     if (last && spaced) {
@@ -669,7 +881,8 @@ void AgentKeysActivity::render(RenderLock&&) {
     renderer.drawText(UI_12_FONT_ID, s.x + (s.w - w) / 2, s.y + (s.h - renderer.getLineHeight(UI_12_FONT_ID)) / 2, hold,
                       true, EpdFontFamily::BOLD);
   } else {
-    const int cellW = s.w / static_cast<int>(agentlink::KB_MAX_CANDS);
+    const int cols = static_cast<int>(agentlink::KB_MAX_CANDS) + (selLen > 0 ? 1 : 0);
+    const int cellW = s.w / cols;
     const int maxW = cellW - 12;
     // A long candidate steps down from Label to Fine; one that still does not fit is cut keeping its
     // end ("in…ational" beside "in…rmation"): candidates share their start.
@@ -689,6 +902,15 @@ void AgentKeysActivity::render(RenderLock&&) {
       renderer.drawText(font, cx + (cellW - tw) / 2, s.y + (s.h - ch) / 2, t.c_str(), true, style);
       if (isTyped) renderer.fillRect(cx + 8, s.y + s.h - 8, cellW - 16, HEAVY, true);
     }
+    if (selLen > 0) {
+      // The Delete cell, right of the candidates: erases the selected word.
+      const int dx = s.x + static_cast<int>(agentlink::KB_MAX_CANDS) * cellW;
+      renderer.fillRect(dx, s.y + 8, LINE, s.h - 16, true);
+      const char* del = tr(STR_DELETE);
+      const int dw = renderer.getTextWidth(UI_12_FONT_ID, del, EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, dx + (cellW - dw) / 2, s.y + (s.h - renderer.getLineHeight(UI_12_FONT_ID)) / 2,
+                        del, true, EpdFontFamily::BOLD);
+    }
   }
 
   // The keys.
@@ -702,7 +924,13 @@ void AgentKeysActivity::render(RenderLock&&) {
     if (err == Err::Unsupported) continue;
     renderer.drawRoundedRect(b.x, b.y, b.w, b.h, LINE, RADIUS, true);
     if (k.cp == CP_SEND) {
-      centred(renderer, agentglyph::send32, b);
+      if (answering) {
+        const char* done = tr(STR_AGENTS_DONE);
+        const int w = renderer.getTextWidth(UI_12_FONT_ID, done, EpdFontFamily::BOLD);
+        renderer.drawText(UI_12_FONT_ID, b.x + (b.w - w) / 2, b.y + (b.h - lh) / 2, done, true, EpdFontFamily::BOLD);
+      } else {
+        centred(renderer, agentglyph::send32, b);
+      }
     } else if (k.cp == CP_TILES) {
       centred(renderer, tilesShown ? agentglyph::keyboard24 : agentglyph::bolt24, b);
     } else if (k.cp == agentlink::KB_CP_BACKSPACE) {

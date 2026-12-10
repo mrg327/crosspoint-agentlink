@@ -463,8 +463,9 @@ TEST(Model, AttentionsAreBounded) {
 }
 
 TEST(Model, SizeStaysWithinBudget) {
-  // The whole link (buffers, model, detail) is allocated once while USB is up.
-  EXPECT_LT(sizeof(Link), 32u * 1024u);
+  // The whole link (buffers, model, detail) is allocated once while the link is up. These are the X4 Pro's
+  // limits (6 x 6 questions with descriptions); the link lives in PSRAM there.
+  EXPECT_LT(sizeof(Link), 64u * 1024u);
   printf("sizeof(Link) = %zu, Model = %zu, Attention = %zu, Session = %zu\n", sizeof(Link), sizeof(Model),
          sizeof(Attention), sizeof(Session));
 }
@@ -479,10 +480,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 31], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 32], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "1f"
+      "20"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -490,10 +491,11 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
       "65312e302e30"
       "0348a1b2c3d4e5f60000";
   EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + want.size() / 2), unhex(want.c_str()));
-  // caps feats [focus, ack, approve, reply] close the body
+  // caps feats [focus, ack, approve, reply], then ql [6, 6] (proto 0.32) close the body
   const auto tail = unhex(
       "0884"
-      "00010203");
+      "00010203"
+      "0b820606");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
 }
 
@@ -506,9 +508,10 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
   // feats [focus, ack, approve, reply, keys]: keys is 8, inside feats' 0..8; no new minor
   const auto tail = unhex(
       "0885"
-      "0001020308");
+      "0001020308"
+      "0b820606");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a3008200181f"));  // [0, 31]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001820"));  // [0, 32]
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1677,9 +1680,10 @@ TEST(Power, HelloClaimsFeaturePowerInFeatsMore) {
   // feats [focus, ack, approve, reply], feats_more [power]; no ext: power is at the protocol minor
   const auto tail = unhex(
       "088400010203"
-      "0a810a");
+      "0a810a"
+      "0b820606");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  const auto caps = unhex("02aa");  // disp + 8 keys + feats_more
+  const auto caps = unhex("02ab");  // disp + 8 keys + feats_more + ql
   EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
 
   // With firmware updates too: ext {fw}, then feats_more [ota, power].
@@ -1690,9 +1694,10 @@ TEST(Power, HelloClaimsFeaturePowerInFeatsMore) {
   const auto both = bodyOf(fx.port.sent()[0]);
   const auto tail2 = unhex(
       "09a162667715"
-      "0a82090a");
+      "0a82090a"
+      "0b820606");
   EXPECT_TRUE(std::equal(tail2.rbegin(), tail2.rend(), both.rbegin()));
-  const auto caps2 = unhex("02ab");
+  const auto caps2 = unhex("02ac");
   EXPECT_NE(std::search(both.begin(), both.end(), caps2.begin(), caps2.end()), both.end());
 }
 
@@ -1811,9 +1816,11 @@ Fixture folio(const uint32_t minor = 30) {
 }  // namespace
 
 TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
-  EXPECT_EQ(MAX_SESSIONS, 12u);
+  EXPECT_EQ(MAX_SESSIONS, 15u);
   EXPECT_EQ(MAX_ATTENTIONS, 4u);
-  EXPECT_EQ(PROTO_MINOR, 31u);
+  EXPECT_EQ(MAX_QUESTIONS, 6u);
+  EXPECT_EQ(MAX_QUESTION_OPTS, 6u);
+  EXPECT_EQ(PROTO_MINOR, 32u);
 }
 
 TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
@@ -1823,16 +1830,16 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
   fx.link = std::make_unique<Link>(fx.port, fx.cfg);
   fx.link->tick(fx.now);
   const auto body = bodyOf(fx.port.sent()[0]);
-  // proto [0, 31]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
-  // feats [focus, ack, approve, reply], feats_more [graph, usage]}
+  // proto [0, 32]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
+  // feats [focus, ack, approve, reply], feats_more [graph, usage], ql [6, 6]}
   const char* want =
       "a3"
-      "008200181f"
+      "0082001820"
       "01a4000101"
       "69787465696e6b2d7834"
       "0265312e302e30"
       "0348a1b2c3d4e5f60000"
-      "02aa"
+      "02ab"
       "00a40001011901e00219032003f4"
       "018101"
       "0207"
@@ -1842,7 +1849,8 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
       "06f5"
       "07191000"
       "088400010203"
-      "0a820c0d";
+      "0a820c0d"
+      "0b820606";
   EXPECT_EQ(body, unhex(want));
 }
 
@@ -1858,9 +1866,10 @@ TEST(Folio, FeatsMoreIsAscendingWithEveryFlag) {
   const auto body = bodyOf(fx.port.sent()[0]);
   const auto tail = unhex(
       "09a162667715"
-      "0a84090a0c0d");
+      "0a84090a0c0d"
+      "0b820606");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  const auto caps = unhex("02ab");  // disp + 8 keys + ext + feats_more
+  const auto caps = unhex("02ac");  // disp + 8 keys + ext + feats_more + ql
   EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
 }
 
@@ -2363,4 +2372,373 @@ TEST(Folio, AttentionKeepsHush) {
   fx.approval(32, 2);  // without the key
   ASSERT_NE(fx.link->model().attentionFor(32), nullptr);
   EXPECT_FALSE(fx.link->model().attentionFor(32)->hush);
+}
+
+// ---- proto 0.32: editing any word, typed answers ----------------------------------------------------
+
+namespace {
+void feedBody(Fixture& fx, const uint8_t* buf, const size_t n) {
+  const auto f = frameOf({buf, buf + n});
+  fx.link->feed(f.data(), f.size(), fx.now);
+}
+
+// A kb_cands for keyboard `kid` with `line`, tl and, when selLen > 0, sel [selOff, selLen].
+void kbCandsSel(Fixture& fx, const uint32_t kid, const uint32_t seq, const std::string& line, const uint32_t tl,
+                const uint32_t selOff = 0, const uint32_t selLen = 0) {
+  std::vector<uint8_t> buf(line.size() + 48);
+  CborWriter w(buf.data(), buf.size());
+  w.map(2);
+  w.uint(0);
+  w.uint(22);
+  w.uint(3);
+  w.map(selLen ? 6 : 5);
+  w.uint(0);
+  w.uint(kid);
+  w.uint(1);
+  w.uint(seq);
+  w.uint(2);
+  w.array(1);
+  w.text("flash");
+  w.uint(5);
+  w.text(line.c_str());
+  w.uint(6);
+  w.uint(tl);
+  if (selLen) {
+    w.uint(7);
+    w.array(2);
+    w.uint(selOff);
+    w.uint(selLen);
+  }
+  ASSERT_TRUE(w.ok());
+  feedBody(fx, buf.data(), w.size());
+}
+
+// Request 30 of session 3: q0 text (dt "fast"), q1 choice with Other (df bit 1, a description, df bit 3 beyond
+// its options), q2 bool, q3 an unknown kind.
+void typedQuestions(Fixture& fx) {
+  uint8_t buf[256];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(AL_MT_ATTENTION);
+  w.uint(3);
+  w.map(5);
+  w.uint(0);
+  w.uint(30);
+  w.uint(1);
+  w.uint(3);
+  w.uint(2);
+  w.uint(AL_ATT_KIND_QUESTION);
+  w.uint(3);
+  w.text("4 questions");
+  w.uint(16);
+  w.array(4);
+  w.map(5);  // q0
+  w.uint(0);
+  w.text("Name");
+  w.uint(1);
+  w.text("Project name?");
+  w.uint(2);
+  w.array(0);
+  w.uint(4);
+  w.uint(2);
+  w.uint(6);
+  w.text("fast");
+  w.map(5);  // q1
+  w.uint(0);
+  w.text("Lang");
+  w.uint(1);
+  w.text("Language?");
+  w.uint(2);
+  w.array(2);
+  w.map(2);
+  w.uint(0);
+  w.text("Rust");
+  w.uint(1);
+  w.text("Safe and fast");
+  w.map(1);
+  w.uint(0);
+  w.text("Go");
+  w.uint(5);
+  w.uint(0x0A);
+  w.uint(7);
+  w.boolean(true);
+  w.map(4);  // q2
+  w.uint(0);
+  w.text("Tests");
+  w.uint(1);
+  w.text("Add tests?");
+  w.uint(2);
+  w.array(2);
+  w.map(1);
+  w.uint(0);
+  w.text("Yes");
+  w.map(1);
+  w.uint(0);
+  w.text("No");
+  w.uint(4);
+  w.uint(1);
+  w.map(4);  // q3
+  w.uint(0);
+  w.text("New");
+  w.uint(1);
+  w.text("Later kind?");
+  w.uint(2);
+  w.array(1);
+  w.map(1);
+  w.uint(0);
+  w.text("A");
+  w.uint(4);
+  w.uint(9);
+  ASSERT_TRUE(w.ok());
+  feedBody(fx, buf, w.size());
+}
+
+// A result for `re` with err and qi.
+void resultQi(Fixture& fx, const uint32_t re, const uint8_t err, const uint8_t qi) {
+  uint8_t buf[32];
+  CborWriter w(buf, sizeof(buf));
+  w.map(4);
+  w.uint(0);
+  w.uint(AL_MT_RESULT);
+  w.uint(1);
+  w.uint(78);
+  w.uint(2);
+  w.uint(re);
+  w.uint(3);
+  w.map(3);
+  w.uint(0);
+  w.boolean(false);
+  w.uint(1);
+  w.uint(err);
+  w.uint(4);
+  w.uint(qi);
+  feedBody(fx, buf, w.size());
+}
+
+Fixture keys32(const uint32_t minor = 32) {
+  Fixture fx;
+  fx.linkUp();
+  welcomeKeysAt(fx, minor);
+  fx.port.sent();
+  return fx;
+}
+}  // namespace
+
+TEST(Keys32, QuestionsCarryKindDefaultsOtherAndDescriptions) {
+  Fixture fx;
+  fx.linkUp();
+  typedQuestions(fx);
+  const Attention* a = fx.link->model().attentionFor(30);
+  ASSERT_NE(a, nullptr);
+  ASSERT_EQ(a->questionCount, 4);
+  const Question* q = a->questions;
+  EXPECT_EQ(q[0].kind, QuestionKind::Text);
+  EXPECT_STREQ(q[0].defText, "fast");
+  EXPECT_TRUE(q[0].typedOnly());
+  EXPECT_EQ(q[1].kind, QuestionKind::Choice);
+  EXPECT_TRUE(q[1].other);
+  EXPECT_TRUE(q[1].typed());
+  EXPECT_FALSE(q[1].typedOnly());
+  EXPECT_EQ(q[1].defPicks, 0x02);  // bit 3 names no option
+  EXPECT_STREQ(q[1].descs[0], "Safe and fast");
+  EXPECT_STREQ(q[1].descs[1], "");
+  EXPECT_EQ(q[2].kind, QuestionKind::Bool);
+  EXPECT_FALSE(q[2].typed());
+  EXPECT_EQ(q[3].kind, QuestionKind::Choice);  // an unknown kind
+}
+
+TEST(Keys32, KbSelAndKbTextGoOnlyToA032Daemon) {
+  {
+    Fixture old = keys32(31);
+    ASSERT_NE(old.link->kbStart(5, 3, KEYS3, 3), 0u);
+    old.port.sent();
+    char page[64];
+    EXPECT_EQ(old.link->kbSel(6), 0u);
+    EXPECT_EQ(old.link->kbText(0, page, sizeof(page)), 0u);
+    EXPECT_TRUE(old.port.sent().empty());
+  }
+  Fixture fx = keys32();
+  char page[64];
+  EXPECT_EQ(fx.link->kbSel(6), 0u);  // no keyboard open
+  ASSERT_NE(fx.link->kbStart(5, 3, KEYS3, 3), 0u);
+  fx.port.sent();
+  ASSERT_NE(fx.link->kbSel(6), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3001821010303"
+                                             "06"));  // cmd_kb_sel: sid 3, arg 6
+  ASSERT_NE(fx.link->kbSel(-1), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a20018210103"));  // cmd_kb_sel_clear
+  const uint32_t id = fx.link->kbText(0, page, sizeof(page));
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), unhex("a3001822010303"
+                                             "00"));  // cmd_kb_text: sid 3, arg 0
+  EXPECT_EQ(fx.link->kbTextPage().state, KbTextPage::State::Waiting);
+
+  kbCandsSel(fx, 5, 1, "hello flash world", 17, 6, 5);
+  const KbCands* c = fx.link->kbCands(0);
+  ASSERT_NE(c, nullptr);
+  EXPECT_TRUE(c->hasTl);
+  EXPECT_EQ(c->tl, 17u);
+  EXPECT_EQ(c->selOff, 6u);
+  EXPECT_EQ(c->selLen, 5u);
+
+  // kb_text: kid 5, off 0, "hello flash world", tl 17, sel [6, 5]; then its result.
+  uint8_t buf[64];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(33);
+  w.uint(3);
+  w.map(5);
+  w.uint(0);
+  w.uint(5);
+  w.uint(1);
+  w.uint(0);
+  w.uint(2);
+  w.text("hello flash world");
+  w.uint(3);
+  w.uint(17);
+  w.uint(4);
+  w.array(2);
+  w.uint(6);
+  w.uint(5);
+  feedBody(fx, buf, w.size());
+  resultFor(fx, id, true);
+  const KbTextPage& p = fx.link->kbTextPage();
+  EXPECT_EQ(p.state, KbTextPage::State::Done);
+  EXPECT_EQ(p.len, 17u);
+  EXPECT_EQ(p.tl, 17u);
+  EXPECT_EQ(p.selOff, 6u);
+  EXPECT_EQ(p.selLen, 5u);
+  EXPECT_STREQ(page, "hello flash world");
+
+  // A result without its page is a failed fetch.
+  const uint32_t id2 = fx.link->kbText(40, page, sizeof(page));
+  ASSERT_NE(id2, 0u);
+  resultFor(fx, id2, true);
+  EXPECT_EQ(fx.link->kbTextPage().state, KbTextPage::State::Failed);
+  EXPECT_EQ(fx.link->kbTextPage().err, AL_RESULT_ERR_STALE);
+}
+
+TEST(Keys32, AnAnswerKeyboardKeepsADraftThatAnswerSends) {
+  {
+    Fixture old = keys32(31);
+    typedQuestions(old);
+    EXPECT_EQ(old.link->kbStartAnswer(9, 30, 0, KEYS3, 3), 0u);  // an older daemon
+  }
+  Fixture fx = keys32();
+  typedQuestions(fx);
+  EXPECT_EQ(fx.link->kbStartAnswer(9, 30, 2, KEYS3, 3), 0u);  // bool: no typed answer
+  EXPECT_EQ(fx.link->kbStartAnswer(9, 30, 4, KEYS3, 3), 0u);  // no such question
+  EXPECT_EQ(fx.link->kbStartAnswer(9, 31, 0, KEYS3, 3), 0u);  // no such request
+  ASSERT_NE(fx.link->kbStartAnswer(9, 30, 0, KEYS3, 3), 0u);
+  const auto start = bodyOf(fx.port.sent()[0]);
+  const auto tail = unhex("03181e0400");  // rid 30, qi 0
+  EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), start.rbegin()));
+  EXPECT_EQ(start[0], 0xa5);
+  EXPECT_TRUE(fx.link->kbAnswering());
+
+  kbCandsSel(fx, 9, 1, "crosspoint", 10);
+  const uint32_t done = fx.link->kbSend(0);  // Done: no hold
+  ASSERT_NE(done, 0u);
+  EXPECT_EQ(fx.link->answerDraft(30), nullptr);  // not before the daemon keeps it
+  resultFor(fx, done, true);
+  EXPECT_EQ(fx.link->kbKid(), 0u);
+  const AnswerDraft* d = fx.link->answerDraft(30);
+  ASSERT_NE(d, nullptr);
+  EXPECT_EQ(d->mask, 0x01);
+  EXPECT_STREQ(d->preview[0], "crosspoint");
+
+  // q1's Other: a long text keeps its end behind an ellipsis; Back (kb_end arg 0) keeps it too.
+  fx.port.sent();
+  ASSERT_NE(fx.link->kbStartAnswer(9, 30, 1, KEYS3, 3), 0u);
+  const std::string line = std::string(60, 'a') + "END";
+  kbCandsSel(fx, 9, 1, line, 200);
+  ASSERT_NE(fx.link->kbEnd(false), 0u);
+  ASSERT_EQ(d->mask, 0x03);
+  EXPECT_EQ(strncmp(d->preview[1], "\xE2\x80\xA6", 3), 0);
+  EXPECT_LE(strlen(d->preview[1]), DRAFT_PREVIEW_MAX);
+  EXPECT_STREQ(d->preview[1] + strlen(d->preview[1]) - 3, "END");
+  fx.port.sent();
+
+  uint8_t picks[4] = {0, 0, 1, 1};
+  EXPECT_EQ(fx.link->answer(30, picks, 4, 1250, 0x04), 0u);  // no draft for q2
+  picks[1] = 1;
+  EXPECT_EQ(fx.link->answer(30, picks, 4, 1250, 0x03), 0u);  // a pick and a draft on q1
+  picks[1] = 0;
+  EXPECT_EQ(fx.link->answer(30, picks, 4, 999, 0x03), 0u);  // the hold still applies
+  const uint32_t ans = fx.link->answer(30, picks, 4, 1250, 0x03);
+  ASSERT_NE(ans, 0u);
+  const auto body = bodyOf(fx.port.sent()[0]);
+  const auto tx = unhex("0a03");
+  EXPECT_TRUE(std::equal(tx.rbegin(), tx.rend(), body.rbegin()));
+
+  // A refused question names its index.
+  resultQi(fx, ans, AL_RESULT_ERR_DENIED, 1);
+  EXPECT_EQ(fx.link->lastOutcome().qi, 1);
+  resultQi(fx, ans, AL_RESULT_ERR_DENIED, 9);
+  EXPECT_EQ(fx.link->lastOutcome().qi, KB_ERR_NONE);  // beyond the model's questions
+
+  // kb_end arg 1 discards only the new composition: the stored draft stays.
+  ASSERT_NE(fx.link->kbStartAnswer(9, 30, 0, KEYS3, 3), 0u);
+  ASSERT_NE(fx.link->kbEnd(true), 0u);
+  EXPECT_EQ(fx.link->answerDraft(30)->mask, 0x03);
+}
+
+// Core's 0.32 vectors (agentlink 18ac37d), as the device reads and builds them.
+TEST(Keys32, MatchesCoreVectors) {
+  Fixture fx = keys32();
+  fx.deliver("base/attention_ask_kinds");  // rid 23, sid 3
+  const Attention* a = fx.link->model().attentionFor(23);
+  ASSERT_NE(a, nullptr);
+  ASSERT_EQ(a->questionCount, 4);
+  EXPECT_EQ(a->questions[0].kind, QuestionKind::Choice);
+  EXPECT_EQ(a->questions[0].defPicks, 2);
+  EXPECT_TRUE(a->questions[0].other);
+  EXPECT_EQ(a->questions[1].kind, QuestionKind::Bool);
+  EXPECT_EQ(a->questions[1].defPicks, 1);
+  EXPECT_EQ(a->questions[2].kind, QuestionKind::Text);
+  EXPECT_STREQ(a->questions[2].defText, "ship it");
+  EXPECT_EQ(a->questions[3].kind, QuestionKind::Number);
+  EXPECT_STREQ(a->questions[3].defText, "3");
+
+  // Drafts for q2 and q3 through answer keyboards (kb_start_answer: rid 23, qi 2), then the answer.
+  for (uint8_t qi = 2; qi <= 3; ++qi) {
+    ASSERT_NE(fx.link->kbStartAnswer(6, 23, qi, KEYS3, 3), 0u);
+    const auto start = bodyOf(fx.port.sent()[0]);
+    const auto want = bodyOf(unhex(vec("ext/keys/kb_start_answer").hex));
+    if (qi == 2) EXPECT_TRUE(std::equal(want.end() - 4, want.end(), start.end() - 4));  // 03 17 04 02
+    kbCandsSel(fx, 6, 1, qi == 2 ? "ship it" : "3", qi == 2 ? 7 : 1);
+    const uint32_t done = fx.link->kbSend(0);
+    ASSERT_NE(done, 0u);
+    resultFor(fx, done, true);
+  }
+  fx.port.sent();
+  const uint8_t picks[4] = {2, 1, 0, 0};
+  ASSERT_NE(fx.link->answer(23, picks, 4, 1250, 0x0c), 0u);
+  EXPECT_EQ(bodyOf(fx.port.sent()[0]), bodyOf(unhex(vec("base/cmd_answer_typed").hex)));
+
+  // Keyboard 5 on session 3: the selection, kb_sel, kb_text and its page.
+  Fixture k = keys32();
+  ASSERT_NE(k.link->kbStart(5, 3, KEYS3, 3), 0u);
+  k.port.sent();
+  k.deliver("ext/keys/kb_cands_sel");
+  const KbCands* c = k.link->kbCands(0);
+  ASSERT_NE(c, nullptr);
+  EXPECT_EQ(c->tl, 17u);
+  EXPECT_EQ(c->selOff, 6u);
+  EXPECT_EQ(c->selLen, 5u);
+  ASSERT_NE(k.link->kbSel(8), 0u);
+  EXPECT_EQ(bodyOf(k.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_sel").hex)));
+  ASSERT_NE(k.link->kbSel(-1), 0u);
+  EXPECT_EQ(bodyOf(k.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_sel_clear").hex)));
+  char page[64];
+  const uint32_t id = k.link->kbText(0, page, sizeof(page));
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(bodyOf(k.port.sent()[0]), bodyOf(unhex(vec("ext/keys/cmd_kb_text").hex)));
+  k.deliver("ext/keys/kb_text");
+  resultFor(k, id, true);
+  EXPECT_EQ(k.link->kbTextPage().state, KbTextPage::State::Done);
+  EXPECT_EQ(k.link->kbTextPage().selOff, 6u);
+  EXPECT_STREQ(page, "hello there world");
 }

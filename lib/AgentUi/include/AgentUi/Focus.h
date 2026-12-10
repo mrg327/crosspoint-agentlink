@@ -81,6 +81,9 @@ enum class FocusAct : uint8_t {
   Review,   // the sheet: "Read it all", tap: opens Review
   Option,   // a row: one of the daemon's options (a grant takes a hold)
   Toggle,   // a row: an option of question `a` (`b` its index); a picked row has a 4 px frame and a check
+  Answer,   // a row: question `a`'s typed answer -- "Other" beside its Toggle rows, or a Text/Number
+            // box on its own; `label` is its current text (a draft, the default, or a placeholder);
+            // tap opens the answer keyboard
   Send,     // the bar's right cell, send, hold 1 s
   Dismiss,  // the bar's left cell (a row of the sheet beside Deny), the check, tap: acknowledges a notice
   More,     // the bar's middle cell, tap: opens the sheet
@@ -137,6 +140,9 @@ void indexFocusExcerpt(const Canvas& canvas, int width, FocusExcerpt& ex);
 constexpr int FOCUS_NODES = static_cast<int>(agentlink::GRAPH_MAX_NODES);
 constexpr int FOCUS_LANES = static_cast<int>(agentlink::GRAPH_MAX_LANES);
 constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
+// A kept option description's bytes (with the null): QUESTION_DESC_CAP 1 (no descriptions on the
+// wire, the default board) keeps none; a board that sends them (the X4 Pro) keeps one short line.
+constexpr int FOCUS_OPT_DESC_CAP = agentlink::QUESTION_DESC_CAP > 1 ? 16 : 1;
 
 struct FocusView {
   // The shell.
@@ -174,6 +180,9 @@ struct FocusView {
   uint8_t qIndex = 0;  // Question and Form: the question shown; qCount on a Form: the picks before Send
   uint8_t qCount = 0;
   char qHeads[agentlink::MAX_QUESTIONS][13] = {};  // a Form's questions, by their headers (the summary)
+  bool qMulti = false;  // the question shown: a multi-select (its Toggle rows draw a box, else a circle)
+  // The question shown: each option's description, under its label (empty: none kept, QUESTION_DESC_CAP 1)
+  char optDescs[agentlink::MAX_QUESTION_OPTS][FOCUS_OPT_DESC_CAP] = {};
   char title[41] = {};
   char note[121] = {};
   char project[33] = {};

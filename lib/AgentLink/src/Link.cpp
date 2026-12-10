@@ -15,6 +15,7 @@ constexpr uint8_t MT_KB_START = 20;
 constexpr uint8_t MT_KB_STROKE = 21;
 constexpr uint8_t MT_KB_CANDS = 22;
 constexpr uint8_t MT_KB_REPLIES = 32;  // proto 0.28
+constexpr uint8_t MT_KB_TEXT = 33;     // proto 0.32
 // protocol/ext/fw.cddl.
 constexpr uint8_t MT_FW_BEGIN = 24;
 constexpr uint8_t MT_FW_CHUNK = 25;
@@ -83,6 +84,24 @@ bool readTextInto(CborReader& r, char* dst, const size_t cap) {
 }
 
 // The end of a text, its last cap - 1 bytes at most, starting on a UTF-8 character boundary.
+// kb_cands.sel / kb_text.sel: [off, len]; anything else is no selection.
+bool readSel(CborReader& r, uint32_t& off, uint32_t& len) {
+  size_t count;
+  if (!r.readArray(count)) return false;
+  uint64_t v[2] = {};
+  for (size_t k = 0; k < count; ++k) {
+    if (k < 2) {
+      if (!r.readUint(v[k])) return false;
+    } else if (!r.skip()) {
+      return false;
+    }
+  }
+  const bool sane = count == 2 && v[0] <= UINT32_MAX && v[1] <= UINT32_MAX;
+  off = sane ? static_cast<uint32_t>(v[0]) : 0;
+  len = sane ? static_cast<uint32_t>(v[1]) : 0;
+  return true;
+}
+
 void copyTail(char* dst, const size_t cap, const char* src, const size_t len) {
   size_t start = len > cap - 1 ? len - (cap - 1) : 0;
   while (start < len && (static_cast<uint8_t>(src[start]) & 0xC0) == 0x80) ++start;
@@ -117,7 +136,13 @@ bool decodeQuestion(CborReader& r, Question& q) {
             uint64_t fk;
             ok = r.readUint(fk);
             if (!ok) break;
-            ok = fk == 0 ? readTextInto(r, q.opts[k], sizeof(q.opts[k])) : r.skip();
+            if (fk == 0) {
+              ok = readTextInto(r, q.opts[k], sizeof(q.opts[k]));
+            } else if (fk == 1) {
+              ok = readTextInto(r, q.descs[k], sizeof(q.descs[k]));
+            } else {
+              ok = r.skip();
+            }
           }
           if (ok) q.optCount = static_cast<uint8_t>(k + 1);
         }
@@ -126,11 +151,31 @@ bool decodeQuestion(CborReader& r, Question& q) {
       case 3:
         ok = r.readBool(q.multi);
         break;
+      case 4: {  // qk (proto 0.32); an unknown kind is a choice
+        uint64_t v;
+        ok = r.readUint(v);
+        q.kind = v <= static_cast<uint64_t>(QuestionKind::Number) ? static_cast<QuestionKind>(v) : QuestionKind::Choice;
+        break;
+      }
+      case 5: {  // df
+        uint64_t v;
+        ok = r.readUint(v);
+        q.defPicks = static_cast<uint8_t>(v);
+        break;
+      }
+      case 6:  // dt
+        ok = readTextInto(r, q.defText, sizeof(q.defText));
+        break;
+      case 7:  // ot
+        ok = r.readBool(q.other);
+        break;
       default:
         ok = r.skip();
     }
     if (!ok) return false;
   }
+  // Options the model dropped cannot be picked by default.
+  q.defPicks &= static_cast<uint8_t>((1u << q.optCount) - 1);
   return true;
 }
 }  // namespace
@@ -174,6 +219,9 @@ void Link::reset() {
   kbCandsN = 0;
   kbLineText[0] = '\0';
   kbTilesN = 0;
+  kbAnsRid = 0;
+  kbDoneId = 0;
+  kbTextRelease();
   use = Usage{};
   ++usageVer;
   grf = Graph{};
@@ -287,7 +335,7 @@ void Link::sendHello() {
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
   const size_t more = (cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0) + (cfg.graph ? 1 : 0) + (cfg.usage ? 1 : 0);
-  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0));
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0) + 1);
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -341,6 +389,10 @@ void Link::sendHello() {
     if (cfg.graph) w.uint(AL_FEATURE_GRAPH);
     if (cfg.usage) w.uint(AL_FEATURE_USAGE);
   }
+  w.uint(11);  // ql (proto 0.32): the questions and options per question the model keeps
+  w.array(2);
+  w.uint(MAX_QUESTIONS);
+  w.uint(MAX_QUESTION_OPTS);
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
@@ -402,12 +454,13 @@ void Link::sendPong(const uint32_t re) {
 }
 
 uint32_t Link::sendCmd(const uint8_t op, const uint32_t sid, const uint32_t rid, const int64_t arg,
-                       const uint32_t holdMs, const uint32_t rh, const uint8_t* picks, const size_t pickCount) {
+                       const uint32_t holdMs, const uint32_t rh, const uint8_t* picks, const size_t pickCount,
+                       const uint8_t typed) {
   if (linkState != LinkState::Linked) return 0;
   uint8_t body[96];
   CborWriter w(body, sizeof(body));
-  const size_t keys =
-      1 + (sid ? 1 : 0) + (rid ? 1 : 0) + (arg >= 0 ? 1 : 0) + (holdMs ? 1 : 0) + (rh ? 1 : 0) + (pickCount ? 2 : 0);
+  const size_t keys = 1 + (sid ? 1 : 0) + (rid ? 1 : 0) + (arg >= 0 ? 1 : 0) + (holdMs ? 1 : 0) + (rh ? 1 : 0) +
+                      (pickCount ? (typed ? 1 : 2) : 0) + (typed ? 1 : 0);
   w.map(keys);
   w.uint(0);
   w.uint(op);
@@ -435,9 +488,16 @@ uint32_t Link::sendCmd(const uint8_t op, const uint32_t sid, const uint32_t rid,
     w.uint(7);
     w.array(pickCount);
     for (size_t i = 0; i < pickCount; ++i) w.uint(picks[i]);
-    w.uint(8);  // aids: no dictated answers
-    w.array(pickCount);
-    for (size_t i = 0; i < pickCount; ++i) w.uint(0);
+    // aids: no dictated answers (left out beside tx, as core's cmd_answer_typed has it)
+    if (!typed) {
+      w.uint(8);
+      w.array(pickCount);
+      for (size_t i = 0; i < pickCount; ++i) w.uint(0);
+    }
+  }
+  if (typed) {
+    w.uint(10);  // tx (proto 0.32): the questions answered by their typed drafts
+    w.uint(typed);
   }
   if (!w.ok()) return 0;
   uint32_t id = 0;
@@ -471,10 +531,19 @@ uint32_t Link::reply(const uint32_t rid, const uint8_t option, const uint32_t ho
   return sendCmd(AL_CMD_OP_REPLY, a->sid, rid, option, holdMs, 0, nullptr, 0);
 }
 
-uint32_t Link::answer(const uint32_t rid, const uint8_t* picks, const size_t count, const uint32_t holdMs) {
+uint32_t Link::answer(const uint32_t rid, const uint8_t* picks, const size_t count, const uint32_t holdMs,
+                      const uint8_t typed) {
   const Attention* a = mdl.attentionFor(rid);
   if (!a || count == 0 || count != a->questionCount || holdMs < APPROVE_HOLD_MS) return 0;
-  return sendCmd(AL_CMD_OP_ANSWER, a->sid, rid, -1, holdMs, 0, picks, count);
+  if (typed) {
+    // Only drafts the daemon holds, and never with a pick on the same question.
+    const AnswerDraft* d = answerDraft(rid);
+    if (minor < QUESTIONS_MINOR || !d || (typed & ~d->mask) != 0 || (typed >> count) != 0) return 0;
+    for (size_t i = 0; i < count; ++i) {
+      if ((typed & (1u << i)) && picks[i] != 0) return 0;
+    }
+  }
+  return sendCmd(AL_CMD_OP_ANSWER, a->sid, rid, -1, holdMs, 0, picks, count, typed);
 }
 
 uint32_t Link::focus(const uint32_t sid, const uint32_t rid) {
@@ -563,6 +632,18 @@ void Link::askLastMessage() {
 }
 
 uint32_t Link::kbStart(const uint32_t kid, const uint32_t sid, const KeyRect* keys, const size_t count) {
+  return kbStartWith(kid, sid, 0, 0, keys, count);
+}
+
+uint32_t Link::kbStartAnswer(const uint32_t kid, const uint32_t rid, const uint8_t qi, const KeyRect* keys,
+                             const size_t count) {
+  const Attention* a = mdl.attentionFor(rid);
+  if (minor < QUESTIONS_MINOR || !a || qi >= a->questionCount || !a->questions[qi].typed()) return 0;
+  return kbStartWith(kid, a->sid, rid, qi, keys, count);
+}
+
+uint32_t Link::kbStartWith(const uint32_t kid, const uint32_t sid, const uint32_t rid, const uint8_t qi,
+                           const KeyRect* keys, const size_t count) {
   if (linkState != LinkState::Linked || !welcomeKeys || kid == 0 || sid == 0 || count == 0 || count > KB_MAX_KEYS) {
     return 0;
   }
@@ -575,24 +656,34 @@ uint32_t Link::kbStart(const uint32_t kid, const uint32_t sid, const KeyRect* ke
     putLe16(p + 6, keys[i].w);
     putLe16(p + 8, keys[i].h);
   }
-  uint8_t body[KB_MAX_KEYS * 10 + 24];
+  uint8_t body[KB_MAX_KEYS * 10 + 40];
   CborWriter w(body, sizeof(body));
-  w.map(3);
+  w.map(rid ? 5 : 3);
   w.uint(0);
   w.uint(kid);
   w.uint(1);
   w.uint(sid);
   w.uint(2);
   w.bytes(packed, count * 10);
+  if (rid) {
+    w.uint(3);
+    w.uint(rid);
+    w.uint(4);
+    w.uint(qi);
+  }
   if (!w.ok()) return 0;
   uint32_t id = 0;
   if (!sendEnvelope(MT_KB_START, body, w.size(), 0, id)) return 0;
-  if (kbOpenKid != kid || kbSid != sid) {
+  if (kbOpenKid != kid || kbSid != sid || kbAnsRid != rid || kbAnsQi != qi) {
     kbCandsN = 0;
     kbTilesN = 0;  // a new keyboard: its own list follows
+    kbTextRelease();
   }
   kbOpenKid = kid;
   kbSid = sid;
+  kbAnsRid = rid;
+  kbAnsQi = qi;
+  kbDoneId = 0;
   return id;
 }
 
@@ -636,16 +727,78 @@ uint32_t Link::kbDel(const KbDel what) {
 }
 
 uint32_t Link::kbSend(const uint32_t holdMs) {
+  if (kbAnswering()) {
+    // Done: the daemon keeps the text as the draft and closes the keyboard (proto 0.32).
+    kbDoneId = sendKbCmd(AL_CMD_OP_KB_SEND, -1, holdMs);
+    return kbDoneId;
+  }
   if (holdMs < KB_SEND_HOLD_MS) return 0;
   return sendKbCmd(AL_CMD_OP_KB_SEND, -1, holdMs);
 }
 
 uint32_t Link::kbEnd(const bool erase) {
   const uint32_t id = sendKbCmd(AL_CMD_OP_KB_END, erase ? 1 : 0, 0);
+  if (id && kbAnswering() && !erase) keepDraft();  // arg 0 keeps the text as the draft
+  closeKeyboard();
+  return id;
+}
+
+void Link::closeKeyboard() {
   kbOpenKid = 0;
   kbSid = 0;
   kbTilesN = 0;
+  kbAnsRid = 0;
+  kbDoneId = 0;
+  kbTextRelease();
+}
+
+void Link::keepDraft() {
+  if (draft.rid != kbAnsRid) draft = AnswerDraft{};
+  draft.rid = kbAnsRid;
+  char* p = draft.preview[kbAnsQi];
+  const KbCands* last = kbCandsN ? &kbRing[(kbCandsN - 1) % KB_CANDS_RING] : nullptr;
+  const size_t len = strlen(kbLineText);
+  if (!last || !last->hasLine || len == 0) {
+    p[0] = '\0';
+    draft.mask &= static_cast<uint8_t>(~(1u << kbAnsQi));
+    return;
+  }
+  // The daemon holds the whole text; the form shows its end when it is longer than the preview.
+  const bool cut = len > DRAFT_PREVIEW_MAX || (last->hasTl && last->tl > len);
+  if (cut) {
+    static const char ELLIPSIS[] = "\xE2\x80\xA6";
+    memcpy(p, ELLIPSIS, 3);
+    copyTail(p + 3, DRAFT_PREVIEW_MAX + 1 - 3, kbLineText, len);
+  } else {
+    memcpy(p, kbLineText, len + 1);
+  }
+  draft.mask |= static_cast<uint8_t>(1u << kbAnsQi);
+}
+
+uint32_t Link::kbSel(const int64_t off) {
+  if (!kbSelecting()) return 0;
+  return sendKbCmd(AL_CMD_OP_KB_SEL, off < 0 ? -1 : off, 0);
+}
+
+uint32_t Link::kbText(const uint32_t off, char* buf, const size_t cap) {
+  if (!kbSelecting() || !buf || cap < 2) return 0;
+  const uint32_t id = sendKbCmd(AL_CMD_OP_KB_TEXT, off, 0);
+  if (!id) return 0;
+  kbTextBuf = buf;
+  kbTextCap = cap;
+  kbTextBuf[0] = '\0';
+  kbTextId = id;
+  kbPage = KbTextPage{};
+  kbPage.state = KbTextPage::State::Waiting;
+  kbPage.off = off;
   return id;
+}
+
+void Link::kbTextRelease() {
+  kbTextBuf = nullptr;
+  kbTextCap = 0;
+  kbTextId = 0;
+  kbPage = KbTextPage{};
 }
 
 uint32_t Link::kbReply(const uint8_t index) {
@@ -800,6 +953,9 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       break;
     case MT_KB_REPLIES:
       decodeKbReplies(body, bodyLen);  // the keyboard screen polls kbTileCount(): no version bump
+      break;
+    case MT_KB_TEXT:
+      decodeKbText(body, bodyLen);  // polled with kbTextPage()
       break;
     case AL_MT_CFG: {
       CborReader b(body, bodyLen);
@@ -1715,6 +1871,13 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
         c.hasLine = ok;
         break;
       }
+      case 6:  // tl (proto 0.32)
+        ok = readSmall(r, c.tl);
+        c.hasTl = ok;
+        break;
+      case 7:  // sel (proto 0.32)
+        ok = readSel(r, c.selOff, c.selLen);
+        break;
       default:
         ok = r.skip();
     }
@@ -1726,6 +1889,48 @@ bool Link::decodeKbCands(const uint8_t* body, const size_t len) {
   kbRing[kbCandsN % KB_CANDS_RING] = c;
   ++kbCandsN;
   if (c.hasLine) memcpy(kbLineText, line, sizeof(kbLineText));
+  return true;
+}
+
+bool Link::decodeKbText(const uint8_t* body, const size_t len) {
+  if (kbOpenKid == 0 || !kbTextBuf || kbPage.state != KbTextPage::State::Waiting) return false;
+  CborReader r(body, len);
+  size_t n;
+  if (!r.readMap(n)) return false;
+  uint32_t kid = 0;
+  KbTextPage p = kbPage;
+  const char* t = nullptr;
+  size_t tlen = 0;
+  for (size_t i = 0; i < n; ++i) {
+    uint64_t key;
+    if (!r.readUint(key)) return false;
+    bool ok;
+    switch (key) {
+      case 0:
+        ok = readSmall(r, kid);
+        break;
+      case 1:
+        ok = readSmall(r, p.off);
+        break;
+      case 2:
+        ok = r.readText(t, tlen);
+        break;
+      case 3:
+        ok = readSmall(r, p.tl);
+        break;
+      case 4:
+        ok = readSel(r, p.selOff, p.selLen);
+        break;
+      default:
+        ok = r.skip();
+    }
+    if (!ok) return false;
+  }
+  if (kid != kbOpenKid || !t) return false;
+  copyText(kbTextBuf, kbTextCap, t, tlen);  // cut on a character boundary when the page is bigger
+  p.len = static_cast<uint32_t>(strlen(kbTextBuf));
+  p.state = KbTextPage::State::Done;  // until its result says otherwise
+  kbPage = p;
   return true;
 }
 
@@ -1789,10 +1994,33 @@ bool Link::decodeResult(const uint8_t* body, const size_t len, const uint32_t re
       case 2:
         ok = readTextInto(r, out.msg, sizeof(out.msg));
         break;
+      case 4:  // qi (proto 0.32): the refused question
+        ok = r.readUint(v);
+        out.qi = static_cast<uint8_t>(v < MAX_QUESTIONS ? v : KB_ERR_NONE);
+        break;
       default:
         ok = r.skip();
     }
     if (!ok) return false;
+  }
+  if (re != 0 && re == kbTextId) {
+    kbTextId = 0;
+    if (out.ok && kbPage.state == KbTextPage::State::Waiting) {
+      kbPage.state = KbTextPage::State::Failed;  // a result without its page
+      kbPage.err = AL_RESULT_ERR_STALE;
+    } else if (kbPage.state == KbTextPage::State::Waiting || !out.ok) {
+      kbPage.state = KbTextPage::State::Failed;
+      kbPage.err = out.err;
+    } else {
+      kbPage.state = KbTextPage::State::Done;
+    }
+  }
+  if (re != 0 && re == kbDoneId) {
+    kbDoneId = 0;
+    if (out.ok && kbAnswering()) {
+      keepDraft();
+      closeKeyboard();  // the daemon closed it
+    }
   }
   if (re != 0 && re == powerId) {
     powerState = out.ok ? PowerAck::Ok : PowerAck::Refused;

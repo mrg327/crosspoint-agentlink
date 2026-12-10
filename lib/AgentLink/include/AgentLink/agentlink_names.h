@@ -124,6 +124,14 @@ typedef enum {
   AL_INPUT_SUB_QUESTION = 1,
 } al_input_sub_t;
 
+/** CDDL `q_kind` (base). */
+typedef enum {
+  AL_Q_KIND_CHOICE = 0,
+  AL_Q_KIND_BOOL = 1,
+  AL_Q_KIND_TEXT = 2,
+  AL_Q_KIND_NUMBER = 3,
+} al_q_kind_t;
+
 /** CDDL `review_kind` (base). */
 typedef enum {
   AL_REVIEW_KIND_DIFF = 1,
@@ -180,6 +188,8 @@ typedef enum {
   AL_CMD_OP_GRAPH = 21,
   AL_CMD_OP_REVIEW = 22,
   AL_CMD_OP_KB_REPLY = 32,
+  AL_CMD_OP_KB_SEL = 33,
+  AL_CMD_OP_KB_TEXT = 34,
 } al_cmd_op_t;
 
 /** CDDL `scroll_unit` (base). */

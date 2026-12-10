@@ -108,8 +108,9 @@ bool canType(const agentlink::Link& link, uint32_t sid);
 // Diagonal lines over a box: content that is no longer live (link lost).
 void drawHatch(const GfxRenderer& renderer, const Box& box);
 
-// Black tabs beside the two side keys: they page here (previous / next).
-void drawSideTabs(const GfxRenderer& renderer);
+// Black tabs beside the two side keys: they page here (previous / next). Omit a tab at either end
+// of the page range so it doesn't invite a turn that goes nowhere.
+void drawSideTabs(const GfxRenderer& renderer, bool showPrev = true, bool showNext = true);
 
 }  // namespace agentscreens
 #endif

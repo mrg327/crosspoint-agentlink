@@ -170,6 +170,10 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
     const agentlink::Question& q = a.questions[out.qIndex];
     copy(out.title, sizeof(out.title), q.header[0] ? q.header : a.title);
     copy(out.question, sizeof(out.question), q.text);
+    out.qMulti = q.multi;
+    for (uint8_t o = 0; o < agentlink::MAX_QUESTION_OPTS; ++o) {
+      copy(out.optDescs[o], sizeof(out.optDescs[o]), o < q.optCount ? q.descs[o] : "");
+    }
     out.content = FocusContent::None;
     setFocusExcerpt(out.excerpt, ReviewKind::Command, "", 0, false);
     return;
@@ -436,6 +440,7 @@ Place placeOf(const FocusView& v, const FocusActView& a, const bool deny) {
     case FocusAct::Reply:
       return Place::Row;
     case FocusAct::Toggle:
+    case FocusAct::Answer:
       return a.a == v.qIndex && !focusSummary(v) ? Place::Row : Place::None;
     default:
       return focusSheetAct(a.act) ? Place::Sheet : Place::None;
@@ -525,8 +530,21 @@ void layoutRequest(const Box& area, const FocusView& v, FocusLayout& out) {
   if (focusSummary(v)) {
     out.question = block;
   } else {
+    // A Toggle row with a description takes ROW_H (its second line); the rest take FOCUS_OPTION_H.
+    // When that would not fit the block (many long-described options on the X4 Pro) every row drops
+    // to FOCUS_OPTION_H instead of trying to fit some but not others.
+    const auto tallAt = [&](const int k) {
+      const FocusActView& a = v.acts[optionActs[k]];
+      return a.act == FocusAct::Toggle && a.b < agentlink::MAX_QUESTION_OPTS && v.optDescs[a.b][0] != '\0';
+    };
+    int total = 0;
+    for (int k = 0; k < options; ++k) {
+      total += tallAt(k) ? ROW_H : FOCUS_OPTION_H;
+      total += k > 0 ? GAP : GAP_ZONE;
+    }
+    const bool fitsTall = total <= block.h;
     for (int k = options - 1; k >= 0; --k) {
-      out.acts[optionActs[k]] = block.cutBottom(FOCUS_OPTION_H);
+      out.acts[optionActs[k]] = block.cutBottom(fitsTall && tallAt(k) ? ROW_H : FOCUS_OPTION_H);
       block.cutBottom(k > 0 ? GAP : GAP_ZONE);
     }
     if (v.variant == FocusVariant::Question || v.variant == FocusVariant::Form) {
@@ -802,8 +820,13 @@ void drawSummary(Canvas& c, const FocusLayout& l, const FocusView& v) {
     size_t n = 0;
     for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
       const FocusActView& a = v.acts[i];
-      if (a.act != FocusAct::Toggle || a.a != q || !a.picked) continue;
-      n += snprintf(picked + n, sizeof(picked) - n, "%s%s", n ? ", " : "", a.label);
+      if (a.a != q || !a.picked) continue;
+      if (a.act == FocusAct::Toggle) {
+        n += snprintf(picked + n, sizeof(picked) - n, "%s%s", n ? ", " : "", a.label);
+      } else if (a.act == FocusAct::Answer && n == 0) {
+        // A typed answer (no option picked): its draft preview, in place of the picks.
+        n += snprintf(picked + n, sizeof(picked) - n, "%s", a.label);
+      }
       if (n >= sizeof(picked) - 1) break;
     }
     Box row = b.cutTop(PITCH_LABEL);
@@ -846,19 +869,64 @@ void drawNoticeLine(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (v.ruleLocked && v.ruleLong) drawNotice(c, l.notice, &ag::monitor24, v.ruleLong);
 }
 
+// A Choice/Bool option, or its "Other" row: a 2 px frame (4 px when picked), the label with its
+// description under it (Fine, when the row is tall enough), and the pick mark at the right -- a
+// circle for a single-select question, a square for a multi-select one, filled when picked. Drawn as
+// shapes, not a glyph: the font has no radio/checkbox character.
+void drawPickRow(Canvas& c, const Box& box, const char* text, const char* desc, const bool multi, const bool picked,
+                 const bool held) {
+  const bool ink = !held;
+  if (held) {
+    c.roundFill(box, RADIUS);
+  } else {
+    c.roundFrame(box, RADIUS, picked ? W_HEAVY : W_LINE);
+  }
+  const int top = box.h > ROW_H ? ROW_H : box.h;
+  const Box mark{box.right() - GAP_ZONE - GLYPH_S, box.y + (top - GLYPH_S) / 2, GLYPH_S, GLYPH_S};
+  if (multi) {
+    c.frame(mark, picked ? W_HEAVY : W_LINE, ink);
+    if (picked) c.fill(mark.inset(5), ink);
+  } else {
+    c.roundFrame(mark, GLYPH_S / 2, picked ? W_HEAVY : W_LINE, ink);
+    if (picked) c.roundFill(mark.inset(5), (GLYPH_S - 10) / 2, ink);
+  }
+  const int x = box.x + GAP_ZONE;
+  const int w = mark.x - GAP - x;
+  if (desc && *desc && box.h >= ROW_H) {
+    textLeft(c, Font::Label, Box{x, box.y + UNIT, w, PITCH_LABEL}, text, ink);
+    textLeft(c, Font::Fine, Box{x, box.y + UNIT + PITCH_LABEL, w, PITCH_FINE}, desc, ink);
+  } else {
+    textLeft(c, Font::Label, Box{x, box.y, w, box.h}, text, ink);
+  }
+}
+
 // The option rows in the content block: a request's options and picks, the Now page's replies.
 void drawOptions(Canvas& c, const FocusLayout& l, const FocusView& v) {
+  // Whether question `qi` has Choice/Bool options: an Other row beside them takes the pick mark too.
+  const auto hasToggle = [&](const uint8_t qi) {
+    for (int j = 0; j < v.actCount && j < FOCUS_ACTS; ++j) {
+      if (v.acts[j].act == FocusAct::Toggle && v.acts[j].a == qi) return true;
+    }
+    return false;
+  };
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
     const FocusActView& a = v.acts[i];
-    const bool row = a.act == FocusAct::Option || a.act == FocusAct::Toggle || a.act == FocusAct::Reply;
+    const bool row =
+        a.act == FocusAct::Option || a.act == FocusAct::Toggle || a.act == FocusAct::Reply || a.act == FocusAct::Answer;
     if (!row || l.acts[i].empty()) continue;
-    OptionView o;
-    o.text = a.label;
-    o.picked = a.picked;
-    o.check = &ag::check24;
-    o.hold = v.lost ? nullptr : holdMark(focusActHoldMs(v, i));
-    o.held = v.armed == i && !v.lost;
-    drawOption(c, l.acts[i], o);
+    const bool held = v.armed == i && !v.lost;
+    if (a.act == FocusAct::Toggle || (a.act == FocusAct::Answer && hasToggle(a.a))) {
+      const char* desc = a.act == FocusAct::Toggle && a.b < agentlink::MAX_QUESTION_OPTS ? v.optDescs[a.b] : nullptr;
+      drawPickRow(c, l.acts[i], a.label, desc, v.qMulti, a.picked, held);
+    } else {
+      OptionView o;
+      o.text = a.label;
+      o.picked = a.picked;
+      o.check = &ag::check24;
+      o.hold = v.lost ? nullptr : holdMark(focusActHoldMs(v, i));
+      o.held = held;
+      drawOption(c, l.acts[i], o);
+    }
     if (v.selected == i && !v.lost) c.fill(Box{l.acts[i].x + GAP_ZONE, l.acts[i].bottom() - 12, 32, W_HEAVY});
   }
 }

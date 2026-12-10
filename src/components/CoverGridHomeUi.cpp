@@ -15,9 +15,8 @@
 #include "icons/folder.h"
 #include "icons/library.h"
 #if defined(CROSSPOINT_AGENTLINK)
+#include <AgentUi/Glyphs.h>
 #include <FreeInkUIIcon.h>
-
-#include "icons/listIcons.h"
 #endif
 #include "icons/settings2.h"
 #include "icons/transfer.h"
@@ -326,7 +325,9 @@ bool CoverGridHomeUi::paintTabIcon(fui::DrawTarget& target, const fui::Rect icon
   const int icon = slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
 #if defined(CROSSPOINT_AGENTLINK)
   if (icon == 5) {
-    target.bitmap(iconRect, fui::bitmapFromIcon(icon_usb_32), fui::BitmapMode::Center);
+    // The agents' spark, same glyph as the list-home theme's Agents row (LyraTheme::iconForName).
+    constexpr freeink::Icon sparkIcon{agentglyph::spark32.size, agentglyph::spark32.size, 0, agentglyph::spark32.bits};
+    target.bitmap(iconRect, fui::bitmapFromIcon(sparkIcon), fui::BitmapMode::Center);
     if (agentsWaiting == 0) return true;
     // Waiting requests: a black disc with the count over the icon's top right, ringed in white so
     // it reads apart from the icon.

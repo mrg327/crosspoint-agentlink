@@ -109,7 +109,7 @@ void checkLayout(const std::string& name, const FocusLayout& l, const FocusView&
   for (int i = 0; i < v.actCount; ++i) rows = rows || onSheet(v, v.acts[i].act);
   for (int i = 0; i < v.actCount; ++i) {
     const FocusActView& a = v.acts[i];
-    if (a.act == FocusAct::Toggle && (a.a != v.qIndex || focusSummary(v))) {
+    if ((a.act == FocusAct::Toggle || a.act == FocusAct::Answer) && (a.a != v.qIndex || focusSummary(v))) {
       EXPECT_TRUE(l.acts[i].empty()) << "act " << i;  // another question's rows
       continue;
     }
@@ -314,6 +314,119 @@ TEST(Focus, OptionsAndNotices) {
   EXPECT_EQ(l.acts[0], l.bar.slots[0]);
   EXPECT_TRUE(l.acts[1].empty());  // on the sheet
   EXPECT_EQ(l.acts[2], l.bar.slots[1]);
+}
+
+// focusRequestFrom() carries the shown question's multi-select flag and option descriptions (proto
+// 0.32's d): the activity has no other way to read them for an always-pure-renderer FocusView.
+TEST(Focus, FocusRequestFromCarriesMultiAndDescriptions) {
+  agentlink::Attention a{};
+  a.rid = 1;
+  a.questionCount = 1;
+  agentlink::Question& q = a.questions[0];
+  q.multi = true;
+  q.optCount = 2;
+  snprintf(q.opts[0], sizeof(q.opts[0]), "A");
+  snprintf(q.opts[1], sizeof(q.opts[1]), "B");
+  if (agentlink::QUESTION_DESC_CAP > 1) snprintf(q.descs[0], sizeof(q.descs[0]), "first");
+  FocusView v;
+  focusRequestFrom(a, nullptr, nullptr, AL_PRIVACY_FULL, 0, 0, v);
+  EXPECT_TRUE(v.qMulti);
+  if (agentlink::QUESTION_DESC_CAP > 1) {
+    EXPECT_STREQ(v.optDescs[0], "first");
+  }
+  EXPECT_STREQ(v.optDescs[1], "");  // no description: empty, not stale from another question
+
+  q.multi = false;
+  FocusView single;
+  focusRequestFrom(a, nullptr, nullptr, AL_PRIVACY_FULL, 0, 0, single);
+  EXPECT_FALSE(single.qMulti);
+}
+
+// An Answer act (a Text/Number box, or Choice/Bool's "Other" row) shares Toggle's placement: shown
+// only on its own question, hidden elsewhere (including the summary).
+TEST(Focus, AnswerActSharesToggleRowPlacement) {
+  FocusView v;
+  v.leaf = FocusLeaf::Request;
+  v.hasRequest = true;
+  v.variant = FocusVariant::Form;
+  v.qCount = 2;
+  v.qIndex = 0;
+  scenes::addAct(v, FocusAct::Toggle, "A", 0, 0);
+  scenes::addAct(v, FocusAct::Answer, "Other", 0);
+  scenes::addAct(v, FocusAct::Toggle, "C", 1, 0);
+  scenes::addAct(v, FocusAct::Answer, "42", 1);
+  scenes::addAct(v, FocusAct::OnPc);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, v, l);
+  checkLayout("answer-q0", l, v, scenes::X4PRO_AREA);
+  EXPECT_FALSE(l.acts[0].empty());  // question 0's Toggle
+  EXPECT_FALSE(l.acts[1].empty());  // question 0's Answer (Other)
+  EXPECT_TRUE(l.acts[2].empty());   // question 1's Toggle: not shown
+  EXPECT_TRUE(l.acts[3].empty());   // question 1's Answer: not shown
+
+  v.qIndex = 1;
+  layoutFocus(scenes::X4PRO_AREA, v, l);
+  checkLayout("answer-q1", l, v, scenes::X4PRO_AREA);
+  EXPECT_TRUE(l.acts[0].empty());
+  EXPECT_TRUE(l.acts[1].empty());
+  EXPECT_FALSE(l.acts[2].empty());
+  EXPECT_FALSE(l.acts[3].empty());
+}
+
+// Choice/Bool rows draw their pick as a shape (a circle for single-select, a square for multi), not a
+// glyph: the font has no radio/checkbox character.
+TEST(Focus, TogglePickIsDrawnAsAShapeNotAGlyph) {
+  for (const bool multi : {false, true}) {
+    FocusView v;
+    v.leaf = FocusLeaf::Request;
+    v.hasRequest = true;
+    v.variant = FocusVariant::Question;
+    v.qCount = 1;
+    v.qIndex = 0;
+    v.qMulti = multi;
+    v.question[0] = '\0';
+    scenes::addAct(v, FocusAct::Toggle, "Yes", 0, 0, true);
+    scenes::addAct(v, FocusAct::Toggle, "No", 0, 1, false);
+    scenes::addAct(v, FocusAct::OnPc);
+    FocusLayout l;
+    layoutFocus(scenes::X4PRO_AREA, v, l);
+    RecordCanvas c;
+    drawFocus(c, l, v);
+    bool sawGlyphInRow = false;
+    bool sawMarkShape = false;
+    for (const auto& op : c.ops()) {
+      if (op.kind == RecordCanvas::Kind::Glyph && (l.acts[0].encloses(op.box) || l.acts[1].encloses(op.box))) {
+        sawGlyphInRow = true;
+      }
+      if ((op.kind == RecordCanvas::Kind::Frame || op.kind == RecordCanvas::Kind::RoundFrame ||
+           op.kind == RecordCanvas::Kind::Fill || op.kind == RecordCanvas::Kind::RoundFill) &&
+          l.acts[0].encloses(op.box) && op.box.w <= GLYPH_S && op.box.h <= GLYPH_S) {
+        sawMarkShape = true;
+      }
+    }
+    EXPECT_FALSE(sawGlyphInRow) << (multi ? "multi" : "single");
+    EXPECT_TRUE(sawMarkShape) << (multi ? "multi" : "single");
+  }
+}
+
+// The summary shows a typed answer (Text/Number, or an unpicked-option "Other") in place of picks
+// when there is one and no option is picked.
+TEST(Focus, SummaryShowsATypedAnswerWhenThereIsNoPick) {
+  FocusView v;
+  v.leaf = FocusLeaf::Request;
+  v.hasRequest = true;
+  v.variant = FocusVariant::Form;
+  v.qCount = 2;
+  v.qIndex = 2;  // the summary page
+  snprintf(v.qHeads[0], sizeof(v.qHeads[0]), "Port");
+  snprintf(v.qHeads[1], sizeof(v.qHeads[1]), "Reason");
+  scenes::addAct(v, FocusAct::Toggle, "3000", 0, 0, false);
+  scenes::addAct(v, FocusAct::Answer, "A custom reason", 1, 0, true);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, v, l);
+  RecordCanvas c;
+  drawFocus(c, l, v);
+  EXPECT_TRUE(says(c, "A custom reason"));
 }
 
 // Forms of up to four questions of four options, each question shown in turn, and the summary.

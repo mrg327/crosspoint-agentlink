@@ -63,6 +63,12 @@ What differs from the X4/X3:
   right corner. Left/Right and touch reach it like the other tabs.
 - **Memory.** The 18 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
   (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
+- **Sessions and questions.** `platformio.agentlink.ini` sets `AGENTLINK_MAX_SESSIONS=15` (8 without
+  it), `AGENTLINK_MAX_ATTENTIONS=4`, and 6 questions of 6 options each (`AGENTLINK_MAX_QUESTIONS`,
+  `AGENTLINK_MAX_QUESTION_OPTS`; 4 × 4 without them). After a restart the daemon may bring back up
+  to 16 open app sessions; the model keeps 15, and a 16th takes the place of the lowest-ranked one.
+  16 would need a new NVS format for the stored day ledger: its ring (`LEDGER_RING` in
+  `lib/AgentUi/include/AgentUi/Colophon.h`) is 16, and it must stay larger than `MAX_SESSIONS`.
 
 ## Run the daemon
 
@@ -83,7 +89,9 @@ leaves the reader to core. While the
 daemon holds the port, a serial monitor cannot; close one to use the other. The keyboard's line,
 character delete and batched taps need core at `e9b4fe9` (proto 0.27) or later; an older daemon
 gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (issue
-20261207-82c5); an older one draws no tiles key.
+20261207-82c5); an older one draws no tiles key. Word selection, paged review and typed answers
+to questions need a daemon with proto 0.32 ([Proto 0.32](#proto-032-editing-any-word-and-typed-answers));
+an older one gets the 0.28 keyboard and pick-only forms.
 
 ## What works
 
@@ -91,7 +99,7 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 28]`, class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 32]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -141,7 +149,7 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
     a box (swipe up/down pages it), then the answers: Allow (black) and Deny as big buttons, Always
     and Open on PC below. Allow and Always need a 1 s / 1.5 s hold (the daemon refuses shorter
     holds); held long enough, it buzzes (no refresh; with vibration off the button inverts
-    instead), and a short tap sends nothing; its hold mark inverts and "Hold to confirm" shows under the answers. Option and question requests list their choices as rows. Answered here or on the PC, the
+    instead), and a short tap sends nothing; its hold mark inverts and "Hold to confirm" shows under the answers. Option and question requests list their choices as rows ([questions](#questions-on-the-reader)). Answered here or on the PC, the
     next waiting request opens, otherwise the screen closes: back to the page from the banner. With
     two waiting, a "1 / 2" chip and side tabs show, and the side keys switch.
   - **Agents.** Tiles, two across, three down: state glyph, project, time since the last state
@@ -247,6 +255,29 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
       pause, once the daemon answered (at most 1.5 s). Send is then held as for typed words: a
       tile never sends. The swap itself is a repaint at the pause, like a layer switch, and sends
       nothing. A request arriving, or Send let go early, brings the strip back to show it.
+    - *Editing any word* (proto 0.32, `kb_sel`). A tap on a word in the text box selects it: the
+      word is drawn inverted, and the strip shows that word's own candidates and a Delete cell.
+      A tap on the same word, or on empty space in the box, clears the selection. While a word is
+      selected: letter taps and a swipe spell it again in its place; a candidate replaces it and
+      it stays selected; `⌫` (tap or hold) and Delete erase it and clear the selection; space only
+      clears the selection; a symbol, a tile or Send clears the selection and then acts at the end
+      of the text, as before. The daemon types every change again from that word to the end; the
+      terminal never gets cursor keys. A tap selects only after the daemon has answered every
+      earlier touch, so the byte offsets match its text. Only words in the box's line (the last
+      120 bytes) can be tapped here; the review reaches the rest.
+    - *Review* (`AgentReviewActivity`, header "Read it all"). Hold the text box 600 ms or more
+      (`TEXT_HOLD_MS`) and let go: a full screen shows the whole text, fetched in pages of up to
+      1024 bytes (`kb_text`). The side keys or a swipe turn the page; Back returns to the keyboard
+      with no change. A tap on a word selects it and goes back to the keyboard with that word
+      selected. Send at the bottom is held 1 s, as on the keyboard (Done in an answer keyboard: a
+      tap). A page that fails shows a cross and "Retry"; tap it to fetch again. Below 0.32 the
+      review shows only the keyboard's own line: no paging and no word taps.
+    - *Answer keyboard* (proto 0.32). A question's Text or Number box, or its Other row, opens
+      the keyboard for that question (`kb_start` with `rid` and `qi`). It types nothing into the
+      terminal and works while the question is open. Send reads Done and needs no hold: the
+      daemon keeps the text as the question's draft and closes the keyboard, and the form comes
+      back. Nothing goes to the agent until Send answers is held on the form. Back keeps the text
+      typed so far as the draft. Word editing, review and tiles work as above.
 - **Memory.** The 18 KB link is one `new` of more than 4 KB, so it lands in PSRAM on its own
   (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`); the RX queue stays in internal RAM.
 
@@ -269,7 +300,9 @@ leaves the reader to core. While the
 daemon holds the port, a serial monitor cannot; close one to use the other. The keyboard's line,
 character delete and batched taps need core at `e9b4fe9` (proto 0.27) or later; an older daemon
 gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (issue
-20261207-82c5); an older one draws no tiles key.
+20261207-82c5); an older one draws no tiles key. Word selection, paged review and typed answers
+to questions need a daemon with proto 0.32 ([Proto 0.32](#proto-032-editing-any-word-and-typed-answers));
+an older one gets the 0.28 keyboard and pick-only forms.
 
 ## What works
 
@@ -277,7 +310,7 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 28]`, class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 32]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -300,7 +333,8 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
     A row needing a hold shows an empty bar, which fills once held long enough ("Release" in the
     hints); letting go earlier sends nothing. The measured hold goes in `hold_ms`.
   - Reply options as rows; an option that grants permission (`grant_mask`) needs the 1.5 s hold.
-  - AskUserQuestion requests (`qs`): toggle rows per option, then Send answers (1 s hold).
+  - AskUserQuestion requests (`qs`): toggle rows per option, then Send answers (1 s hold). Typed
+    answers and the other question kinds: [Questions on the reader](#questions-on-the-reader).
   - Deny, Dismiss (ack), Open on PC (focus with the rid) are single presses.
   - The screen closes when the request is answered or cleared; a refused command shows "Not
     accepted: <daemon message>" in the header.
@@ -314,6 +348,103 @@ gets the pre-0.27 keyboard. The quick-reply tiles need core with proto 0.28 (iss
   sessions with their 160-byte previews, 2 requests; 0.9 KB for the keyboard's last 8 `kb_cands` and 121 B for the latest `line`, 105 B for the quick-reply tile ids), made when USB comes up and freed when it goes.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
+
+## Proto 0.32: editing any word and typed answers
+
+Core PROTOCOL.md §6a (KEYS) and the questions part of 0.32. On the device: `PROTO_MINOR`,
+`KB_SEL_MINOR` and `QUESTIONS_MINOR` are 32 (`lib/AgentLink/include/AgentLink/Link.h`). The device
+uses the new messages only when the daemon's minor is 32 or more (`Link::kbSelecting()`,
+`Link::peerMinor()`); the daemon sends the new keys only to a device at 0.32 or later.
+
+### Questions on the reader
+
+A form shows one question at a time, as before. By kind (`ask_q.qk`):
+
+- **Choice.** One row per option, with its description on a second line when all rows fit. A
+  circle marks a single-choice question, a square a multi-choice one; filled when picked.
+- **Yes / No** (bool). Two rows, Yes and No, picked as for a choice.
+- **Text, Number.** One box. It shows the draft, else the daemon's default text (`dt`) as a hint,
+  else "Type". A tap opens the answer keyboard (above). The daemon checks that a Number draft is a
+  number.
+- **Other.** When the question allows a typed answer (`ot`), a last row "Other" opens the answer
+  keyboard. With a draft it reads "Other: <text>" and is the answer while no option is picked;
+  picking an option wins and the draft is not sent.
+
+Defaults: `df` picks options when a form opens with no picks kept for it. `dt` is only a hint, not
+a draft: to accept it, open the keyboard (it opens with that text) and tap Done.
+
+Send answers shows once every question has a pick or a draft, and is held 1 s. A refusal (for
+example "not a number") shows in the header, and the form turns to the question the daemon names
+(`result.qi`). The device keeps only a 48-byte preview of each draft, for one request at a time
+(`AnswerDraft`); the full text stays in the daemon with the request and goes when the request goes.
+Drafts are never logged.
+
+What the agent gets: for Copilot, typed values (a bool is `true` / `false`, a multi-choice is a
+JSON array of labels, a number is a JSON number, Other is the draft); for Claude, the labels
+("Yes" / "No"). The daemon holds a form only when this reader can show it (`caps.ql`, 6 questions
+of 6 options on the X4 Pro); a larger form is answered on the PC.
+
+With a daemon below 0.32: Text and Number boxes read "Answer on PC" and do nothing, there is no
+Other row, and a form with such a question has no Send answers. The keyboard has no word selection,
+and the review shows only the last line, with no paging.
+
+### Wire changes
+
+| Message | 0.32 change |
+| --- | --- |
+| `hello.caps` key 11, `ql` | `[qn, qo]`: questions per request, options per question the device keeps (`MAX_QUESTIONS`, `MAX_QUESTION_OPTS`). Absent means `[4, 4]` |
+| `ask_q` | 4 `qk` (0 choice, 1 bool, 2 text, 3 number); 5 `df`, default picks as a bitmask; 6 `dt`, default text, at most 48 B; 7 `ot`, a typed Other is allowed; `o` up to 8 |
+| `kb_cands` | 6 `tl`, the whole text's length in bytes, including a pending space; 7 `sel`, the selected word as `[off, len]` (absent: none) |
+| `cmd kb_sel` (op 33) | `arg`: a byte offset; no `arg` clears the selection |
+| `cmd kb_text` (op 34) | `arg`: the start offset. Answer: one `kb_text` (mt 33: 0 kid, 1 off, 2 text at most 1024 B, 3 tl, 4 sel), then the result |
+| `kb_start` | 3 `rid`, 4 `qi`: an answer keyboard for that question |
+| `cmd answer` (op 19) | 10 `tx`: bit i means question i is answered by its draft. `aids` (key 8) is left out when `tx` is present |
+| `result` | 4 `qi`: the question a refused answer names (key 3, `pos`, is a map) |
+
+Rules:
+
+- **kb_sel.** An offset inside a word selects it; on a space, the word after it; at or past `tl`,
+  or no `arg`, clears. The daemon answers one `kb_cands`, then `ok`. No keyboard open: `stale`.
+  It is allowed while typing is refused. The device sends it only when nothing of its own is
+  unanswered.
+- **Edits on a selected word.** Letters or a swipe spell it again; a pick replaces it and keeps it
+  selected; `kb_del` erases it and clears the selection; space only clears; a symbol, `kb_reply`
+  or `kb_send` clears the selection and then acts at the end.
+- **kb_text.** An offset inside a character moves back to its start; at `tl` the page is empty;
+  past `tl`, an empty page at `tl` and `stale`. No keyboard open: `stale` and no page. The text is
+  `<private>` in the daemon's logs and traces.
+- **Answer keyboard.** Its text starts from the draft, else `dt`, else empty. An unknown `rid` is
+  `stale`; a bad `qi` or a question with no typed answer is `denied` (the device then closes the
+  keyboard as Back does). `kb_send` is Done: no hold, nothing typed, the draft kept, the keyboard
+  closed, and no answer sent (no automatic `tx`); empty text clears the draft. `kb_end` with arg 0
+  keeps the text as the draft; arg 1 leaves the draft as it was.
+- **Answer.** Each question has a pick or a `tx` bit, not both. A `tx` bit needs a draft that is
+  not blank and a Text, Number or Other question; a Number draft must be a number. A refusal leaves
+  the request open.
+- **Fallback.** A device below 0.32 gets none of the above and today's 4 × 4 forms. A 0.32 device
+  on an older daemon sends no `kb_sel`, `kb_text`, answer `kb_start` or `tx`.
+
+### Hardware test: word editing, review and questions
+
+On the X4 Pro with a 0.32 daemon, in Kitty, watching the `ALINK` log:
+
+1. Type "the quick brown fox". Tap "quick": it is inverted, the strip shows its candidates and
+   Delete. Swipe "slow": the terminal and the box read "the slow brown fox", "slow" still selected.
+2. Tap a candidate: it replaces the word and stays selected. Tap the word again: the selection goes.
+3. Select "brown", tap `⌫`: "the slow fox", nothing selected. Select "slow", tap space: only the
+   selection goes. Select "the", then tap the bolt and the "yes" tile: "yes" goes at the end.
+4. Type over 120 bytes. Hold the text box 0.6 s: "Read it all" shows the start; the side keys turn
+   pages. Tap a word on page 2: the keyboard comes back with it selected. Back from the review
+   changes nothing. Hold Send there 1 s: the text is sent and the keyboard closes.
+5. A Copilot form with a choice, a yes / no, a text and a number question: default picks are set;
+   the text box shows the default as a hint and Send answers is not shown. Open the text box's
+   keyboard, tap Done (no hold): the form comes back with the default as the answer.
+6. Type "abc" as the number and Done, then hold Send answers: the header shows the refusal and the
+   form turns to the number question. Fix it and send: the agent gets typed values.
+7. Choose Other on the choice question, type a word, Done: the row reads "Other: …". Pick an
+   option: it wins.
+8. With a daemon below 0.32: the text box reads "Answer on PC", no Other row, and holding the text
+   box shows the last line only.
 
 ## BLE (X4 Pro)
 

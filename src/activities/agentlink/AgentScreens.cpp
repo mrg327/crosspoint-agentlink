@@ -193,11 +193,11 @@ void drawHatch(const GfxRenderer& renderer, const Box& box) {
   }
 }
 
-void drawSideTabs(const GfxRenderer& renderer) {
+void drawSideTabs(const GfxRenderer& renderer, const bool showPrev, const bool showNext) {
   const Box area = screenArea(renderer);
   const int y = area.y + area.h * 380 / 800;
-  renderer.fillRoundedRect(area.x, y, 10, 64, 5, false, true, false, true, Color::Black);
-  renderer.fillRoundedRect(area.x + area.w - 10, y, 10, 64, 5, true, false, true, false, Color::Black);
+  if (showPrev) renderer.fillRoundedRect(area.x, y, 10, 64, 5, false, true, false, true, Color::Black);
+  if (showNext) renderer.fillRoundedRect(area.x + area.w - 10, y, 10, 64, 5, true, false, true, false, Color::Black);
 }
 
 }  // namespace agentscreens

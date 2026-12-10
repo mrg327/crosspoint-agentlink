@@ -768,6 +768,11 @@ TEST(DeckUserTest, ARequestLeftForThePcIsMarked) {
   EXPECT_EQ(count(c, agentglyph::monitor24), 1);
   const std::vector<std::string> texts = c.texts();
   EXPECT_EQ(std::count(texts.begin(), texts.end(), std::string("Answer on PC")), 1);
+  // Issue #6: the clear ran (no attention held), so the 48 px lead glyph must not still read
+  // "needs you" (State::Wait) once the request has already left for the PC.
+  EXPECT_EQ(v.lead.state, State::Work);
+  EXPECT_EQ(count(c, stateGlyph<48>(State::Wait)), 0);
+  EXPECT_EQ(count(c, stateGlyph<48>(State::Work)), 1);
 }
 
 TEST(DeckUserTest, TheLeadsFirstContentIsUrgentOnce) {

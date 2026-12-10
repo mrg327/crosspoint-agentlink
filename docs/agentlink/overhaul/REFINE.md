@@ -805,8 +805,13 @@ The sheet, after a tap on More:
   held, black while a finger is on it, "Hold to confirm" on the notice line after a first short
   press.
 - **Several requests:** a "1/3" tag at the right of the title row, tap for the next, as today.
-- **Options and questions:** option rows of 56 px in the content block; picked is a 4 px frame and
-  a check, not a black row. Send takes the bar's right cell once a form is complete.
+- **Options and questions:** option rows of 56 px in the content block. A question's option rows
+  (`drawPickRow`) have a 2 px frame, 4 px when picked, and a mark at the right: a circle for a
+  single choice, a square for a multi-choice, filled when picked. An option's description takes a
+  second line (Fine) when every row of the question fits tall; otherwise no row shows one. A Text
+  or Number question (proto 0.32) has one answer row instead, and a question with Other has an
+  Other row last ([MVP.md](../MVP.md#questions-on-the-reader)). Send takes the bar's right cell
+  once a form is complete.
 - **Zones:** head 0, title 64 to 120, note 120 to 152 (kept empty when there is none), content
   160 to 668, notice 676 to 708, bar 716 to 788. The sheet is anchored at 788 and is 264 px high
   with three rows (the Always row is 104).
@@ -823,6 +828,7 @@ Where each act of the first pass lives (`FocusAct`; the Now page's acts are buil
 | Allow (hold 1 s), Send (hold 1 s) | the bar's right cell |
 | Deny, Dismiss | the bar's left cell |
 | Option, Toggle | option rows in the content block; an option that grants holds 1.5 s, as today |
+| Answer (proto 0.32) | a Text or Number question's box, or the Other row: a tap opens the answer keyboard |
 | Always (hold 1.5 s) | the sheet's first row |
 | On PC | the sheet: "Answer on the PC" |
 | Review | the sheet: "Read it all"; a tap on the content |

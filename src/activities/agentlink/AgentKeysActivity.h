@@ -5,6 +5,7 @@
 #include <AgentLink/Repaint.h>
 #include <AgentLink/Stroke.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -34,13 +35,29 @@
 //
 // A request or question open for the session (the daemon then refuses typing) puts the needs-you
 // disc in the candidate strip; a tap on the strip opens the request (AgentDetailActivity) over
-// the keyboard, which comes back once it is answered.
+// the keyboard, which comes back once it is answered. In answer mode (a question's own keyboard,
+// below) the question being answered is open by design, so its own attention never puts up the
+// disc.
 //
 // Touches (agentlink::StrokePath, classifyStroke): the path is sampled every loop pass while the
 // finger is down. On lift, an extent under 18 px is a tap (on its key, as before); a longer one
 // that started on a letter key (letters layer, not within BACK_EDGE_PX of the left edge) is one
 // word: the whole path in one kb_stroke, which the daemon decodes and types after a space. A drag
 // from space, ⌫, ?12, Send, a symbol or the strip does nothing (so the ⌫ and Send holds stay).
+//
+// Editing any word (proto 0.32, kb_sel/kb_text): a tap on a word in the text box selects it (the
+// candidate strip then shows its candidates plus a Delete cell, and the word is drawn inverted); a
+// tap on the selected word again, or on empty text-box space, clears it. A kb_sel is sent only
+// once nothing else of ours is unanswered (so byte offsets stay in step with the daemon). Holding
+// the text box 600 ms or more opens AgentReviewActivity, a full-screen read of the whole
+// composition with its own paging and word taps; the keyboard stays open underneath it.
+//
+// Answer keyboards (proto 0.32): a question form opens one with the other constructor, to compose
+// its typed answer (kb_start rid/qi). Send reads Done and is a tap, not a hold; once the daemon
+// accepts it, it keeps the draft and closes the keyboard itself. This screen detects that the same
+// way it detects an ordinary Send succeeding (the kb_send outcome's ok), then finishes back to the
+// form; its own kb_end call on the way out is a harmless no-op by then (the daemon's copy is
+// already gone). Back (kb_end false) keeps the draft as typed so far.
 //
 // The panel: the keyboard is drawn once on entry (a half refresh). Taps and swipes give no
 // feedback of their own (no trail): the text box and the candidates repaint (one fast refresh)
@@ -50,6 +67,8 @@
 class AgentKeysActivity final : public Activity {
  public:
   AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid);
+  // An answer keyboard (proto 0.32): composes request `rid`'s typed answer to question `qi`.
+  AgentKeysActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, uint32_t sid, uint32_t rid, uint8_t qi);
 
   void onEnter() override;
   void onExit() override;
@@ -70,6 +89,8 @@ class AgentKeysActivity final : public Activity {
   static constexpr uint16_t CP_TILES = 0xFFFD;  // drawn here, never in kb_start: keys <-> tiles
   static constexpr int TILE_COLS = 2;
   static constexpr int TILE_ROWS = 4;
+  static constexpr unsigned long TEXT_HOLD_MS = 600;  // holding the text box opens the review
+  static constexpr int64_t NO_WORD_HIT = INT64_MIN;   // textHitAt(): selecting isn't possible here
 
   void buildLayout();
   bool sendLayout();
@@ -90,6 +111,8 @@ class AgentKeysActivity final : public Activity {
   // The key's row is covered by the tiles while they are shown (the letter rows).
   bool underTiles(const agentscreens::Box& b) const;
   int candAt(int x, int y) const;
+  // The Delete cell, right of the candidates, while a word is selected.
+  bool deleteAt(int x, int y) const;
   // The tile under a touch while the tiles are shown, else -1.
   int tileAt(int x, int y) const;
   uint8_t tileCount() const;
@@ -99,8 +122,31 @@ class AgentKeysActivity final : public Activity {
   void repaint();
   std::string composed() const;
   size_t wordCount() const;
+  // A daemon this new (kbSelecting()) and the latest kb_cands carried the composition's length: the
+  // shown line's place in it is known, so a word in it can be hit-tested.
+  bool selectable() const;
+  // Nothing of ours (a pick, a delete, a stroke, Send, a tile, a select) is still unanswered: a
+  // kb_sel can go out now and its offsets will match what the daemon has.
+  bool selBusy() const;
+  // The absolute byte offset (in the whole composition) of the word under (x, y) in the text box:
+  // NO_WORD_HIT when !selectable() or outside the box; -1 for a tap on empty text-box space (clears
+  // the selection); else the word's first byte.
+  int64_t textHitAt(int x, int y) const;
+  void openReview();
+  // Back from the review (isCancelled) just refreshes; a send there (!isCancelled) closes this
+  // screen the same way its own Send does.
+  void returnedFromReview(const ActivityResult& result);
 
   uint32_t sid;
+  // An answer keyboard (proto 0.32): the request and question this keyboard composes. ansRid == 0
+  // outside answer mode (a model attention never has rid 0).
+  bool answering = false;
+  uint32_t ansRid = 0;
+  uint8_t ansQi = 0;
+  // An answer keyboard's kb_start, not yet answered: an unknown rid (stale) or a non-typed
+  // question/bad qi (denied) can still refuse it after kbStartAnswer() granted a local id (the
+  // device's attention model raced the daemon's) -- closes this screen the same as Back, no draft.
+  uint32_t startCmd = 0;
   uint32_t kid = 0;
   uint32_t seq = 0;
   uint32_t consumed = 0;  // kb_cands taken from the link
@@ -117,6 +163,15 @@ class AgentKeysActivity final : public Activity {
   bool tapOpen = false;
   bool glue = false;
   std::string prefix;
+  // The latest kb_cands' selection fields (proto 0.32): the whole composition's length and the
+  // selected word's byte range in it (selLen 0 = no word selected). With a selection, `cands`
+  // above holds the selected word's candidates, not the last-typed word's.
+  bool compHasTl = false;
+  uint32_t compTl = 0;
+  uint32_t selOff = 0;
+  uint32_t selLen = 0;
+  uint32_t selCmd = 0;     // kb_sel sent, not yet answered
+  uint32_t strokeSeq = 0;  // a stroke/swipe sent (its seq), not yet answered; 0 = none outstanding
   std::string cands[agentlink::KB_MAX_CANDS];
   uint8_t candCount = 0;
   uint8_t typed = agentlink::KB_ERR_NONE;
@@ -130,8 +185,9 @@ class AgentKeysActivity final : public Activity {
   uint32_t sendCmd = 0;
   size_t sendWords = 0;  // words in the line when Send went out, for the log
   uint32_t delCmd = 0;
-  uint32_t replyCmd = 0;  // a tile tap the daemon has not answered: the repaint waits for it
+  uint32_t replyCmd = 0;  // a tile tap the daemon has not answered: selBusy() blocks kb_sel on it
   unsigned long replyAt = 0;
+  bool replyWait = false;   // display-only: gives up waiting to repaint after REPLY_WAIT_MS
   bool tilesShown = false;  // the tiles in place of the strip and the letter rows
 
   // Touch.
@@ -140,6 +196,8 @@ class AgentKeysActivity final : public Activity {
   int downCand = -1;
   int downTile = -1;
   bool downStrip = false;
+  bool downText = false;       // the touch-down was inside the text box
+  bool downDelete = false;     // the touch-down was on the Delete cell
   bool downSwipeable = false;  // swipeableAt() at touch-down
   agentlink::StrokePath path;  // 1.2 KB: the touch being drawn
   int downX = 0, downY = 0, lastX = 0, lastY = 0;

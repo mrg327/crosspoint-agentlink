@@ -239,8 +239,9 @@ void AgentsActivity::render(RenderLock&&) {
   shown.pet.waking = false;
   agentui::drawDeck(canvas, layout, shown);
   if (agentui::deckShowsPet(shown)) agentday::petShown(false, shown.pet.thanks);
-  // Black tabs at the side keys while they turn the page.
-  if (shown.link == agentui::DeckLink::Live && shown.pages > 1) agentscreens::drawSideTabs(renderer);
+  // Black tabs at the side keys while they turn the page; hide a tab past either end.
+  if (shown.link == agentui::DeckLink::Live && shown.pages > 1)
+    agentscreens::drawSideTabs(renderer, shown.page > 0, shown.page + 1 < shown.pages);
   agentscreens::present(renderer, "deck", started, !opened);
   opened = true;
 }

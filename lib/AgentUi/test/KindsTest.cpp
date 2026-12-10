@@ -57,7 +57,10 @@ TEST(Kinds, ModeMarks) {
 TEST(Kinds, FiveStates) {
   // A waiting question is "needs you": the kind glyph beside it says it is a question.
   EXPECT_EQ(sessionState(AL_SESS_STATE_WORK, true), State::Wait);
-  EXPECT_EQ(sessionState(AL_SESS_STATE_INPUT, false), State::Wait);
+  // Input with no attention held: the clear already ran (answered, expired, handed to the PC); the
+  // turn stays live, not a stale "!" (issue: the mark outlived the request).
+  EXPECT_EQ(sessionState(AL_SESS_STATE_INPUT, false), State::Work);
+  EXPECT_EQ(sessionState(AL_SESS_STATE_INPUT, true), State::Wait);
   EXPECT_EQ(sessionState(AL_SESS_STATE_START, false), State::Work);
   EXPECT_EQ(sessionState(AL_SESS_STATE_WORK, false), State::Work);
   EXPECT_EQ(sessionState(AL_SESS_STATE_ERROR, false), State::Error);

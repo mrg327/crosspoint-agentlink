@@ -99,8 +99,9 @@ const agentglyph::Glyph& kindGlyph(const uint8_t kind) {
 // is a question.
 enum class State : uint8_t { Idle, Work, Done, Wait, Error };
 
-// A session's state as the screens show it: Wait while `waiting` (a request of the session waits)
-// or the agent asks for input, else from the daemon's state.
+// A session's state as the screens show it: Wait while `waiting` (a request of the session waits),
+// else from the daemon's state. Input with nothing waiting (answered, expired, or handed to the PC)
+// shows Work: the turn is still live, same as Pulse's pip for an overflowed request.
 State sessionState(uint8_t state, bool waiting);
 
 // A state's glyph at 16 (the pips), 24, 32 or 48 px.

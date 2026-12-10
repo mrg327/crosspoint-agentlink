@@ -34,7 +34,7 @@ add_library(agentui STATIC ${AGENTUI_ROOT}/src/Text.cpp ${AGENTUI_ROOT}/src/Form
                            ${AGENTLINK_ROOT}/src/Model.cpp)
 target_include_directories(agentui PUBLIC ${AGENTUI_ROOT}/include ${AGENTUI_ROOT}/include/AgentUi
                                           ${AGENTLINK_ROOT}/include)
-target_compile_definitions(agentui PUBLIC AGENTLINK_MAX_SESSIONS=12 AGENTLINK_MAX_ATTENTIONS=4)
+target_compile_definitions(agentui PUBLIC AGENTLINK_MAX_SESSIONS=15 AGENTLINK_MAX_ATTENTIONS=4)
 target_compile_options(agentui PRIVATE -Wall -Wextra -Werror)
 
 # The host canvas and the scenes, shared by the tests and the previews.

@@ -84,7 +84,7 @@ void AgentDetailActivity::onEnter() {
   }
   // It opens on the Request leaf when the agent has a waiting request, otherwise on Now.
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
-  restorePicks();
+  if (!restorePicks()) applyDefaultPicks();
   refresh();
   // A review body on its way: the first paint waits for it a moment (one refresh instead of two).
   if (view.hasRequest && view.loading) {
@@ -149,12 +149,39 @@ void AgentDetailActivity::rebuild() {
 
   if (a && leaf == FocusLeaf::Request) {
     if (a->questionCount > 0) {
+      // Typed (Text/Number, and Choice/Bool's "Other") answers need a daemon that keeps drafts
+      // (proto 0.32); an older one answers picks only.
+      const bool typedOk = link->peerMinor() >= agentlink::QUESTIONS_MINOR;
+      const agentlink::AnswerDraft* draft = typedOk ? link->answerDraft(a->rid) : nullptr;
+      bool complete = true;
       for (uint8_t q = 0; q < a->questionCount; ++q) {
         const agentlink::Question& qu = a->questions[q];
+        const bool hasDraft = draft && (draft->mask & (1u << q)) != 0;
         for (uint8_t o = 0; o < qu.optCount; ++o) add(Kind::Toggle, qu.opts[o], 0, q, o);
+        if (qu.typedOnly()) {
+          // Text/Number: a box with the draft, else dt (the daemon's suggestion), else a hint.
+          const char* shown = !typedOk        ? tr(STR_AGENTS_ANSWER_ON_PC)
+                              : hasDraft      ? draft->preview[q]
+                              : qu.defText[0] ? qu.defText
+                                              : tr(STR_AGENTS_TYPE);
+          add(Kind::Answer, shown, 0, q);
+          buttons[buttonCount - 1].off = !typedOk;
+          complete &= hasDraft;
+        } else {
+          complete &= picks[q] != 0 || (qu.other && hasDraft);
+          if (qu.other && typedOk) {
+            // A draft answers the question only while no option is picked (picking one locally
+            // clears the typed choice -- it is just not sent, the daemon still has it).
+            char label[56];
+            if (hasDraft && picks[q] == 0) {
+              snprintf(label, sizeof(label), "%s: %s", tr(STR_AGENTS_OTHER), draft->preview[q]);
+            } else {
+              snprintf(label, sizeof(label), "%s", tr(STR_AGENTS_OTHER));
+            }
+            add(Kind::Answer, label, 0, q);
+          }
+        }
       }
-      bool complete = true;
-      for (uint8_t q = 0; q < a->questionCount; ++q) complete &= picks[q] != 0;
       if (complete) add(Kind::Send, tr(STR_AGENTS_SEND), agentlink::APPROVE_HOLD_MS);
     } else {
       const bool options = a->offers(AL_ACTION_REPLY) && a->optCount > 0;
@@ -319,6 +346,18 @@ void AgentDetailActivity::rebuild() {
         out.act = FocusAct::Toggle;
         out.picked = b.a < agentlink::MAX_QUESTIONS && (picks[b.a] & (1u << b.b)) != 0;
         break;
+      case Kind::Answer: {
+        out.act = FocusAct::Answer;
+        const agentlink::AnswerDraft* draft = link->answerDraft(rid);
+        const bool hasDraft = draft && b.a < agentlink::MAX_QUESTIONS && (draft->mask & (1u << b.a)) != 0;
+        bool hasOption = false;
+        for (int j = 0; j < buttonCount; ++j) {
+          hasOption = hasOption || (buttons[j].kind == Kind::Toggle && buttons[j].a == b.a);
+        }
+        // With sibling options (Other): the draft is the answer only while none of them is picked.
+        out.picked = hasOption ? (b.a < agentlink::MAX_QUESTIONS && picks[b.a] == 0 && hasDraft) : hasDraft;
+        break;
+      }
       case Kind::Send:
         out.act = FocusAct::Send;
         break;
@@ -337,7 +376,7 @@ void AgentDetailActivity::rebuild() {
       case Kind::Now:
         break;  // the Now leaf's own acts
     }
-    if (b.kind == Kind::Option || b.kind == Kind::Toggle || onSheet(b)) {
+    if (b.kind == Kind::Option || b.kind == Kind::Toggle || b.kind == Kind::Answer || onSheet(b)) {
       agentlink::copyText(out.label, sizeof(out.label), b.label, strlen(b.label));
     }
   }
@@ -389,7 +428,8 @@ void AgentDetailActivity::layout() {
   // The side keys' frame on the sheet is the button Confirm acts on.
   if (view.sheet && sheetRow >= 0 && sheetRow < geo.sheet.count && geo.sheetAct[sheetRow] >= 0) {
     selected = geo.sheetAct[sheetRow];
-  } else if (selected < buttonCount && geo.acts[selected].empty() && buttons[selected].kind != Kind::Toggle) {
+  } else if (selected < buttonCount && geo.acts[selected].empty() && buttons[selected].kind != Kind::Toggle &&
+             buttons[selected].kind != Kind::Answer) {
     // The sheet closed over the button Confirm was on: the first one shown instead.
     for (int i = 0; i < buttonCount; ++i) {
       if (!geo.acts[i].empty()) {
@@ -498,6 +538,24 @@ void AgentDetailActivity::openKeys() {
   startActivityForResult(std::move(screen), [this](const ActivityResult&) { returned(); });
 }
 
+void AgentDetailActivity::openAnswerKeys(const uint8_t qi) {
+  auto screen = makeUniqueNoThrow<AgentKeysActivity>(renderer, mappedInput, sid, rid, qi);
+  if (!screen) {
+    LOG_ERR("ALINK", "OOM: keyboard screen (%u bytes)", static_cast<unsigned>(sizeof(AgentKeysActivity)));
+    return;
+  }
+  startActivityForResult(std::move(screen), [this, qi](const ActivityResult&) {
+    // A typed Other answer replaces the question's picks (a df pick would otherwise win at Submit).
+    const Link* l = agentlinksvc::link();
+    const agentlink::AnswerDraft* draft = l ? l->answerDraft(rid) : nullptr;
+    if (draft && qi < agentlink::MAX_QUESTIONS && (draft->mask & (1u << qi)) != 0) {
+      picks[qi] = 0;
+      keepPicks();
+    }
+    returned();
+  });
+}
+
 void AgentDetailActivity::returned() {
   // The activity manager repaints this screen now; mark what it will show. The screen opened may
   // have fetched into the link's one detail buffer: fetch ours again when it is gone.
@@ -553,6 +611,12 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     openReview();
     return true;
   }
+  if (button.kind == Kind::Answer) {
+    // Opens the answer keyboard; Done keeps the draft there and comes back (no hold, no picks sent).
+    closeSheet();
+    openAnswerKeys(button.a);
+    return true;
+  }
   if (button.holdMs && heldMs < button.holdMs) {
     // Let go too early: nothing is sent. Its hold mark shows inverted and, on a request, the row
     // under the answers says to hold (one repaint).
@@ -596,7 +660,16 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     case Kind::Send: {
       const Attention* a = link->model().attentionFor(rid);
       if (!a) return false;
-      id = link->answer(rid, picks, a->questionCount, heldMs);
+      const agentlink::AnswerDraft* draft = link->answerDraft(rid);
+      uint8_t sendPicks[agentlink::MAX_QUESTIONS];
+      memcpy(sendPicks, picks, sizeof(sendPicks));
+      uint8_t typedMask = 0;
+      for (uint8_t q = 0; q < a->questionCount && q < agentlink::MAX_QUESTIONS; ++q) {
+        const bool hasDraft = draft && (draft->mask & (1u << q)) != 0;
+        if (sendPicks[q] != 0) continue;  // a pick always wins over a draft (Other, locally cleared)
+        if (hasDraft) typedMask |= static_cast<uint8_t>(1u << q);
+      }
+      id = link->answer(rid, sendPicks, a->questionCount, heldMs, typedMask);
       break;
     }
     case Kind::Dismiss:
@@ -687,7 +760,7 @@ bool AgentDetailActivity::switchRequest(const int step) {
     RenderLock lock(*this);
     view.qIndex = 0;
   }
-  restorePicks();
+  if (!restorePicks()) applyDefaultPicks();
   {
     RenderLock lock(*this);
     rebuild();
@@ -730,6 +803,10 @@ bool AgentDetailActivity::switchAgent(const int step) {
   {
     RenderLock lock(*this);
     view.qIndex = 0;
+  }
+  if (!restorePicks()) applyDefaultPicks();
+  {
+    RenderLock lock(*this);
     rebuild();
     layout();
   }
@@ -846,12 +923,25 @@ void AgentDetailActivity::keepPicks() {
   memcpy(m->picks, picks, sizeof(picks));
 }
 
-void AgentDetailActivity::restorePicks() {
+bool AgentDetailActivity::restorePicks() {
   for (const FormMemo& k : formMemo) {
     if (k.rid != rid || !rid) continue;
     memcpy(picks, k.picks, sizeof(picks));
     RenderLock lock(*this);
     view.qIndex = k.qIndex;
+    return true;
+  }
+  return false;
+}
+
+void AgentDetailActivity::applyDefaultPicks() {
+  const Link* link = agentlinksvc::link();
+  const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
+  if (!a) return;
+  for (uint8_t q = 0; q < a->questionCount && q < agentlink::MAX_QUESTIONS; ++q) {
+    const agentlink::Question& qu = a->questions[q];
+    // Text and Number are answered on the keyboard only: df never auto-fills their draft.
+    if (!qu.typedOnly()) picks[q] = static_cast<uint8_t>(qu.defPicks & ((1u << qu.optCount) - 1));
   }
 }
 
@@ -859,9 +949,10 @@ bool AgentDetailActivity::goToQuestion(const int to) {
   {
     RenderLock lock(*this);
     view.qIndex = static_cast<uint8_t>(to);
-    // Confirm moves on with the screen: the new question's first pick; on the summary, Send.
+    // Confirm moves on with the screen: the new question's first pick (or its Answer, Text/Number
+    // has none), on the summary, Send.
     for (int i = 0; i < buttonCount; ++i) {
-      if ((buttons[i].kind == Kind::Toggle && buttons[i].a == view.qIndex) ||
+      if (((buttons[i].kind == Kind::Toggle || buttons[i].kind == Kind::Answer) && buttons[i].a == view.qIndex) ||
           (buttons[i].kind == Kind::Send && view.qIndex == view.qCount)) {
         selected = i;
         break;
@@ -969,6 +1060,8 @@ void AgentDetailActivity::loop() {
       snprintf(feedbackMsg, sizeof(feedbackMsg), "%s", out.msg);
       refusedUntil = millis() + REFUSED_MS;
       if (refusedUntil == 0) refusedUntil = 1;
+      // A refused answer: the daemon names the question still wrong; turn the form to it.
+      if (out.qi < view.qCount) goToQuestion(out.qi);
     }
     scannedVersion = 0;  // rebuild below
     const agentui::FocusCmd sent = sentNow;
@@ -1119,12 +1212,15 @@ void AgentDetailActivity::loop() {
     for (int k = 0; k < buttonCount; ++k) {
       to = (to + (right ? 1 : buttonCount - 1)) % buttonCount;
       // A form shows one question: another question's picks are reached by turning to it.
-      if ((!geo.acts[to].empty() && !buttons[to].off) || buttons[to].kind == Kind::Toggle) break;
+      if ((!geo.acts[to].empty() && !buttons[to].off) || buttons[to].kind == Kind::Toggle ||
+          buttons[to].kind == Kind::Answer) {
+        break;
+      }
     }
     selected = to;
     {
       RenderLock lock(*this);
-      if (buttons[to].kind == Kind::Toggle) view.qIndex = buttons[to].a;
+      if (buttons[to].kind == Kind::Toggle || buttons[to].kind == Kind::Answer) view.qIndex = buttons[to].a;
       rebuild();
       layout();
     }
@@ -1311,7 +1407,7 @@ void AgentDetailActivity::render(RenderLock&&) {
   for (int i = 0; sideClear && i < view.actCount && i < agentui::FOCUS_ACTS; ++i) {
     sideClear = !geo.acts[i].overlaps(left) && !geo.acts[i].overlaps(right);
   }
-  if (sideClear) agentscreens::drawSideTabs(renderer);
+  if (sideClear) agentscreens::drawSideTabs(renderer, geo.page > 0, geo.page + 1 < geo.pageCount);
   agentscreens::present(renderer, "focus", started, !presented);
   presented = true;
   guard.shown(seq, millis());

@@ -21,8 +21,23 @@ constexpr size_t MAX_SESSIONS = AGENTLINK_MAX_SESSIONS;
 constexpr size_t MAX_ATTENTIONS = AGENTLINK_MAX_ATTENTIONS;
 static_assert(MAX_SESSIONS >= 1 && MAX_SESSIONS <= 32, "Model::ordered indexes sessions with a uint8_t");
 constexpr size_t MAX_OPTS = 4;
-constexpr size_t MAX_QUESTIONS = 4;
-constexpr size_t MAX_QUESTION_OPTS = 4;
+// An agent's questions (attention qs): told to the daemon in hello caps.ql (proto 0.32). 4 x 4 by default;
+// the X4 Pro sets 6 x 6. Each option's description keeps QUESTION_DESC_CAP - 1 bytes (1: none kept).
+#ifndef AGENTLINK_MAX_QUESTIONS
+#define AGENTLINK_MAX_QUESTIONS 4
+#endif
+#ifndef AGENTLINK_MAX_QUESTION_OPTS
+#define AGENTLINK_MAX_QUESTION_OPTS 4
+#endif
+#ifndef AGENTLINK_QUESTION_DESC_CAP
+#define AGENTLINK_QUESTION_DESC_CAP 1
+#endif
+constexpr size_t MAX_QUESTIONS = AGENTLINK_MAX_QUESTIONS;
+constexpr size_t MAX_QUESTION_OPTS = AGENTLINK_MAX_QUESTION_OPTS;
+constexpr size_t QUESTION_DESC_CAP = AGENTLINK_QUESTION_DESC_CAP;
+static_assert(MAX_QUESTIONS >= 1 && MAX_QUESTIONS <= 8, "answer picks and tx are 8-bit masks");
+static_assert(MAX_QUESTION_OPTS >= 2 && MAX_QUESTION_OPTS <= 8, "a pick is an 8-bit mask");
+static_assert(QUESTION_DESC_CAP >= 1 && QUESTION_DESC_CAP <= 121, "ask_opt d is <= 120 bytes");
 constexpr size_t DETAIL_MAX = 4096;
 constexpr size_t MAX_REPLIES = 3;  // session.rp: the agent's suggested answers to its question
 constexpr size_t GRAPH_MAX_NODES = 64;
@@ -126,12 +141,24 @@ inline bool waitsOnPc(const Session& s, const bool hasRequest) { return s.state 
 
 inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE || state == AL_SESS_STATE_ERROR; }
 
+// ask_q qk (proto 0.32): how a question is answered.
+enum class QuestionKind : uint8_t { Choice = 0, Bool = 1, Text = 2, Number = 3 };
+
 struct Question {
   char header[17] = {};
   char text[161] = {};
   char opts[MAX_QUESTION_OPTS][49] = {};
+  char descs[MAX_QUESTION_OPTS][QUESTION_DESC_CAP] = {};
+  char defText[49] = {};  // dt: a text or number question's default
   uint8_t optCount = 0;
   bool multi = false;
+  QuestionKind kind = QuestionKind::Choice;
+  uint8_t defPicks = 0;  // df: the options picked by default
+  bool other = false;    // ot: a typed answer is allowed besides the options
+
+  // Answered on the keyboard: always for text and number, by choice for "Other".
+  bool typed() const { return kind == QuestionKind::Text || kind == QuestionKind::Number || other; }
+  bool typedOnly() const { return kind == QuestionKind::Text || kind == QuestionKind::Number; }
 };
 
 struct Attention {
