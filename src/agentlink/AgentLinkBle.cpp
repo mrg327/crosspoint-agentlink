@@ -680,6 +680,12 @@ bool forgetPeer() {
   return ok;
 }
 
+bool hasBond() {
+  static bool known = false;
+  if (up) known = NimBLEDevice::getNumBonds() > 0;
+  return known;
+}
+
 const char* name() { return devName; }
 
 uint32_t reconnects() { return reconnectCount; }

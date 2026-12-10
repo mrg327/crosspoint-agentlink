@@ -72,6 +72,9 @@ void setHome(bool on);
 // Bluetooth is switched off (the radio's master switch) and no USB host is on the cable: no link can
 // come up until one of the two changes. Always false in a build without BLE.
 bool radioOff();
+// A PC is known: one linked since boot, or a bond in the BLE store. Home tells "never paired" from
+// "the PC is not there" by it.
+bool knowsPc();
 
 // The agentlink radio is up.
 bool radioUp();

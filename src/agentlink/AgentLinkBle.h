@@ -59,6 +59,8 @@ void holdPairWindow(const char* why);
 bool pairWindowOpen();
 // Forgets the bond of the last paired PC (test hook).
 bool forgetPeer();
+// The store holds a bond. Read while the stack is up; with it down, what was read last.
+bool hasBond();
 
 const char* name();
 uint32_t reconnects();

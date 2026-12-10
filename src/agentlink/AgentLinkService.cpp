@@ -660,6 +660,15 @@ bool radioOff() {
 #endif
 }
 
+bool knowsPc() {
+  if (lastHost[0]) return true;
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  return agentlinkble::hasBond();
+#else
+  return false;
+#endif
+}
+
 bool busy() {
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   if (agentlinkota::engine().active()) return true;
