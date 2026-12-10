@@ -21,10 +21,14 @@
 // a waiting request asks (an approval with its content in the open, a choice of options, a question,
 // a form of questions, a notice), a notice line, and its answers as one bar of three cells: the left
 // (Deny or Dismiss, a tap), More, the right (Allow or Send, a hold); the rest (Always allow with its
-// rule, Answer on the PC, Read it all) is behind More, on the sheet. The Now page shows what the agent
-// is doing and what you can do to it; the Trail page the turn's calls as a map. The Request page's
-// answers are the activity's (AgentDetailActivity's button board): the view takes them in its order
-// as `acts`. The Now page's acts come from focusNowActs() and what each sends from focusCommand(). The
+// rule, Answer on the PC, Read it all) is behind More, on the sheet. The Now page (REFINE.md 6.6)
+// shows the agent's state in one block (its glyph, what it does, its age) and one content block (the
+// last message, its question with reply rows, the error, the job, the queued message), the notice
+// line and a bar of Type, More and Stop; the rest (Open on the PC, Notify when done, Snooze, Run
+// again) is on the sheet. Details, the Trail page (6.7), holds the agent's model, branch, context and
+// the turn's figures as four lines of tags, and the turn's calls as a map. The Request page's answers
+// are the activity's (AgentDetailActivity's button board): the view takes them in its order as
+// `acts`. The Now page's acts come from focusNowActs() and what each sends from focusCommand(). The
 // layout gives each act its box at the same index. Built in loop(), laid out from Tokens only, drawn
 // through a Canvas.
 namespace agentui {
@@ -60,15 +64,18 @@ enum class FocusAct : uint8_t {
   Send,     // the bar's right cell, send, hold 1 s
   Dismiss,  // the bar's left cell (a row of the sheet beside Deny), the check, tap: acknowledges a notice
   More,     // the bar's middle cell, tap: opens the sheet
-  Keys,     // the Now leaf: the keyboard
-  Message,  // the Now leaf: the message card, opens Review
-  Unqueue,  // the Now leaf: the queued message's cross, tap: drops it
-  Reply,    // the Now leaf: suggested reply `a` as a row, hold 1 s: types it
-  Rerun,    // the Now leaf: a job that ended, hold 1 s: runs it again (in the keyboard's place)
-  Stop,     // the Now leaf: hold 1 s: interrupts the turn
-  Bell,     // the Now leaf: tap: notify when done, on or off
-  Snooze,   // the Now leaf: tap: no banner, pip or glow from this agent for 30 minutes
+  Keys,     // the Now page's left cell: Type, the keyboard
+  Message,  // the Now page: the last message's text, a tap opens it in Review
+  Unqueue,  // the Now page: the queued row's cross, tap: drops it
+  Reply,    // the Now page: suggested reply `a` as an option row, hold 1 s: types it
+  Rerun,    // the Now page's sheet: a job that ended, hold 1 s: runs it again
+  Stop,     // the Now page's right cell while the agent works: hold 1 s: interrupts the turn
+  Bell,     // the Now page's sheet: tap: notify when done, on or off (a 4 px frame and a check when on)
+  Snooze,   // the Now page's sheet: tap: no banner, pip or glow from this agent for 30 minutes, or none
 };
+
+// An act that is a row of the sheet on either page (Dismiss is one only beside Deny).
+bool focusSheetAct(FocusAct act);
 
 constexpr int FOCUS_ACTS = 20;
 struct FocusActView {
@@ -76,7 +83,7 @@ struct FocusActView {
   uint8_t a = 0;
   uint8_t b = 0;
   bool picked = false;
-  bool off = false;     // does nothing (the Now leaf's buttons drawn hatched; a locked Always row)
+  bool off = false;     // does nothing (a locked Always row)
   uint16_t holdMs = 0;  // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
   char label[49] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
 };
@@ -107,7 +114,6 @@ void indexFocusExcerpt(const Canvas& canvas, int width, FocusExcerpt& ex);
 
 // ---- The view.
 
-constexpr int FOCUS_RIBBON = 12;  // the ribbon's calls: 12 of 36 px fit the leaf
 constexpr int FOCUS_NODES = static_cast<int>(agentlink::GRAPH_MAX_NODES);
 constexpr int FOCUS_LANES = static_cast<int>(agentlink::GRAPH_MAX_LANES);
 constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
@@ -127,9 +133,9 @@ struct FocusView {
   const char* pcWord = nullptr;  // "Answer on PC", from tr()
   uint8_t waitIndex = 0;         // the tag "i/n" when waitCount > 1: this request's place (1-based)
   uint8_t waitCount = 0;
-  int8_t selected = -1;  // button boards: the act Confirm works on (the underline; the Now page's ring)
-  // The sheet (the activity's two bytes): open over the bar, and the row the side keys frame (-1:
-  // none). focusRequestFrom() closes it when the request or its rule changes.
+  int8_t selected = -1;  // button boards: the act Confirm works on (its 4 px underline)
+  // The sheet (the activity's two bytes): open over the bar of the Request or the Now page, and the row
+  // the side keys frame (-1: none). focusRequestFrom() closes it when the request or its rule changes.
   bool sheet = false;
   int8_t sheetRow = -1;
   uint32_t rid = 0;
@@ -164,51 +170,50 @@ struct FocusView {
   FocusActView acts[FOCUS_ACTS];
   uint8_t actCount = 0;
   int8_t armed = -1;               // an act whose hold reached its time: drawn black
-  int8_t refused = -1;             // an act the daemon refused: `reason` on the notice line (the Now page: its warning)
+  int8_t refused = -1;             // an act the daemon refused: `reason` on the notice line
   int8_t holdHint = -1;            // an act let go too early: `holdText` on the notice line (a sheet row: its mark)
   const char* holdText = nullptr;  // with holdHint, from tr(): what to do
   char reason[48] = {};
 
-  // The Now leaf.
-  bool trail = false;       // the Trail tab: the daemon serves graphs and the session is not a job
-  bool working = false;     // the agent works: the summary, stop and the bell
-  bool ntf = false;         // notify when done is armed (the bell filled)
-  bool snoozed = false;     // no banner, pip or glow from this agent for now (the moon framed)
-  bool onPc = false;        // it waits on the PC (a request left the reader): the PC card
-  uint8_t pcWhy = 0;        // why it left: AL_CLEAR_WHY_EXPIRED adds the struck hourglass
-  bool failedTurn = false;  // the last turn failed, until the next starts: the failed card, with its
-                            // error text (session er) in `summary`, which shows only while it works
+  // The Now page.
+  bool trail = false;       // Details: the daemon serves graphs and the session is not a job
+  bool working = false;     // the agent works: what it does in the state block, Stop, Notify
+  bool ntf = false;         // notify when done is armed (its sheet row on)
+  bool snoozed = false;     // no banner, pip or glow from this agent for now (its sheet row on)
+  bool onPc = false;        // it waits on the PC (a request left the reader): the state block says so
+  uint8_t pcWhy = 0;        // why it left: AL_CLEAR_WHY_EXPIRED adds the struck hourglass to the head
+  bool failedTurn = false;  // the last turn failed, until the next starts: its error text (session er)
+                            // in `summary`, drawn in the content block
   bool cardInert = false;   // a message exists but its text is withheld (privacy meta)
+  bool previewCut = false;  // the message goes on past `preview`: the dog-ear
   bool jobRunning = false;
-  uint8_t ctx = CTX_NONE;  // context fill, percent
-  uint8_t pm = 0;          // permission mode: its mark when not default
-  uint8_t prs = 0;         // the pull request's review state
-  uint8_t ribbonCount = 0;
-  uint8_t rpCount = 0;                   // suggested replies held in rp
-  uint8_t exitCode = NO_EXIT;            // a job's exit status
-  int16_t jobFill = -1;                  // a running job's elapsed time against its estimate, per mille
-  uint32_t jobS = 0;                     // a job's elapsed (running) or whole (ended) time, s
-  uint32_t pr = 0;                       // the branch's pull request; 0 = none
-  uint32_t lm = 0;                       // the last message's id; 0 = none
-  TurnChips turn;                        // a finished turn's figures
-  RibbonCall ribbon[FOCUS_RIBBON] = {};  // oldest first
+  uint8_t ctx = CTX_NONE;      // Details: context fill, percent
+  uint8_t pm = 0;              // Details: permission mode, its mark when not default
+  uint8_t prs = 0;             // Details: the pull request's review state
+  uint8_t rpCount = 0;         // suggested replies held in rp
+  uint8_t exitCode = NO_EXIT;  // a job's exit status
+  int16_t jobFill = -1;        // a running job's elapsed time against its estimate, per mille
+  uint32_t jobS = 0;           // a job's elapsed (running) or whole (ended) time, s
+  uint32_t pr = 0;             // Details: the branch's pull request; 0 = none
+  uint32_t lm = 0;             // the last message's id; 0 = none
+  TurnChips turn;              // Details: the last finished turn's figures
   char age[8] = {};
   char model[17] = {};
-  char summary[81] = {};  // while it works; after a failed turn, its error text
+  char summary[81] = {};  // what it does (a job: its command); after a failed turn, its error text
   char preview[161] = {};
   char qd[49] = {};                 // the queued message's start
   char ask[121] = {};               // the agent's closing question (session q)
   char rp[FOCUS_REPLIES][25] = {};  // its suggested replies
 
-  // The Trail leaf: the daemon's graph of this session (core GRAPH.md).
-  bool graphIn = false;  // a graph of this session is held (else the leaf waits for it)
+  // Details (the Trail leaf): the daemon's graph of this session (core GRAPH.md).
+  bool graphIn = false;  // a graph of this session is held (else the map waits for it)
   uint8_t nodeCount = 0;
-  int8_t trailSel = -1;              // a tapped cell: its call in the foot, and the PC mark (its detail is there)
+  int8_t trailSel = -1;              // a tapped call: named in the foot line, with the PC mark (its detail is there)
   uint16_t calls = 0;                // calls in the turn (session n), 0 = unknown
   uint32_t drop = 0;                 // older calls left out
   uint16_t nodes[FOCUS_NODES] = {};  // oldest first; bits 0-3 kind, 4-5 state, 6-8 lane, 9 fork, 10 merge
   uint8_t la[FOCUS_LANES] = {};      // per lane, the sub-agent's kind
-  const char* earlier = nullptr;     // the word after "+12" ("earlier"), from tr()
+  const char* trailWord = nullptr;   // the picked call's kind in words ("Tests"), from tr()
 };
 
 // A Form's last page: every question's picks, with Send (the user test wanted them before sending).
@@ -223,7 +228,7 @@ inline bool focusSummary(const FocusView& v) {
 void focusRequestFrom(const agentlink::Attention& a, const agentlink::Session* s, const agentlink::Detail* detail,
                       uint8_t privacy, uint32_t nowMs, uint32_t nowUnix, FocusView& out, bool reviewGone = false);
 // The Now and Trail leaves and the state for session `s`. `graph` (may be null) is the link's one
-// graph: used when it is this session's.
+// graph: used when it is this session's (Details' map).
 void focusNowFrom(const agentlink::Session& s, bool waiting, bool asks, uint32_t nowUnix, uint8_t privacy,
                   FocusView& out, const agentlink::Graph* graph = nullptr);
 
@@ -234,9 +239,11 @@ struct FocusNowCaps {
   bool canType = false;  // agentscreens::canType(): the keyboard opens for this agent
   bool types = false;    // the daemon types into terminals (welcome replies): stop and replies work
 };
-// Replaces the view's acts with the Now leaf's, in this order: the message card, the queued message's
-// cross, the suggested replies, then the bar's five: the keyboard (Run again for a job that ended),
-// on PC, stop, the bell, snooze. A button that does not apply now is kept, `off`.
+// Replaces the view's acts with the Now page's, in this order: the message, the queued message's
+// cross, the suggested replies (a daemon that types), Type (an agent the keyboard opens for), Stop
+// (while it works, a daemon that types), the sheet's rows (Open on the PC; Notify while it works;
+// Snooze; Run again for a job that ended), and More. An act that does not apply now is left out: it
+// has no cell, no row and no box.
 void focusNowActs(FocusView& v, const FocusNowCaps& caps);
 
 // The command behind a Now leaf act. `holdMs` is the hold it needs (the daemon's floor), `arg` the
@@ -250,7 +257,7 @@ enum class FocusCmd : uint8_t {
   Cancel,       // Link::cancel, hold
   NotifyOn,     // Link::notifyDone(sid, true)
   NotifyOff,    // Link::notifyDone(sid, false)
-  Snooze,       // Link::snooze(sid, arg)
+  Snooze,       // Link::snooze(sid, arg): FOCUS_SNOOZE_MIN, or 0 to end a snooze
   Unqueue,      // Link::unqueue
   TypeReply,    // Link::typeReply(sid, arg), hold
   Rerun,        // Link::rerun, hold
@@ -274,25 +281,13 @@ constexpr int FOCUS_QTAG_W = 104;        // a form's question tag: the question 
 constexpr int FOCUS_OPTION_H = 56;       // an option row in the content block
 constexpr int FOCUS_QUESTION_LINES = 5;  // Read lines a question takes at most
 constexpr int FOCUS_RULE_LINES = 2;      // Fine lines a standing rule takes at most in the sheet
-constexpr int FOCUS_SHEET_ROWS = 4;      // Always allow, Answer on the PC, Read it all, Dismiss
-// The Now leaf's first-pass parts, under the new head until R6.
-constexpr int FOCUS_STATE_H = 72;  // the Now leaf's state row
-constexpr int FOCUS_META_H = 44;
-constexpr int FOCUS_RIBBON_H = 56;
-constexpr int FOCUS_QUEUED_H = 56;  // the queued message's card
-constexpr int FOCUS_CHIPS_H = 40;   // the turn's figures; a job's bar or exit
-constexpr int FOCUS_CARD_H = 144;   // the message card: three lines of Body
-constexpr int FOCUS_INERT_H = 56;   // the message card without its text (privacy meta)
-constexpr int FOCUS_REPLY_H = 56;   // a suggested reply
-constexpr int FOCUS_ASK_LINES = 2;  // the agent's question, Body
-constexpr int FOCUS_REASON_H = 30;  // a refusal's cross and reason, over the bar
-constexpr int FOCUS_PC_H = 56;      // the PC card: the monitor and "Answer on PC"
-constexpr int FOCUS_FAILED_H = 88;  // the failed card: the cross and two lines of the error
-constexpr int FOCUS_SUMMARY_LINES = 2;
-constexpr int FOCUS_CELL = 56;  // a Trail cell
-constexpr int FOCUS_TRAIL_COLS = 8;
-constexpr int FOCUS_TRAIL_HEAD_H = 44;
-constexpr int FOCUS_TRAIL_FOOT_H = 44;
+constexpr int FOCUS_SHEET_ORDER = 7;     // the sheet's rows in their order (focusSheetAct)
+constexpr int FOCUS_STATE_LINES = 2;     // Label lines in the Now page's state block
+constexpr int FOCUS_AGE_W = v2::TAG_W;   // the state block's age tag: a 24 px glyph and "14m"
+constexpr int FOCUS_TAG_LINES = 4;       // Details: model and mode, branch and pull request, context, the turn
+constexpr int FOCUS_CELL_W = 48;         // Details: a call in the map
+constexpr int FOCUS_CELL_H = 64;         // its row: the agent's line, and a sub-agent's call under it
+constexpr int FOCUS_TRAIL_COLS = 9;
 
 // The head's boxes that a touch or a test needs; drawFocus lays the head out again from them to draw
 // the name and the battery (and the lost band under it).
@@ -330,25 +325,18 @@ struct FocusLayout {
   int8_t sheetAct[v2::SHEET_ROWS] = {-1, -1, -1, -1, -1};
   int8_t barAct[v2::BAR_SLOTS] = {-1, -1, -1};
 
-  // The Now leaf. Each card is empty when it does not apply or did not fit.
+  // The Now page (REFINE.md 6.6): the head, the state block, the content block (`block`), the notice
+  // line and the bar, the same boxes in every state. In the block, from the top: a job's row; the
+  // text (`content` and `text`, Read on its pitch: the message, the agent's question or the error);
+  // the reply rows (acts); the queued row at its foot (its cross is an act).
   Box state;
-  Box meta;
-  Box ribbon;
-  Box summary;
-  Box queued;   // the queued message's card (its cross is an act)
-  Box figures;  // the turn's figures
-  Box job;      // a job's bar, or its exit status
-  Box card;     // the message card
-  Box cardText;
-  int cardLines = 0;
-  Box ask;     // the agent's question (its replies are acts)
-  Box nowBar;  // the Now leaf's action bar
-  Box reason;  // a refused command's cross and reason
-  Box status;  // the PC card (it waits on the PC) or the failed card (the error text)
+  Box job;
+  Box queued;
 
-  // The Trail leaf.
-  Box trailHead;
-  Box grid;  // FOCUS_TRAIL_COLS cells of FOCUS_CELL a row, as many rows as fit
+  // Details (6.7): four lines of tags, a rule, the map, the foot line naming a picked call.
+  Box tagLines[FOCUS_TAG_LINES];
+  Box rule;
+  Box grid;  // FOCUS_TRAIL_COLS cells of FOCUS_CELL_W a row, rows of FOCUS_CELL_H, as many as fit
   Box trailFoot;
 
   Box acts[FOCUS_ACTS];  // at the index of FocusView::acts; empty: not shown
@@ -359,24 +347,26 @@ void layoutFocus(const Box& area, const FocusView& view, FocusLayout& out);
 void focusTitle(const FocusLayout& layout, Box* glyph, Box* title);
 // The dog-ear at the content block's bottom right, drawn when the text is cut; empty without text.
 Box focusEar(const FocusLayout& layout);
-// The Now leaf's cards in the order they are left out when the leaf is short of room.
-enum class NowCard : uint8_t { Queued, Figures, Question, Job, Message };
-// Trail cell `i` (oldest first, eight to a row) of a layout; empty past the grid.
+// Map cell `i` (oldest first, nine to a row) of a layout; empty past the grid or FOCUS_NODES.
 Box trailCell(const FocusLayout& layout, int i);
 
-// How a graph node is drawn in a Trail cell.
+// How a graph node is drawn in a map cell: its 24 px kind glyph on the agent's line, or under it on a
+// stem for a sub-agent's call (consecutive calls of one lane joined), and a 16 px state mark at its
+// upper right while it runs or once it failed.
 struct TrailMark {
-  const agentglyph::Glyph* glyph = nullptr;  // the kind's glyph: 28 px for the agent's own call, 20 for a sub-agent's
-  bool ring = false;                         // a sub-agent's call: a 36 px ring
-  bool dotted = false;                       // running: the ring dotted
-  bool cross = false;                        // failed
-  bool open = false;                         // fork: an opening bracket on the cell's right edge
-  bool close = false;                        // merge: a closing bracket
-  uint8_t lane = 0;                          // 1-7 under the ring; 0 for the agent's own
+  const agentglyph::Glyph* glyph = nullptr;  // the kind's glyph, 24 px
+  bool sub = false;                          // a sub-agent's call: under the agent's line
+  bool running = false;                      // the work mark
+  bool failed = false;                       // the error mark
+  bool open = false;                         // fork: the lane's first call
+  bool close = false;                        // merge: the lane's last call
+  uint8_t lane = 0;                          // 1-7; 0 for the agent's own
 };
 TrailMark trailMark(uint16_t node);
-// The lane kind's mark at a fork (graph la): explore, task, general, code review, research, plan;
-// null for unknown or other.
+// The kind glyph's box in map cell `cell` for a node on the agent's line or under it.
+Box trailGlyphBox(const Box& cell, bool sub);
+// The lane kind's mark (graph la), 24 px: explore, task, general, code review, research, plan; null
+// for unknown or other. The foot line shows it for a sub-agent's call.
 const agentglyph::Glyph* laneKindGlyph(uint8_t laneKind);
 void drawFocus(Canvas& canvas, const FocusLayout& layout, const FocusView& view);
 
@@ -393,7 +383,8 @@ bool focusMore(const FocusLayout& layout, const FocusView& view);
 
 // What a tap at (x, y) does. `index`: the act (Act). An act that is off is None. Dots: the head's page
 // dots (the next page). Leaf: anywhere else on the Now or Trail leaf (the activity looks again: a touch
-// repaints). Close: anywhere but the sheet while it is open (it closes, and nothing else happens).
+// repaints; on Details it picks the call under it). Close: anywhere but the sheet while it is open, on
+// either page (it closes, and nothing else happens).
 enum class FocusHit : uint8_t { None, Back, Pill, Dots, QuestionPill, Content, Act, Leaf, Close };
 FocusHit hitFocus(const FocusLayout& layout, const FocusView& view, int x, int y, int* index = nullptr);
 

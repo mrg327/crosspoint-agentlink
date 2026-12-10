@@ -22,18 +22,20 @@
 // When the request is answered here or on the PC, the next waiting request opens (from any agent),
 // or the screen closes (back to the book from the banner).
 //
-// The Now leaf (PLAN 7.7): the state, its age and the context fill; the model, mode, branch and
-// pull request; the turn's newest calls as a ribbon; the summary; then cards, each when it applies
-// and left out whole when there is no room: the queued message (its cross drops it), the turn's
-// figures, a job's bar or exit status, the last message (a tap opens it in Review), the agent's
-// question with its suggested replies (hold 1 s: typed). At the foot five quiet buttons: the keyboard
-// (AgentKeysActivity; Run again for a job that ended, hold 1 s), on PC, stop (hold 1 s), the bell
-// (notify when done) and snooze (30 minutes). A button that does not apply is drawn off. What each
+// The Now leaf (REFINE 6.6): the same zones in every state. The state block is the state glyph, what
+// it does in one or two lines and its age. The content block holds the last message as text (a tap
+// opens it in Review), the agent's question with its suggested replies (hold 1 s: typed), a failed
+// turn's error or a job's time and exit status; a queued message takes its last row (its cross drops
+// it). The bar: Type (AgentKeysActivity), More, and Stop (hold 1 s) while the agent works. More's
+// sheet holds Open on the PC, Notify when done and Snooze 30 min (toggles that keep the sheet open)
+// and Run again for a job that ended (hold 1 s). An act the PC does not offer is left out. What each
 // sends is agentui::focusCommand(); a refusal shows a cross and the daemon's reason for 1.5 s.
 //
-// The Trail leaf (PLAN 7.8), when the daemon serves graphs and the session is not a job: the turn's
-// newest 64 calls as a map. The graph is asked for when the leaf opens and then only when a touch on
-// the leaf finds the call count moved (at most every GRAPH_EVERY_MS). It never repaints by itself.
+// Details (the Trail leaf, REFINE 6.7), when the daemon serves graphs and the session is not a job:
+// the model and mode, the branch and pull request, the context, the turn's figures, then the turn's
+// newest 64 calls as a map and a foot line that names the call tapped. The graph is asked for when
+// the leaf opens and then only when a touch on the leaf finds the call count moved (at most every
+// GRAPH_EVERY_MS). It never repaints by itself.
 //
 // Side keys and a sideways swipe turn the leaves (without touch, the side keys move between several
 // waiting requests on the Request leaf, and the front keys reach a form's other questions); a swipe up or down moves to
@@ -137,7 +139,7 @@ class AgentDetailActivity final : public Activity {
   unsigned long openWaitUntil = 0;
   agentui::FocusLeaf leaf = agentui::FocusLeaf::Now;
 
-  // The graph (Now's ribbon, the Trail): when it was last asked for and at which call count.
+  // The graph (Details): when it was last asked for and at which call count.
   static constexpr unsigned long GRAPH_EVERY_MS = 2000;
   static constexpr unsigned long GRAPH_WAIT_MS = 500;
   unsigned long graphAskedAt = 0;  // 0: not asked for this agent
@@ -181,6 +183,7 @@ class AgentDetailActivity final : public Activity {
   static constexpr unsigned long EFFECT_MS = 600;
   agentui::FocusCmd sentNow = agentui::FocusCmd::None;
   agentui::FocusCmd effectCmd = agentui::FocusCmd::None;
+  bool effectSnooze = false;  // the Snooze sent: on (30 min) or off (0)
   bool effectShown() const;
   // The button pressed, as it was on the press: a board rebuilt under a held finger (a card came or
   // went and the acts moved, another request or agent took the screen, the rule changed) sends

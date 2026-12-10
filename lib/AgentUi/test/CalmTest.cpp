@@ -109,7 +109,7 @@ void focusZones(const std::string& scene, CalmZones& out) {
     out.content.push_back(Box{l.head.head.x, l.head.head.y, l.head.head.w, l.sheet.sheet.y - l.head.head.y});
   } else {
     // The request's own words: its text, its question, a form's answers so far.
-    for (const Box& b : {l.content, l.question, l.summary}) {
+    for (const Box& b : {l.content, l.question}) {
       if (!b.empty()) out.content.push_back(b);
     }
   }
@@ -118,6 +118,42 @@ void focusZones(const std::string& scene, CalmZones& out) {
 
 constexpr int FOCUS_BUDGET = 14;
 constexpr int SHEET_BUDGET = 12;
+
+// Focus's Now page: the head, the state block, the content block, the notice line, the bar. The
+// message, the question or the error is content. With the sheet open, everything above it is the page
+// under it.
+void focusNowZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeFocusScene(scene);
+  RecordCanvas canvas;
+  agentui::FocusLayout l;
+  scenes::drawFocusScene(*sc, canvas, &l);
+  out.heads.push_back(l.head.head);
+  if (sc->view.sheet && l.sheet.count > 0) {
+    out.content.push_back(Box{l.head.head.x, l.head.head.y, l.head.head.w, l.sheet.sheet.y - l.head.head.y});
+  } else if (!l.content.empty()) {
+    out.content.push_back(l.content);
+  }
+  out.agents.push_back(l.state);
+  out.zones = {l.head.head, l.state, l.block, l.notice, l.bar.bar};
+}
+
+// Details: the head, the four tag lines, the rule, the map, the foot line. The map is content.
+void focusTrailZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeFocusScene(scene);
+  RecordCanvas canvas;
+  agentui::FocusLayout l;
+  scenes::drawFocusScene(*sc, canvas, &l);
+  out.heads.push_back(l.head.head);
+  out.content.push_back(l.grid);
+  out.zones = {l.head.head};
+  for (const Box& b : l.tagLines) out.zones.push_back(b);
+  out.zones.push_back(l.rule);
+  out.zones.push_back(l.grid);
+  out.zones.push_back(l.trailFoot);
+}
+
+constexpr int NOW_BUDGET = 20;
+constexpr int TRAIL_BUDGET = 22;
 
 constexpr int DECK_BUDGET = 12;
 constexpr int DECK_PER_ROW = 3;
@@ -179,6 +215,21 @@ const Converted CONVERTED[] = {
     {"focus-lost", "focus", FOCUS_BUDGET, false, focusZones},
     {"focus-sheet", "focus", SHEET_BUDGET, false, focusZones},
     {"focus-sheet-locked", "focus", SHEET_BUDGET, false, focusZones},
+    {"focus-now-working", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-done-ask", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-queued", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-job", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-job-ended", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-error", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-meta", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-refused", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-onpc", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-failed", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-now-sheet", "focus-now", NOW_BUDGET, false, focusNowZones},
+    {"focus-trail-small", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
+    {"focus-trail-full", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
+    {"focus-trail-empty", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
+    {"focus-trail-picked", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
 };
 
 const Converted* convertedOf(const std::string& name) {

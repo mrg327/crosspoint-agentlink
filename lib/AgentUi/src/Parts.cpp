@@ -335,11 +335,15 @@ void drawSheet(Canvas& canvas, const SheetLayout& layout, const SheetRow* rows, 
     const SheetRow& row = rows[i];
     const bool ink = !row.held;
     if (row.held) canvas.roundFill(r, RADIUS);
-    if (i == chosen) canvas.roundFrame(r, RADIUS, W_HEAVY, ink);
+    if (i == chosen || row.on) canvas.roundFrame(r, RADIUS, W_HEAVY, ink);
     const bool tall = r.h >= SHEET_TALL_H;
     // The first line: ROW_H in a short row, the Label's line in a tall one.
     const Box first = tall ? Box{r.x, r.y + UNIT, r.w, PITCH_LABEL} : Box{r.x, r.y, r.w, ROW_H};
     int right = r.right() - GAP_ZONE;
+    if (row.on && row.check) {
+      canvas.glyph(*row.check, right - row.check->size, first.y + (first.h - row.check->size) / 2, ink);
+      right -= row.check->size + GAP;
+    }
     if (row.hold) {
       const Box mark{right - row.hold->size, first.y + (first.h - row.hold->size) / 2, row.hold->size, row.hold->size};
       if (row.hint) canvas.roundFill(mark.inset(-UNIT / 2), RADIUS, ink);

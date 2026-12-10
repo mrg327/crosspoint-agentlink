@@ -190,7 +190,8 @@ void now(FocusScene& sc, const uint32_t sid, const bool canType = true, const bo
   agentui::focusNowActs(sc.view, caps);
   sc.view.trail = !sc.view.job;  // as against a daemon that serves graphs
   sc.view.pcWord = "Answer on PC";
-  // The bar's words, as the activity sets them.
+  sc.view.holdText = "Hold to confirm";
+  // The bar's and the sheet's words, as the activity sets them.
   for (int i = 0; i < sc.view.actCount; ++i) {
     agentui::FocusActView& a = sc.view.acts[i];
     const char* word = nullptr;
@@ -202,16 +203,16 @@ void now(FocusScene& sc, const uint32_t sid, const bool canType = true, const bo
         word = "Run again";
         break;
       case FocusAct::OnPc:
-        word = "On PC";
+        word = "Open on the PC";
         break;
       case FocusAct::Stop:
         word = "Stop";
         break;
       case FocusAct::Bell:
-        word = sc.view.ntf ? "Notify on" : "Notify";
+        word = "Notify when done";
         break;
       case FocusAct::Snooze:
-        word = sc.view.snoozed ? "Snoozed" : "Snooze";
+        word = "Snooze 30 min";
         break;
       default:
         break;
@@ -283,7 +284,7 @@ std::vector<std::string> focusSceneNames() {
           "focus-now-error",       "focus-now-meta",     "focus-now-refused",     "focus-trail-small",
           "focus-trail-full",      "focus-trail-empty",  "focus-rule-wide",       "focus-rule-locked",
           "focus-now-onpc",        "focus-now-failed",   "focus-handed",          "focus-form-summary",
-          "focus-trail-picked",    "focus-sheet",        "focus-sheet-locked"};
+          "focus-trail-picked",    "focus-sheet",        "focus-sheet-locked",    "focus-now-sheet"};
 }
 
 std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
@@ -401,9 +402,11 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     build(*sc, 4);
     addAct(sc->view, FocusAct::Dismiss);
     addAct(sc->view, FocusAct::OnPc);
-  } else if (name == "focus-now-working" || name == "focus-now-refused") {
-    working(*sc);
+  } else if (name == "focus-now-working" || name == "focus-now-refused" || name == "focus-now-sheet") {
+    Session& s = working(*sc);
+    if (name == "focus-now-sheet") s.ntf = true;  // the sheet open, Notify when done on
     now(*sc, 2);
+    if (name == "focus-now-sheet") sc->view.sheet = true;
     if (name == "focus-now-refused") {
       for (int i = 0; i < sc->view.actCount; ++i) {
         if (sc->view.acts[i].act == FocusAct::Stop) sc->view.refused = static_cast<int8_t>(i);
@@ -506,8 +509,20 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
               {graphNode(KIND_READ), graphNode(KIND_SEARCH), graphNode(KIND_READ), graphNode(KIND_EDIT),
                graphNode(KIND_TEST, 2), graphNode(KIND_EDIT), graphNode(KIND_SHELL, 0)});
     } else if (name == "focus-trail-full") {
-      // 76 calls in the turn, the newest 64 held; three sub-agents (explore, task, code review).
+      // 76 calls in the turn, the newest 64 held; three sub-agents (explore, task, code review). The
+      // model and its mode, the pull request, the context and the last turn's figures.
       s.n = 76;
+      s.ctx = 71;
+      s.pm = AL_PERM_MODE_ACCEPT_EDITS;
+      s.pr = 77;
+      s.prs = AL_PR_STATE_APPROVED;
+      s.turn.has =
+          agentlink::TURN_FC | agentlink::TURN_LA | agentlink::TURN_LR | agentlink::TURN_TP | agentlink::TURN_DUR;
+      s.turn.fc = 3;
+      s.turn.la = 40;
+      s.turn.lr = 12;
+      s.turn.tp = true;
+      s.turn.dur = 14 * 60;
       agentlink::Graph& g = sc->graph;
       g = agentlink::Graph{};
       g.sid = 2;
@@ -547,9 +562,11 @@ std::unique_ptr<FocusScene> makeFocusScene(const std::string& name) {
     now(*sc, 2);
     sc->view.trail = true;
     sc->view.leaf = FocusLeaf::Trail;
-    sc->view.actCount = 0;  // the Trail has nothing to press
-    sc->view.earlier = "earlier";
-    if (name == "focus-trail-picked") sc->view.trailSel = 4;  // the tests, run by a sub-agent
+    sc->view.actCount = 0;  // Details has nothing to press
+    if (name == "focus-trail-picked") {
+      sc->view.trailSel = 4;  // the tests, which failed
+      sc->view.trailWord = "Tests";
+    }
   } else {
     return nullptr;
   }

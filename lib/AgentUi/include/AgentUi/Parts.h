@@ -183,8 +183,9 @@ int dockHit(const DockLayout& layout, int x, int y);
 
 // ---- Sheet: a panel over the lower part of the column, anchored at its bottom (it covers the bar).
 // A 2 px frame, white, rows of ROW_H (a tall row, SHEET_TALL_H, shows a rule whole), UNIT of paper
-// inside the frame. The chosen row (side keys) has a 4 px frame; a held row is black with its glyphs
-// and words white. A tall row has its Label on its first line, whatever follows it.
+// inside the frame. The chosen row (side keys) has a 4 px frame; a switch that is on has a 4 px frame
+// and a check at its right; a held row is black with its glyphs and words white. A tall row has its
+// Label on its first line, whatever follows it.
 constexpr int SHEET_ROWS = 5;
 constexpr int SHEET_TALL_H = 104;
 struct SheetLayout {
@@ -203,6 +204,8 @@ struct SheetRow {
   const Glyph* marks[SHEET_MARKS] = {};  // 24 px marks on the first line, left of the hold mark
   bool held = false;                     // black, its glyphs and words white
   bool hint = false;                     // let go too early: the hold mark on a black patch
+  bool on = false;                       // a switch that is on: the 4 px frame and `check`
+  const Glyph* check = nullptr;
 };
 void drawSheet(Canvas& canvas, const SheetLayout& layout, const SheetRow* rows, int chosen = -1);
 // The row a press at (x, y) hits, -1 outside every row (the frame and its paper hit nothing).

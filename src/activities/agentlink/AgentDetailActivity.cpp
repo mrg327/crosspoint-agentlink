@@ -35,6 +35,36 @@ const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t si
 }
 
 agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
+
+// A call's kind in a word, for Details' foot line.
+const char* kindWord(const uint16_t node) {
+  switch (agentlink::graphKind(node)) {
+    case agentui::KIND_READ:
+      return tr(STR_AGENTS_READ);
+    case agentui::KIND_EDIT:
+      return tr(STR_AGENTS_EDIT);
+    case agentui::KIND_SHELL:
+      return tr(STR_AGENTS_RUN);
+    case agentui::KIND_SEARCH:
+      return tr(STR_SEARCH);
+    case agentui::KIND_WEB:
+      return tr(STR_AGENTS_WEB);
+    case agentui::KIND_AGENT:
+      return tr(STR_AGENTS_SUB_AGENT);
+    case agentui::KIND_ASK:
+      return "?";
+    case agentui::KIND_PLAN:
+      return tr(STR_AGENTS_PLAN);
+    case agentui::KIND_GIT:
+      return tr(STR_AGENTS_GIT);
+    case agentui::KIND_TEST:
+      return tr(STR_AGENTS_TESTS);
+    case agentui::KIND_MCP:
+      return tr(STR_AGENTS_MCP);
+    default:
+      return tr(STR_AGENTS_OTHER);
+  }
+}
 }  // namespace
 
 AgentDetailActivity::AgentDetailActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const uint32_t sid,
@@ -56,8 +86,6 @@ void AgentDetailActivity::onEnter() {
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
   restorePicks();
   refresh();
-  // Now with the agent at work: its graph for the ribbon, waited for a moment.
-  if (leaf == FocusLeaf::Now && view.working && askGraph(true)) return;
   // A review body on its way: the first paint waits for it a moment (one refresh instead of two).
   if (view.hasRequest && view.loading) {
     openWaitUntil = millis() + OPEN_WAIT_MS;
@@ -82,6 +110,7 @@ void AgentDetailActivity::rebuild() {
     rid = a->rid;
     leaf = FocusLeaf::Request;  // a request came: its leaf opens
     dropHold();                 // a finger on the Now leaf's bar is not on this request's answers
+    closeSheet();               // the Now leaf's sheet is not this request's
   }
   if (requestOnly) leaf = FocusLeaf::Request;
   const agentlink::Session* s = sessionOf(m, sid);
@@ -190,18 +219,17 @@ void AgentDetailActivity::rebuild() {
     v.lm = 0;
     v.cardInert = false;
     v.working = false;
-    v.ribbonCount = 0;
     v.qd[0] = '\0';
     v.rpCount = 0;
     v.graphIn = false;
     v.nodeCount = 0;
   }
   v.trail = trail;
-  v.earlier = tr(STR_AGENTS_EARLIER);
   if (!v.name[0] && a) agentlink::copyText(v.name, sizeof(v.name), a->title, strlen(a->title));
-  // The sheet: open only over a request shown with the link up. focusRequestFrom closes it when the
-  // request or its rule changed under it, and any hold on it drops.
-  if (!requestShown || v.lost) closeSheet();
+  // The sheet: open over a request or the Now leaf with the link up, never over Details or over a
+  // request that is gone. focusRequestFrom closes it when the request or its rule changed under it,
+  // and any hold on it drops.
+  if (v.lost || leaf == FocusLeaf::Trail || (leaf == FocusLeaf::Request && !requestShown)) closeSheet();
   v.sheet = sheetOpen;
   if (a) {
     agentui::focusRequestFrom(*a, s, &d, link->privacy(), millis(), link->unixNow(), v, reviewGone);
@@ -229,7 +257,7 @@ void AgentDetailActivity::rebuild() {
     for (int i = 0; i < v.actCount && buttonCount < static_cast<int>(MAX_BUTTONS); ++i) {
       Button& b = buttons[buttonCount++];
       b = Button{};
-      b.kind = Kind::Now;
+      b.kind = v.acts[i].act == FocusAct::More ? Kind::More : Kind::Now;
       b.a = static_cast<uint8_t>(i);
       b.b = static_cast<uint8_t>(v.acts[i].act);
       b.off = v.acts[i].off;
@@ -252,10 +280,10 @@ void AgentDetailActivity::rebuild() {
           word = tr(STR_AGENTS_STOP);
           break;
         case FocusAct::Bell:
-          word = v.ntf ? tr(STR_AGENTS_NOTIFY_ON) : tr(STR_AGENTS_NOTIFY);
+          word = tr(STR_AGENTS_NOTIFY);  // on: the row's frame and check
           break;
         case FocusAct::Snooze:
-          word = v.snoozed ? tr(STR_AGENTS_SNOOZED) : tr(STR_AGENTS_SNOOZE);
+          word = tr(STR_AGENTS_SNOOZE);
           break;
         default:
           break;
@@ -263,6 +291,7 @@ void AgentDetailActivity::rebuild() {
       if (word) agentlink::copyText(v.acts[i].label, sizeof(v.acts[i].label), word, strlen(word));
     }
     v.trailSel = trailSel < v.nodeCount ? trailSel : -1;
+    v.trailWord = v.trailSel >= 0 ? kindWord(v.nodes[v.trailSel]) : nullptr;
   }
   if (selected >= buttonCount) selected = buttonCount > 0 ? buttonCount - 1 : 0;
   if (requestShown) v.actCount = static_cast<uint8_t>(buttonCount);
@@ -327,8 +356,10 @@ void AgentDetailActivity::rebuild() {
   v.sheetRow = sheetOpen ? sheetRow : -1;
 }
 
-// The acts the sheet holds: Always, Answer on the PC, Read it all, and Dismiss beside Deny.
+// The acts the sheet holds: on a request Always, Answer on the PC, Read it all, and Dismiss beside
+// Deny; on the Now leaf Open on the PC, Notify when done, Snooze and Run again.
 bool AgentDetailActivity::onSheet(const Button& button) const {
+  if (button.kind == Kind::Now) return agentui::focusSheetAct(static_cast<FocusAct>(button.b));
   if (button.kind == Kind::Always || button.kind == Kind::Focus || button.kind == Kind::Review) return true;
   if (button.kind != Kind::Dismiss) return false;
   for (int i = 0; i < buttonCount; ++i) {
@@ -532,7 +563,12 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
     return false;
   }
   shortPress = false;
-  if (onSheet(button)) closeSheet();  // its row acted: the result shows on the page
+  // Its row acted: the result shows on the page. A toggle (Notify, Snooze) stays on the sheet, where
+  // its row shows it.
+  if (onSheet(button) && now.cmd != agentui::FocusCmd::NotifyOn && now.cmd != agentui::FocusCmd::NotifyOff &&
+      now.cmd != agentui::FocusCmd::Snooze) {
+    closeSheet();
+  }
   uint32_t id = 0;
   switch (button.kind) {
     case Kind::Approve:
@@ -588,6 +624,7 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
           break;
         case agentui::FocusCmd::Snooze:
           id = link->snooze(sid, now.arg);
+          effectSnooze = now.arg != 0;
           break;
         case agentui::FocusCmd::Unqueue:
           id = link->unqueue(sid);
@@ -696,9 +733,6 @@ bool AgentDetailActivity::switchAgent(const int step) {
     rebuild();
     layout();
   }
-  if (leaf == FocusLeaf::Now && view.working && askGraph(true)) {
-    return true;
-  }
   repaint();
   return true;
 }
@@ -716,10 +750,8 @@ void AgentDetailActivity::showLeaf(const FocusLeaf to) {
   feedbackMsg[0] = '\0';
   refusedUntil = 0;
   refresh();
-  // The Trail asks for its graph as it opens, and Now for the ribbon of an agent at work.
-  if ((to == FocusLeaf::Trail || (to == FocusLeaf::Now && view.working)) && askGraph(true)) {
-    return;
-  }
+  // Details asks for its graph as it opens.
+  if (to == FocusLeaf::Trail && askGraph(true)) return;
   repaint();
 }
 
@@ -1108,6 +1140,8 @@ bool AgentDetailActivity::effectShown() const {
       return !view.ntf;
     case agentui::FocusCmd::Unqueue:
       return view.qd[0] == '\0';
+    case agentui::FocusCmd::Snooze:
+      return view.snoozed == effectSnooze;
     case agentui::FocusCmd::Rerun:
       return view.working;
     default:

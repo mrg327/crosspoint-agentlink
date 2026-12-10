@@ -34,7 +34,7 @@ bool request(const FocusView& v) { return v.leaf == FocusLeaf::Request && v.hasR
 // Everything a finger can act on in this layout.
 std::vector<Tap> taps(const FocusLayout& l, const FocusView& v) {
   std::vector<Tap> out;
-  if (!(request(v) && v.sheet)) {
+  if (!(v.sheet && l.sheet.count > 0)) {
     out.push_back({"back", l.head.back});
     if (l.pageCount > 1) out.push_back({"dots", l.head.dots});
     if (!l.pill.empty()) out.push_back({"pill", l.pill});
@@ -62,24 +62,30 @@ bool onSheet(const FocusView& v, const FocusAct a) {
          (a == FocusAct::Dismiss && actOf(v, FocusAct::Deny) >= 0);
 }
 
-// The checks every layout must pass: inside the area, the zones of 6.5 in their place, tappable
-// boxes at least TOUCH_MIN and apart, every act of the page shown with a box (the sheet's only while
-// it is open).
+// The checks every layout must pass: inside the area, the zones of 6.5, 6.6 or 6.7 in their place,
+// tappable boxes at least TOUCH_MIN and apart, every act of the page shown with a box (the sheet's
+// only while it is open).
 void checkLayout(const std::string& name, const FocusLayout& l, const FocusView& v, const Box& area) {
   SCOPED_TRACE(name);
-  const Box zones[] = {l.head.head, l.leaf,      l.titleRow, l.note,  l.block,    l.notice,
-                       l.bar.bar,   focusEar(l), l.pill,     l.qpill, l.question, l.content,
-                       l.text,      l.state,     l.summary,  l.card,  l.cardText, l.head.timer};
+  const Box zones[] = {l.head.head, l.leaf,   l.titleRow, l.note,     l.block,     l.notice,    l.bar.bar,
+                       focusEar(l), l.pill,   l.qpill,    l.question, l.content,   l.text,      l.state,
+                       l.job,       l.queued, l.rule,     l.grid,     l.trailFoot, l.head.timer};
   for (const Box& z : zones) {
     if (z.empty()) continue;
     EXPECT_TRUE(area.encloses(z)) << z.x << "," << z.y << " " << z.w << "x" << z.h;
   }
-  // REFINE.md 6.5: y from the top of the screen area.
+  // REFINE.md 6.5 and 6.6: y from the top of the screen area.
   EXPECT_EQ(l.head.head.h, v2::HEAD_H);
   EXPECT_EQ(l.titleRow.y - area.y, 64);
   EXPECT_EQ(l.titleRow.bottom() - area.y, 120);
   EXPECT_EQ(l.note.bottom() - area.y, 152);
-  EXPECT_EQ(l.block.y - area.y, 160);
+  if (!l.state.empty()) {
+    EXPECT_EQ(l.state.y - area.y, 64);
+    EXPECT_EQ(l.state.bottom() - area.y, 136);
+    EXPECT_EQ(l.block.y - area.y, 144);
+  } else {
+    EXPECT_EQ(l.block.y - area.y, 160);
+  }
   EXPECT_EQ(l.block.bottom() - area.y, 668);
   EXPECT_EQ(l.notice.y - area.y, 676);
   EXPECT_EQ(l.notice.bottom() - area.y, 708);
@@ -962,7 +968,6 @@ TEST(Focus, HoldHintMovesNothing) {
       v.holdText = "Hold to confirm";
       FocusLayout after;
       layoutFocus(scenes::X4PRO_AREA, v, after);
-      EXPECT_TRUE(after.reason.empty()) << name;
       for (int j = 0; j < v.actCount; ++j) EXPECT_EQ(after.acts[j], before.acts[j]) << name;
     }
   }

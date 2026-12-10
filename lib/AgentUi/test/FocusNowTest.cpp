@@ -1,6 +1,6 @@
-// The Now and Trail leaves (PLAN 7.7, 7.8, 12 S7): the cards and their order, the bar's buttons in
-// their on, off and armed states, what each act sends, the graph's marks, the Trail's grid and what
-// repaints by itself.
+// The Now page and Details (REFINE.md 6.6, 6.7): the zones that every state shares, what the content
+// block holds, the bar of Type, More and Stop, the sheet's rows, what each act sends, the map's marks
+// and grid, the tag lines, and what repaints by itself.
 #include <AgentUi/Focus.h>
 #include <AgentUi/Tokens.h>
 #include <gtest/gtest.h>
@@ -32,236 +32,419 @@ int actOf(const FocusView& v, const FocusAct act, const uint8_t a = 0) {
   return -1;
 }
 
-// A Now view with the cards asked for.
-struct Cards {
+bool same(const Box& a, const Box& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+
+std::vector<std::string> nowScenes() {
+  std::vector<std::string> out;
+  for (const std::string& name : scenes::focusSceneNames()) {
+    if (name.rfind("focus-now-", 0) == 0) out.push_back(name);
+  }
+  return out;
+}
+
+// A Now view with the content asked for, its acts as the activity lists them.
+struct Content {
   bool working = false;
   bool queued = false;
-  bool figures = false;
   bool ask = false;
   int replies = 0;
   bool message = false;
-  bool inert = false;
   bool job = false;
-  bool refused = false;
-  bool ribbon = false;
+  bool failed = false;
+  bool canType = true;
+  bool types = true;
 };
 
-FocusView nowView(const Cards& c) {
+FocusView nowView(const Content& c) {
   FocusView v;
   v.leaf = FocusLeaf::Now;
-  v.look = c.working ? Look::Working : Look::Done;
+  v.look = c.failed ? Look::Failed : (c.working ? Look::Working : Look::Done);
   v.working = c.working;
-  v.jobRunning = c.job && c.working;
   v.job = c.job;
+  v.jobRunning = c.job && c.working;
+  v.failedTurn = c.failed && !c.working && !c.job;
   put(v.name, "webapp");
   put(v.age, "4m");
-  if (c.working) put(v.summary, "Applying the patch to the second slot and checking its hash");
-  if (c.ribbon) {
-    v.ribbonCount = 5;
-    for (int i = 0; i < 5; ++i) v.ribbon[i].kind = static_cast<uint8_t>(i + 1);
-  }
+  if (c.working || c.job) put(v.summary, "Applying the patch to the second slot and checking its hash");
+  if (v.failedTurn) put(v.summary, "API Error: 529 Overloaded");
   if (c.queued) put(v.qd, "also bump the version");
-  if (c.figures) {
-    v.turn.has = agentlink::TURN_FC | agentlink::TURN_DUR;
-    v.turn.fc = 3;
-    v.turn.dur = 90;
-  }
   if (c.ask) put(v.ask, "Shall I remove the old constant too?");
   v.rpCount = static_cast<uint8_t>(c.replies);
   for (int i = 0; i < c.replies; ++i) snprintf(v.rp[i], sizeof(v.rp[i]), "Reply %d", i + 1);
-  if (c.message || c.inert) {
+  if (c.message) {
     v.lm = 9;
-    v.cardInert = c.inert;
-    if (!c.inert) put(v.preview, "The retry now backs off from 1 s to 30 s and gives up after five tries.");
+    put(v.preview, "The retry now backs off from 1 s to 30 s and gives up after five tries.");
   }
   FocusNowCaps caps;
-  caps.canType = true;
-  caps.types = true;
+  caps.canType = c.canType;
+  caps.types = c.types;
   focusNowActs(v, caps);
-  if (c.refused) {
-    v.refused = static_cast<int8_t>(actOf(v, FocusAct::OnPc));
-    put(v.reason, "stale");
-  }
   return v;
 }
 
-// Each card's box, in NowCard order.
-std::vector<Box> cardBoxes(const FocusLayout& l, const FocusView& v) {
-  Box question = l.ask;
-  for (int i = 0; i < v.actCount; ++i) {
-    if (v.acts[i].act == FocusAct::Reply && !l.acts[i].empty()) {
-      question = question.empty() ? l.acts[i] : question;
-      const Box& r = l.acts[i];
-      const int top = question.y < r.y ? question.y : r.y;
-      const int bottom = question.bottom() > r.bottom() ? question.bottom() : r.bottom();
-      question = Box{question.x, top, question.w, bottom - top};
+bool drewIn(const RecordCanvas& c, const char* text, const Box& box) {
+  for (const RecordCanvas::Op& op : c.ops()) {
+    if (op.kind == RecordCanvas::Kind::Text && op.text.find(text) != std::string::npos && box.encloses(op.box)) {
+      return true;
     }
   }
-  return {l.queued, l.figures, question, l.job, l.card};
+  return false;
+}
+
+bool drew(const RecordCanvas& c, const char* text) {
+  for (const std::string& t : c.texts()) {
+    if (t.find(text) != std::string::npos) return true;
+  }
+  return false;
+}
+
+bool cutText(const std::string& t) {
+  return (t.size() >= 3 && t.compare(t.size() - 3, 3, "...") == 0) ||
+         (t.size() >= 3 && t.compare(t.size() - 3, 3, "\xE2\x80\xA6") == 0);
 }
 
 }  // namespace
 
-// Every combination of cards §7.7 allows: the cards sit between the rows above and the bar (and a
-// refusal's reason) and never overlap; a card that does not fit is left out whole, in the order
-// queued, figures, question, job, message.
-TEST(FocusNow, CardsNeverOverlapTheBarAndAreLeftOutInOrder) {
+// REFINE.md 6.6: head 0 to 56, state 64 to 136, content 144 to 668, notice 676 to 708, bar 716 to 788,
+// the same boxes in every focus-now scene; only the inside of the content block differs.
+TEST(FocusNow, ZonesAreTheSameInEveryState) {
+  const Box& area = scenes::X4PRO_AREA;
+  FocusLayout first;
+  bool have = false;
+  const std::vector<std::string> names = nowScenes();
+  ASSERT_GE(names.size(), 10u);
+  for (const std::string& name : names) {
+    SCOPED_TRACE(name);
+    auto sc = scenes::makeFocusScene(name);
+    RecordCanvas canvas;
+    FocusLayout l;
+    scenes::drawFocusScene(*sc, canvas, &l);
+    EXPECT_TRUE(canvas.inside(area));
+    EXPECT_EQ(l.head.head.y - area.y, 0);
+    EXPECT_EQ(l.head.head.bottom() - area.y, 56);
+    EXPECT_EQ(l.state.y - area.y, 64);
+    EXPECT_EQ(l.state.bottom() - area.y, 136);
+    EXPECT_EQ(l.block.y - area.y, 144);
+    EXPECT_EQ(l.block.bottom() - area.y, 668);
+    EXPECT_EQ(l.notice.y - area.y, 676);
+    EXPECT_EQ(l.notice.bottom() - area.y, 708);
+    EXPECT_EQ(l.bar.bar.y - area.y, 716);
+    EXPECT_EQ(l.bar.bar.bottom(), area.bottom());
+    if (!have) {
+      first = l;
+      have = true;
+    } else {
+      EXPECT_TRUE(same(l.head.head, first.head.head));
+      EXPECT_TRUE(same(l.state, first.state));
+      EXPECT_TRUE(same(l.block, first.block));
+      EXPECT_TRUE(same(l.notice, first.notice));
+      EXPECT_TRUE(same(l.bar.bar, first.bar.bar));
+      for (int s = 0; s < v2::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], first.bar.slots[s]));
+    }
+    // What the block holds stays in it.
+    for (const Box& b : {l.job, l.queued, l.content}) {
+      if (!b.empty()) EXPECT_TRUE(l.block.encloses(b));
+    }
+    for (int i = 0; i < sc->view.actCount; ++i) {
+      const FocusAct a = sc->view.acts[i].act;
+      if ((a == FocusAct::Message || a == FocusAct::Reply || a == FocusAct::Unqueue) && !l.acts[i].empty()) {
+        EXPECT_TRUE(l.block.encloses(l.acts[i])) << i;
+      }
+    }
+    // The state glyph at 48 px, once, in the state block.
+    int states = 0;
+    for (const RecordCanvas::Op& op : canvas.ops()) {
+      if (op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == v2::GLYPH_L && l.state.encloses(op.box)) ++states;
+    }
+    EXPECT_EQ(states, 1);
+  }
+}
+
+// One content block whatever the state: the job's row at its top, the queued row at its foot, the
+// reply rows over it, the text in whole lines of Read in the rest: 13 lines, 11 with a queued message.
+TEST(FocusNow, TheContentBlockHoldsItsPartsInOrder) {
   int combos = 0;
-  int dropped = 0;
-  for (int bits = 0; bits < (1 << 9); ++bits) {
+  for (int bits = 0; bits < (1 << 6); ++bits) {
     for (int replies = 0; replies <= FOCUS_REPLIES; ++replies) {
-      Cards c;
+      Content c;
       c.working = bits & 1;
       c.queued = bits & 2;
-      c.figures = bits & 4;
-      c.ask = bits & 8;
-      c.message = bits & 16;
-      c.inert = (bits & 32) && !c.message;
-      c.job = bits & 64;
-      c.refused = bits & 128;
-      c.ribbon = bits & 256;
+      c.ask = bits & 4;
+      c.message = bits & 8;
+      c.job = bits & 16;
+      c.failed = bits & 32;
       c.replies = replies;
       const FocusView v = nowView(c);
       FocusLayout l;
       layoutFocus(scenes::X4PRO_AREA, v, l);
       ++combos;
       SCOPED_TRACE(std::to_string(bits) + "/" + std::to_string(replies));
-      // What the leaf wants, in NowCard order.
-      const bool replyRows = !c.working && replies > 0;
-      const bool wants[5] = {c.queued, c.figures && !c.working && !c.job, (c.ask && !c.working) || replyRows, c.job,
-                             c.message || c.inert};
-      const std::vector<Box> boxes = cardBoxes(l, v);
-      int floor = l.nowBar.y;
-      if (!l.reason.empty()) {
-        EXPECT_LE(l.reason.bottom(), l.nowBar.y);
-        floor = l.reason.y;
-      }
-      const int top = (l.summary.empty() ? (l.ribbon.empty() ? l.meta : l.ribbon) : l.summary).bottom();
-      bool keptEarlier = false;
-      for (int k = 0; k < 5; ++k) {
-        const Box& b = boxes[k];
-        if (!wants[k]) {
-          EXPECT_TRUE(b.empty()) << "card " << k;
-          continue;
-        }
-        if (b.empty()) {
-          // Left out: every card before it in the order went first.
-          EXPECT_FALSE(keptEarlier) << "card " << k << " left out after an earlier one was kept";
-          ++dropped;
-          continue;
-        }
-        keptEarlier = true;
-        EXPECT_GE(b.y, top) << "card " << k;
-        EXPECT_LE(b.bottom(), floor) << "card " << k;
-        for (int j = k + 1; j < 5; ++j) {
-          if (!boxes[j].empty()) EXPECT_FALSE(b.overlaps(boxes[j])) << k << " and " << j;
-        }
-      }
-      // The bar's five buttons, inside the bar.
-      int inBar = 0;
+      EXPECT_EQ(l.job.empty(), !c.job);
+      EXPECT_EQ(l.queued.empty(), !c.queued);
+      if (c.queued) EXPECT_EQ(l.queued.bottom(), l.block.bottom());
+      const bool rowsShown = !c.working && replies > 0;
+      if (!c.job && !rowsShown) EXPECT_EQ(l.boxLines, c.queued ? 11 : 13);
+      EXPECT_EQ(l.lineH, v2::PITCH_READ);
+      std::vector<Box> parts = {l.job, l.content, l.queued};
+      int rows = 0;
       for (int i = 0; i < v.actCount; ++i) {
-        const FocusAct a = v.acts[i].act;
-        if (a == FocusAct::Message || a == FocusAct::Unqueue || a == FocusAct::Reply) continue;
-        EXPECT_TRUE(l.nowBar.encloses(l.acts[i]));
-        EXPECT_GE(l.acts[i].w, TOUCH_MIN);
-        EXPECT_EQ(l.acts[i].h, BTN_SECOND_H);
-        ++inBar;
+        if (v.acts[i].act != FocusAct::Reply) continue;
+        ++rows;
+        EXPECT_EQ(l.acts[i].h, FOCUS_OPTION_H);
+        EXPECT_GE(l.acts[i].y, l.content.bottom());
+        if (c.queued) EXPECT_LE(l.acts[i].bottom(), l.queued.y);
+        parts.push_back(l.acts[i]);
       }
-      EXPECT_EQ(inBar, 5);
+      EXPECT_EQ(rows, rowsShown ? replies : 0);
+      for (size_t a = 0; a < parts.size(); ++a) {
+        for (size_t b = a + 1; b < parts.size(); ++b) {
+          if (!parts[a].empty() && !parts[b].empty()) EXPECT_FALSE(parts[a].overlaps(parts[b])) << a << " " << b;
+        }
+      }
+      // The message's tap is the text; a failed turn's error is not the message.
+      const int m = actOf(v, FocusAct::Message);
+      if (m >= 0) EXPECT_EQ(same(l.acts[m], l.content), !v.failedTurn);
+      if (m >= 0 && v.failedTurn) EXPECT_TRUE(l.acts[m].empty());
+      // Drawn inside the area, the text never cut with an ellipsis.
+      RecordCanvas canvas;
+      drawFocus(canvas, l, v);
+      EXPECT_TRUE(canvas.inside(scenes::X4PRO_AREA));
+      for (const RecordCanvas::Op& op : canvas.ops()) {
+        if (op.kind == RecordCanvas::Kind::Text && l.content.encloses(op.box)) EXPECT_FALSE(cutText(op.text));
+      }
     }
   }
-  EXPECT_EQ(combos, 512 * 4);
-  EXPECT_GT(dropped, 0);  // some combinations do not fit
+  EXPECT_EQ(combos, 64 * (FOCUS_REPLIES + 1));
 }
 
-// The fullest finished turn: the question goes before the message card.
-TEST(FocusNow, TheMessageCardGoesLast) {
-  Cards c;
-  c.queued = true;
-  c.figures = true;
-  c.ask = true;
-  c.replies = 3;
-  c.message = true;
-  const FocusView v = nowView(c);
-  FocusLayout l;
-  layoutFocus(scenes::X4PRO_AREA, v, l);
-  // Under the 56 px head the page holds the question and the card; the queue goes first.
-  EXPECT_TRUE(l.queued.empty());
-  EXPECT_FALSE(l.card.empty());
-  EXPECT_FALSE(l.ask.empty());
-  // A refusal's reason takes a row: the figures go before the question, the message card stays.
-  FocusView r = v;
-  r.refused = static_cast<int8_t>(actOf(r, FocusAct::OnPc));
-  layoutFocus(scenes::X4PRO_AREA, r, l);
-  EXPECT_TRUE(l.figures.empty() || !l.ask.empty());
-  EXPECT_FALSE(l.card.empty());
+// A message longer than its start shows a dog-ear at the text's bottom right; one that is whole, none.
+TEST(FocusNow, TheDogEarWhenTheMessageGoesOn) {
+  auto sc = scenes::makeFocusScene("focus-now-working");
+  ASSERT_TRUE(sc->view.previewCut);
+  const auto ear = [](scenes::FocusScene& s) {
+    RecordCanvas canvas;
+    FocusLayout l;
+    scenes::drawFocusScene(s, canvas, &l);
+    const Box e = focusEar(l);
+    int lines = 0;
+    for (const RecordCanvas::Op& op : canvas.ops()) lines += op.kind == RecordCanvas::Kind::Line && e.encloses(op.box);
+    return lines;
+  };
+  EXPECT_EQ(ear(*sc), 3);
+  auto whole = scenes::makeFocusScene("focus-now-onpc");
+  EXPECT_FALSE(whole->view.previewCut);
+  EXPECT_EQ(ear(*whole), 0);
 }
 
-// The bar in its states: which buttons are on and off, and what is drawn for each.
-TEST(FocusNow, BarButtonsOnOffArmed) {
+// The bar: Type left, More in the middle, Stop right only while the agent works. An act the PC does
+// not offer has no cell and no hit box, and no cell moves when one goes.
+TEST(FocusNow, TheBarIsTypeMoreAndStop) {
   struct Case {
     const char* name;
-    bool working, job, canType, types, ntf;
-    // keyboard-or-rerun, on PC, stop, bell, snooze: on (true) or off
-    FocusAct first;
-    bool on[5];
+    bool working, job, canType, types;
+    bool left, right;  // Type, Stop
   };
   const Case cases[] = {
-      {"working, typing", true, false, true, true, false, FocusAct::Keys, {true, true, true, true, true}},
-      {"working, no typing", true, false, true, false, false, FocusAct::Keys, {true, true, false, true, true}},
-      {"working, no keys", true, false, false, true, true, FocusAct::Keys, {false, true, true, true, true}},
-      {"done", false, false, true, true, false, FocusAct::Keys, {true, true, false, false, true}},
-      {"job running", true, true, false, true, false, FocusAct::Keys, {false, true, true, true, true}},
-      {"job ended", false, true, false, true, false, FocusAct::Rerun, {true, true, false, false, true}},
+      {"working, typing", true, false, true, true, true, true},
+      {"working, no typing", true, false, true, false, true, false},
+      {"working, no keys", true, false, false, true, false, true},
+      {"done", false, false, true, true, true, false},
+      {"job running", true, true, false, true, false, true},
+      {"job ended", false, true, false, true, false, false},
   };
-  const FocusAct order[5] = {FocusAct::Keys, FocusAct::OnPc, FocusAct::Stop, FocusAct::Bell, FocusAct::Snooze};
+  FocusLayout ref;
+  layoutFocus(scenes::X4PRO_AREA, nowView(Content{}), ref);
   for (const Case& k : cases) {
     SCOPED_TRACE(k.name);
-    FocusView v;
-    v.leaf = FocusLeaf::Now;
-    v.working = k.working;
-    v.job = k.job;
-    v.jobRunning = k.job && k.working;
-    v.ntf = k.ntf;
-    FocusNowCaps caps;
-    caps.canType = k.canType;
-    caps.types = k.types;
-    focusNowActs(v, caps);
-    ASSERT_EQ(v.actCount, 5);
-    for (int i = 0; i < 5; ++i) {
-      EXPECT_EQ(v.acts[i].act, i == 0 ? k.first : order[i]) << i;
-      EXPECT_EQ(!v.acts[i].off, k.on[i]) << i;
-      // Off does nothing; on sends its command.
-      EXPECT_EQ(focusCommand(v, i).cmd == FocusCmd::None, !k.on[i]) << i;
-    }
+    Content c;
+    c.working = k.working;
+    c.job = k.job;
+    c.canType = k.canType;
+    c.types = k.types;
+    const FocusView v = nowView(c);
     FocusLayout l;
     layoutFocus(scenes::X4PRO_AREA, v, l);
-    for (int i = 0; i < 5; ++i) {
-      const Box& b = l.acts[i];
-      int index = -1;
-      const FocusHit hit = hitFocus(l, v, b.x + b.w / 2, b.y + b.h / 2, &index);
-      EXPECT_EQ(hit, k.on[i] ? FocusHit::Act : FocusHit::None) << i;
-      // Drawn: off is hatched; armed is filled black (the glyph in white); plain is a hairline frame.
-      for (const bool armed : {false, true}) {
-        FocusView a = v;
-        a.armed = armed ? static_cast<int8_t>(i) : -1;
-        RecordCanvas canvas;
-        drawFocus(canvas, l, a);
-        bool hatched = false, filled = false;
+    const int keys = actOf(v, FocusAct::Keys);
+    const int stop = actOf(v, FocusAct::Stop);
+    const int more = actOf(v, FocusAct::More);
+    EXPECT_EQ(keys >= 0, k.left);
+    EXPECT_EQ(stop >= 0, k.right);
+    ASSERT_GE(more, 0);
+    if (keys >= 0) EXPECT_TRUE(same(l.acts[keys], l.bar.slots[0]));
+    if (stop >= 0) EXPECT_TRUE(same(l.acts[stop], l.bar.slots[2]));
+    EXPECT_TRUE(same(l.acts[more], l.bar.slots[1]));
+    for (int s = 0; s < v2::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], ref.bar.slots[s]));
+    // An empty slot hits nothing that acts.
+    for (const int s : {0, 2}) {
+      if ((s == 0 && k.left) || (s == 2 && k.right)) continue;
+      const Box& b = l.bar.slots[s];
+      EXPECT_NE(hitFocus(l, v, b.x + b.w / 2, b.y + b.h / 2), FocusHit::Act) << s;
+    }
+    // Drawn: a cell a slot that has an act, none in an empty one; held, the cell is black.
+    for (const bool armed : {false, true}) {
+      FocusView a = v;
+      a.armed = static_cast<int8_t>(armed && stop >= 0 ? stop : -1);
+      RecordCanvas canvas;
+      drawFocus(canvas, l, a);
+      for (int s = 0; s < v2::BAR_SLOTS; ++s) {
+        int frames = 0, fills = 0;
         for (const RecordCanvas::Op& op : canvas.ops()) {
-          if (op.kind == RecordCanvas::Kind::Hatch && b.encloses(op.box)) hatched = true;
-          if (op.kind == RecordCanvas::Kind::RoundFill && op.box.x == b.x && op.box.y == b.y && op.box.w == b.w) {
-            filled = true;
-          }
+          if (!same(op.box, l.bar.slots[s])) continue;
+          frames += op.kind == RecordCanvas::Kind::RoundFrame;
+          fills += op.kind == RecordCanvas::Kind::RoundFill;
         }
-        EXPECT_EQ(hatched, !k.on[i]) << i << (armed ? " armed" : "");
-        EXPECT_EQ(filled, armed && k.on[i]) << i << (armed ? " armed" : "");
+        const bool present = s == 1 || (s == 0 && k.left) || (s == 2 && k.right);
+        EXPECT_EQ(frames + fills, present ? 1 : 0) << s;
+        EXPECT_EQ(fills, armed && s == 2 && k.right ? 1 : 0) << s;
       }
     }
-    // The bell's glyph follows ntf.
-    v.ntf = !v.ntf;
-    if (k.on[3]) EXPECT_EQ(focusCommand(v, 3).cmd, v.ntf ? FocusCmd::NotifyOff : FocusCmd::NotifyOn);
   }
+}
+
+// Stop needs its hold: 1 s, the hold mark at its cell's right end, and nothing sent for a tap (the
+// activity sends only when the hold reached focusActHoldMs()).
+TEST(FocusNow, StopNeedsItsHold) {
+  auto sc = scenes::makeFocusScene("focus-now-working");
+  const FocusView& v = sc->view;
+  const int stop = actOf(v, FocusAct::Stop);
+  ASSERT_GE(stop, 0);
+  EXPECT_EQ(focusActHoldMs(v, stop), agentlink::STOP_HOLD_MS);
+  EXPECT_EQ(focusCommand(v, stop).holdMs, agentlink::STOP_HOLD_MS);
+  EXPECT_EQ(focusActHoldMs(v, actOf(v, FocusAct::Keys)), 0u);
+  RecordCanvas canvas;
+  FocusLayout l;
+  scenes::drawFocusScene(*sc, canvas, &l);
+  bool mark = false;
+  for (const RecordCanvas::Op& op : canvas.ops()) {
+    mark = mark ||
+           (op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::hold24 && l.acts[stop].encloses(op.box));
+  }
+  EXPECT_TRUE(mark);
+  EXPECT_TRUE(drewIn(canvas, "Stop", l.acts[stop]));
+}
+
+// C9: a word in a cell is whole or left out, never cut, in every Now scene and with a word too long
+// for its cell.
+TEST(FocusNow, NoWordInACellIsCut) {
+  for (const std::string& name : nowScenes()) {
+    for (const bool longWords : {false, true}) {
+      SCOPED_TRACE(name + (longWords ? " long" : ""));
+      auto sc = scenes::makeFocusScene(name);
+      if (longWords) {
+        for (int i = 0; i < sc->view.actCount; ++i) put(sc->view.acts[i].label, "Unterbrechungsanforderung");
+      }
+      RecordCanvas canvas;
+      FocusLayout l;
+      scenes::drawFocusScene(*sc, canvas, &l);
+      for (const RecordCanvas::Op& op : canvas.ops()) {
+        if (op.kind != RecordCanvas::Kind::Text) continue;
+        for (const Box& cell : l.bar.slots) {
+          if (cell.encloses(op.box)) EXPECT_FALSE(cutText(op.text)) << op.text;
+          if (longWords) EXPECT_FALSE(cell.encloses(op.box)) << op.text;
+        }
+      }
+    }
+  }
+}
+
+// The sheet's rows: Open on the PC, Notify when done (while it works), Snooze, Run again (a job that
+// ended, hold 1 s), in that order, with whole words; open, only its rows can be pressed.
+TEST(FocusNow, TheSheetHoldsWhatTheBarGaveUp) {
+  struct Case {
+    const char* scene;
+    std::vector<FocusAct> rows;
+  };
+  const Case cases[] = {
+      {"focus-now-working", {FocusAct::OnPc, FocusAct::Bell, FocusAct::Snooze}},
+      {"focus-now-done-ask", {FocusAct::OnPc, FocusAct::Snooze}},
+      {"focus-now-job-ended", {FocusAct::OnPc, FocusAct::Snooze, FocusAct::Rerun}},
+  };
+  for (const Case& k : cases) {
+    SCOPED_TRACE(k.scene);
+    auto sc = scenes::makeFocusScene(k.scene);
+    FocusView v = sc->view;
+    FocusLayout closed;
+    layoutFocus(scenes::X4PRO_AREA, v, closed);
+    ASSERT_EQ(closed.sheet.count, static_cast<int>(k.rows.size()));
+    for (size_t r = 0; r < k.rows.size(); ++r) {
+      const int i = closed.sheetAct[r];
+      EXPECT_EQ(v.acts[i].act, k.rows[r]) << r;
+      EXPECT_TRUE(closed.acts[i].empty()) << r;  // closed: no box
+      EXPECT_TRUE(focusSheetAct(v.acts[i].act));
+    }
+    v.sheet = true;
+    FocusLayout open;
+    layoutFocus(scenes::X4PRO_AREA, v, open);
+    for (int i = 0; i < v.actCount; ++i) {
+      bool row = false;
+      for (int r = 0; r < open.sheet.count; ++r) row = row || open.sheetAct[r] == i;
+      EXPECT_EQ(open.acts[i].empty(), !row) << i;
+    }
+    int index = -1;
+    const Box& first = open.sheet.rows[0];
+    EXPECT_EQ(hitFocus(open, v, first.x + first.w / 2, first.y + first.h / 2, &index), FocusHit::Act);
+    EXPECT_EQ(index, open.sheetAct[0]);
+    EXPECT_EQ(hitFocus(open, v, open.state.x + 4, open.state.y + 4), FocusHit::Close);
+    RecordCanvas canvas;
+    drawFocus(canvas, open, v);
+    for (const RecordCanvas::Op& op : canvas.ops()) {
+      if (op.kind == RecordCanvas::Kind::Text && open.sheet.sheet.encloses(op.box)) EXPECT_FALSE(cutText(op.text));
+    }
+    const int rerun = actOf(v, FocusAct::Rerun);
+    if (rerun >= 0) EXPECT_EQ(focusActHoldMs(v, rerun), agentlink::STOP_HOLD_MS);
+  }
+}
+
+// A sheet toggle changes one row: Notify on is that row's 4 px frame and its check, and nothing else
+// on the screen moves or changes.
+TEST(FocusNow, ASheetToggleChangesOneRow) {
+  auto sc = scenes::makeFocusScene("focus-now-sheet");
+  ASSERT_TRUE(sc->view.sheet);
+  ASSERT_TRUE(sc->view.ntf);
+  const int bell = actOf(sc->view, FocusAct::Bell);
+  ASSERT_GE(bell, 0);
+  FocusLayout l;
+  layoutFocus(scenes::X4PRO_AREA, sc->view, l);
+  const Box row = l.acts[bell];
+  ASSERT_FALSE(row.empty());
+  const auto draw = [&l](const FocusView& v) {
+    RecordCanvas canvas;
+    drawFocus(canvas, l, v);
+    return canvas;
+  };
+  FocusView off = sc->view;
+  off.ntf = false;
+  FocusLayout lo;
+  layoutFocus(scenes::X4PRO_AREA, off, lo);
+  EXPECT_EQ(focusBoardHash(lo, off), focusBoardHash(l, sc->view));  // nothing to press moved
+  const RecordCanvas a = draw(sc->view);
+  const RecordCanvas b = draw(off);
+  std::vector<const RecordCanvas::Op*> outA, outB;
+  int heavy = 0, checks = 0;
+  for (const RecordCanvas::Op& op : a.ops()) {
+    if (!row.encloses(op.box)) outA.push_back(&op);
+    heavy += op.kind == RecordCanvas::Kind::RoundFrame && op.weight == v2::W_HEAVY && same(op.box, row);
+    checks += op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::check24 && row.encloses(op.box);
+  }
+  for (const RecordCanvas::Op& op : b.ops()) {
+    if (!row.encloses(op.box)) outB.push_back(&op);
+    EXPECT_FALSE(op.kind == RecordCanvas::Kind::RoundFrame && op.weight == v2::W_HEAVY && same(op.box, row));
+  }
+  EXPECT_EQ(heavy, 1);
+  EXPECT_EQ(checks, 1);
+  ASSERT_EQ(outA.size(), outB.size());
+  for (size_t i = 0; i < outA.size(); ++i) {
+    EXPECT_TRUE(same(outA[i]->box, outB[i]->box) && outA[i]->kind == outB[i]->kind && outA[i]->text == outB[i]->text)
+        << i;
+  }
+  // The toggle's command follows its state; Snooze again ends the snooze.
+  EXPECT_EQ(focusCommand(sc->view, bell).cmd, FocusCmd::NotifyOff);
+  EXPECT_EQ(focusCommand(off, bell).cmd, FocusCmd::NotifyOn);
+  const int snooze = actOf(off, FocusAct::Snooze);
+  EXPECT_EQ(focusCommand(off, snooze).arg, FOCUS_SNOOZE_MIN);
+  off.snoozed = true;
+  EXPECT_EQ(focusCommand(off, snooze).cmd, FocusCmd::Snooze);
+  EXPECT_EQ(focusCommand(off, snooze).arg, 0);
 }
 
 // Each act sends exactly one command, with the daemon's hold floor. (The activity's switch from a
@@ -298,13 +481,15 @@ TEST(FocusNow, EachActSendsOneCommandWithItsHold) {
     EXPECT_EQ(c.holdMs, w.hold) << static_cast<int>(w.act);
     EXPECT_EQ(c.arg, w.arg) << static_cast<int>(w.act);
   }
-  // Every act on the leaf maps to one command; no two acts send the same one (bar a reply's index).
+  // Every act on the page maps to one command; no two acts send the same one (bar a reply's index).
   for (int i = 0; i < v.actCount; ++i) {
     for (int j = i + 1; j < v.actCount; ++j) {
       const FocusCommand a = focusCommand(v, i), b = focusCommand(v, j);
       if (a.cmd != FocusCmd::None) EXPECT_FALSE(a.cmd == b.cmd && a.arg == b.arg) << i << " " << j;
     }
   }
+  // More sends nothing: it opens the sheet (the activity's).
+  EXPECT_EQ(focusCommand(v, actOf(v, FocusAct::More)).cmd, FocusCmd::None);
   // Stop, the bell and Run again.
   auto w = scenes::makeFocusScene("focus-now-working");
   const int stop = actOf(w->view, FocusAct::Stop);
@@ -319,6 +504,7 @@ TEST(FocusNow, EachActSendsOneCommandWithItsHold) {
   EXPECT_EQ(focusCommand(job->view, rerun).cmd, FocusCmd::Rerun);
   EXPECT_EQ(focusCommand(job->view, rerun).holdMs, agentlink::STOP_HOLD_MS);
   EXPECT_LT(actOf(job->view, FocusAct::Keys), 0);
+  EXPECT_LT(actOf(job->view, FocusAct::Stop), 0);
   // Link lost: nothing sends.
   FocusView lost = w->view;
   lost.lost = true;
@@ -330,18 +516,18 @@ TEST(FocusNow, EachActSendsOneCommandWithItsHold) {
   EXPECT_EQ(focusCommand(req->view, 0).cmd, FocusCmd::None);  // Allow: the activity's board
 }
 
-// Replies need a daemon that types into terminals; without one they are drawn off.
-TEST(FocusNow, RepliesOffWithoutTyping) {
+// Replies need a daemon that types into terminals; without one they are not offered (no row, no box).
+TEST(FocusNow, RepliesNeedADaemonThatTypes) {
   auto sc = scenes::makeFocusScene("focus-now-done-ask");
   FocusView v = sc->view;
   FocusNowCaps caps;
   caps.canType = true;
   caps.types = false;
   focusNowActs(v, caps);
-  const int r = actOf(v, FocusAct::Reply, 0);
-  ASSERT_GE(r, 0);
-  EXPECT_TRUE(v.acts[r].off);
-  EXPECT_EQ(focusCommand(v, r).cmd, FocusCmd::None);
+  EXPECT_LT(actOf(v, FocusAct::Reply), 0);
+  caps.types = true;
+  focusNowActs(v, caps);
+  EXPECT_GE(actOf(v, FocusAct::Reply, 1), 0);
   // While it works there are no replies at all.
   v.working = true;
   focusNowActs(v, caps);
@@ -358,71 +544,112 @@ TEST(FocusNow, NodeBitsToMarks) {
           const uint16_t node = scenes::graphNode(kind, state, lane, fork, merge);
           const TrailMark m = trailMark(node);
           const uint8_t k = kind < KIND_COUNT ? kind : static_cast<uint8_t>(KIND_OTHER);
-          EXPECT_EQ(m.glyph, lane ? &kindGlyph<20>(k) : &kindGlyph<28>(k));
-          EXPECT_EQ(m.ring, lane != 0);
+          EXPECT_EQ(m.glyph, &kindGlyph<24>(k));
+          EXPECT_EQ(m.sub, lane != 0);
           EXPECT_EQ(m.lane, lane);
-          EXPECT_EQ(m.dotted, state == 0);
-          EXPECT_EQ(m.cross, state == 2);
+          EXPECT_EQ(m.running, state == 0);
+          EXPECT_EQ(m.failed, state == 2);
           EXPECT_EQ(m.open, fork);
           EXPECT_EQ(m.close, merge);
-          // The ribbon reads the same bits.
-          const RibbonCall r = ribbonCall(node);
-          EXPECT_EQ(r.kind, k);
-          EXPECT_EQ(r.sub, lane != 0);
-          EXPECT_EQ(r.running, state == 0);
-          EXPECT_EQ(r.failed, state == 2);
         }
       }
     }
   }
   EXPECT_EQ(laneKindGlyph(0), nullptr);
   EXPECT_EQ(laneKindGlyph(7), nullptr);
-  for (uint8_t la = 1; la <= 6; ++la) EXPECT_NE(laneKindGlyph(la), nullptr);
+  for (uint8_t la = 1; la <= 6; ++la) {
+    ASSERT_NE(laneKindGlyph(la), nullptr);
+    EXPECT_EQ(laneKindGlyph(la)->size, v2::GLYPH_S);
+  }
 }
 
-// A full graph: 64 cells, eight to a row of 56 px, inside the grid and the leaf, none overlapping;
-// the 65th has no cell.
-TEST(FocusNow, SixtyFourNodesFitTheGrid) {
+// A full graph: 64 cells, nine to a row of 48 px, inside the map and the column, none overlapping; the
+// 65th has no cell. Each call's glyph sits in its cell; a sub-agent's under the agent's line.
+TEST(FocusNow, SixtyFourCallsFitTheMap) {
   auto sc = scenes::makeFocusScene("focus-trail-full");
   ASSERT_EQ(sc->view.nodeCount, 64);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
-  EXPECT_EQ(l.grid.w, FOCUS_TRAIL_COLS * FOCUS_CELL);
-  EXPECT_TRUE(l.leaf.encloses(l.grid));
-  EXPECT_TRUE(l.leaf.encloses(l.trailHead));
-  EXPECT_TRUE(l.leaf.encloses(l.trailFoot));
-  EXPECT_LE(l.trailHead.bottom(), l.grid.y);
+  const Box col = v2::column(scenes::X4PRO_AREA);
+  EXPECT_EQ(l.grid.w, FOCUS_TRAIL_COLS * FOCUS_CELL_W);
+  EXPECT_TRUE(col.encloses(l.grid));
+  EXPECT_GE(l.grid.y, l.rule.bottom() + v2::GAP);
   EXPECT_LE(l.grid.bottom(), l.trailFoot.y);
   for (int i = 0; i < 64; ++i) {
     const Box c = trailCell(l, i);
     ASSERT_FALSE(c.empty()) << i;
     EXPECT_TRUE(l.grid.encloses(c)) << i;
-    EXPECT_EQ(c.w, FOCUS_CELL);
-    EXPECT_EQ(c.x, l.grid.x + (i % 8) * FOCUS_CELL);
+    EXPECT_EQ(c.w, FOCUS_CELL_W);
+    EXPECT_EQ(c.x, l.grid.x + (i % FOCUS_TRAIL_COLS) * FOCUS_CELL_W);
     if (i > 0) EXPECT_FALSE(c.overlaps(trailCell(l, i - 1)));
+    for (const bool sub : {false, true}) {
+      const Box g = trailGlyphBox(c, sub);
+      EXPECT_TRUE(c.encloses(g));
+      EXPECT_TRUE(c.encloses(v2::underline(g, v2::GLYPH_S)));
+    }
+    EXPECT_GE(trailGlyphBox(c, true).y, trailGlyphBox(c, false).bottom());
   }
   EXPECT_TRUE(trailCell(l, 64).empty());
-  // Every drawing call stays in the screen; each cell's marks stay inside the leaf.
   RecordCanvas canvas;
   drawFocus(canvas, l, sc->view);
   EXPECT_TRUE(canvas.inside(scenes::X4PRO_AREA));
+  // Every kind glyph in the map is 24 px (a state mark 16); every line is 2 px.
+  for (const RecordCanvas::Op& op : canvas.ops()) {
+    if (!l.grid.encloses(op.box)) continue;
+    if (op.kind == RecordCanvas::Kind::Glyph) EXPECT_TRUE(op.glyph->size == 24 || op.glyph->size == 16);
+    if (op.kind == RecordCanvas::Kind::Fill) EXPECT_TRUE(op.box.w == v2::W_LINE || op.box.h == v2::W_LINE);
+  }
   // Three lanes, each with one fork and one merge; a failed call; the running one last.
   int forks = 0, merges = 0, failed = 0;
   for (int i = 0; i < 64; ++i) {
     const TrailMark m = trailMark(sc->view.nodes[i]);
     forks += m.open;
     merges += m.close;
-    failed += m.cross;
+    failed += m.failed;
   }
   EXPECT_EQ(forks, 3);
   EXPECT_EQ(merges, 3);
   EXPECT_GE(failed, 1);
-  EXPECT_TRUE(trailMark(sc->view.nodes[63]).dotted);
+  EXPECT_TRUE(trailMark(sc->view.nodes[63]).running);
 }
 
-// The Trail page: only when the daemon serves graphs and the session is not a job (the view's flag);
-// the empty and the waiting Trail draw one mark.
-TEST(FocusNow, TrailTabAndEmptyTrail) {
+// Details (6.7): four lines of tags under the head, a rule, the map, the foot line at the bottom. The
+// model, the branch, the context and the turn's figures are drawn here and nowhere else in Focus.
+TEST(FocusNow, DetailsHoldsTheFactsTheOtherPagesGaveUp) {
+  const Box& area = scenes::X4PRO_AREA;
+  auto sc = scenes::makeFocusScene("focus-trail-full");
+  RecordCanvas canvas;
+  FocusLayout l;
+  scenes::drawFocusScene(*sc, canvas, &l);
+  for (int k = 0; k < FOCUS_TAG_LINES; ++k) {
+    EXPECT_EQ(l.tagLines[k].y - area.y, 64 + k * v2::FOOT_H);
+    EXPECT_EQ(l.tagLines[k].h, v2::FOOT_H);
+  }
+  EXPECT_EQ(l.rule.y - area.y, 200);
+  EXPECT_EQ(l.trailFoot.bottom(), area.bottom());
+  EXPECT_TRUE(drewIn(canvas, "<model>", l.tagLines[0]));
+  EXPECT_TRUE(drewIn(canvas, "ota-delta", l.tagLines[1]));
+  EXPECT_TRUE(drewIn(canvas, "77", l.tagLines[1]));
+  EXPECT_TRUE(drewIn(canvas, "71%", l.tagLines[2]));
+  EXPECT_TRUE(drewIn(canvas, "14m", l.tagLines[3]));
+  EXPECT_TRUE(drewIn(canvas, "+40 -12", l.tagLines[3]));
+  // The foot line is empty until a call is picked; the footer's counts are gone.
+  for (const RecordCanvas::Op& op : canvas.ops()) EXPECT_FALSE(l.trailFoot.encloses(op.box)) << op.text;
+  // The Now page draws none of them.
+  for (const std::string& name : nowScenes()) {
+    auto now = scenes::makeFocusScene(name);
+    RecordCanvas c;
+    scenes::drawFocusScene(*now, c);
+    SCOPED_TRACE(name);
+    for (const char* fact : {"<model>", "ota-delta", "fix/retry", "feature/session", "71%", "93%"}) {
+      EXPECT_FALSE(drew(c, fact)) << fact;
+    }
+  }
+}
+
+// Details only when the daemon serves graphs and the session is not a job (the view's flag); the
+// empty and the waiting map draw one mark.
+TEST(FocusNow, DetailsPageAndEmptyMap) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
@@ -433,31 +660,35 @@ TEST(FocusNow, TrailTabAndEmptyTrail) {
   v.leaf = FocusLeaf::Trail;  // asked for, but not served: Now
   layoutFocus(scenes::X4PRO_AREA, v, l);
   EXPECT_EQ(l.pageCount, 1);
-  EXPECT_FALSE(l.nowBar.empty());
+  EXPECT_FALSE(l.state.empty());
   EXPECT_TRUE(l.grid.empty());
   auto job = scenes::makeFocusScene("focus-now-job");
   EXPECT_FALSE(job->view.trail);
 
   auto empty = scenes::makeFocusScene("focus-trail-empty");
   layoutFocus(scenes::X4PRO_AREA, empty->view, l);
-  RecordCanvas canvas;
-  drawFocus(canvas, l, empty->view);
-  int glyphsInGrid = 0;
-  for (const RecordCanvas::Op& op : canvas.ops()) {
-    if (op.kind == RecordCanvas::Kind::Glyph && l.grid.encloses(op.box)) ++glyphsInGrid;
+  for (const bool in : {true, false}) {
+    FocusView e = empty->view;
+    e.graphIn = in;
+    RecordCanvas canvas;
+    drawFocus(canvas, l, e);
+    int glyphsInGrid = 0;
+    for (const RecordCanvas::Op& op : canvas.ops()) {
+      if (op.kind == RecordCanvas::Kind::Glyph && l.grid.encloses(op.box)) ++glyphsInGrid;
+    }
+    EXPECT_EQ(glyphsInGrid, 1);
   }
-  EXPECT_EQ(glyphsInGrid, 1);
 }
 
-// Now repaints by itself for its state into input, done or error, a new last message and a
-// command's result; the Trail for nothing of its own.
+// Now repaints by itself for its state into input, done or error, a new last message and a command's
+// result; Details for nothing of its own.
 TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   const FocusView base = sc->view;
   const uint32_t u = urgentHash(base);
   const uint32_t all = allHash(base);
-  // Not urgent: the context, the ribbon, the summary, the meta, the figures, the queued message,
-  // the bell, the age, the graph, the job's time, a button going off.
+  // Not urgent: the context, the summary, the meta, the figures, the queued message, the bell, the
+  // age, the graph, the job's time.
   const auto quiet = [&](const char* what, const auto& change) {
     FocusView v = base;
     change(v);
@@ -465,8 +696,6 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
     EXPECT_NE(allHash(v), all) << what;
   };
   quiet("ctx", [](FocusView& v) { v.ctx = 80; });
-  quiet("ribbon", [](FocusView& v) { v.ribbon[0].kind = KIND_WEB; });
-  quiet("ribbon grows", [](FocusView& v) { v.ribbonCount = static_cast<uint8_t>(v.ribbonCount - 1); });
   quiet("summary", [](FocusView& v) { put(v.summary, "Something else"); });
   quiet("model", [](FocusView& v) { put(v.model, "other"); });
   quiet("branch", [](FocusView& v) { put(v.branch, "main"); });
@@ -477,9 +706,8 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   quiet("age", [](FocusView& v) { put(v.age, "15m"); });
   quiet("graph", [](FocusView& v) { v.nodes[0] = 3; });
   quiet("job", [](FocusView& v) { v.jobS = 99; });
-  quiet("stop off", [](FocusView& v) { v.acts[actOf(v, FocusAct::Stop)].off = true; });
   quiet("idle", [](FocusView& v) { v.look = Look::Idle; });
-  // Urgent: done, error, input; a new message; a refusal; an armed hold.
+  // Urgent: done, error, input; a new message; a refusal; an armed hold; the sheet.
   const auto urgent = [&](const char* what, const auto& change) {
     FocusView v = base;
     change(v);
@@ -494,8 +722,9 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
     put(v.reason, "stale");
   });
   urgent("armed", [](FocusView& v) { v.armed = 2; });
+  urgent("sheet", [](FocusView& v) { v.sheet = true; });
 
-  // The Trail: its graph and the state change nothing urgent; leaving it is urgent.
+  // Details: its graph and the state change nothing urgent; leaving it is urgent.
   auto t = scenes::makeFocusScene("focus-trail-small");
   const uint32_t tu = urgentHash(t->view);
   FocusView v = t->view;
@@ -512,7 +741,7 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   EXPECT_NE(urgentHash(v), tu);
 }
 
-// From the model: what the Now and Trail leaves take from a session and its graph.
+// From the model: what the Now page and Details take from a session and its graph.
 TEST(FocusNow, FromTheModel) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   const FocusView& v = sc->view;
@@ -522,41 +751,36 @@ TEST(FocusNow, FromTheModel) {
   EXPECT_STREQ(v.branch, "ota-delta");
   EXPECT_EQ(v.pr, 77u);
   EXPECT_EQ(v.pm, AL_PERM_MODE_ACCEPT_EDITS);
-  // The ribbon: the newest 12 of the graph's 13, oldest first, the running one last.
-  EXPECT_EQ(v.ribbonCount, FOCUS_RIBBON);
-  EXPECT_TRUE(v.ribbon[FOCUS_RIBBON - 1].running);
   EXPECT_TRUE(v.graphIn);
   EXPECT_EQ(v.nodeCount, 13);
+  // The message's start, whole; that it goes on is the dog-ear's.
+  EXPECT_TRUE(v.previewCut);
+  EXPECT_EQ(strstr(v.preview, "\xE2\x80\xA6"), nullptr);
 
-  // Without a graph: the device's own last steps.
   agentlink::Session& s = scenes::addSession(sc->model, 2, "firmware", AL_SESS_STATE_WORK, 14 * 60);
-  agentlink::pushStep(s, agentlink::Step::Read, scenes::NOW - 9);
-  agentlink::pushStep(s, agentlink::Step::Edit, scenes::NOW - 2);
   FocusView w;
-  focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_FULL, w, nullptr);
-  EXPECT_EQ(w.ribbonCount, 2);
-  EXPECT_EQ(w.ribbon[1].kind, KIND_EDIT);
-  EXPECT_FALSE(w.graphIn);
   // Another session's graph is not this one's.
   agentlink::Graph g = sc->graph;
   g.sid = 99;
   focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_FULL, w, &g);
   EXPECT_FALSE(w.graphIn);
-  // A finished turn without calls has no ribbon.
+  // Privacy meta: no question or replies, no summary, no message; the queued message is the owner's
+  // own.
   s.state = AL_SESS_STATE_IDLE;
-  s.n = 0;
-  focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_FULL, w, &sc->graph);
-  EXPECT_EQ(w.ribbonCount, 0);
-  // Privacy meta: no question or replies, no summary; the queued message is the owner's own.
   put(s.q, "Shall I?");
   put(s.rp[0], "Yes");
   s.rpCount = 1;
   put(s.qd, "mine");
+  put(s.lp, "secret");
+  s.lm = 4;
+  s.ll = 400;
   focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_META, w, nullptr);
   EXPECT_STREQ(w.ask, "");
   EXPECT_EQ(w.rpCount, 0);
   EXPECT_STREQ(w.summary, "");
   EXPECT_STREQ(w.qd, "mine");
+  EXPECT_TRUE(w.cardInert);
+  EXPECT_FALSE(w.previewCut);
   // A job: its time against its estimate.
   auto job = scenes::makeFocusScene("focus-now-job");
   EXPECT_TRUE(job->view.jobRunning);
@@ -568,28 +792,18 @@ TEST(FocusNow, FromTheModel) {
 }
 
 // The user test (H12): a request that left for the PC, a failed turn's error, Open on PC's
-// confirmation, the bar's words, a Trail call tapped, the form's summary.
-namespace {
-bool drew(const RecordCanvas& c, const char* text) {
-  for (const std::string& t : c.texts()) {
-    if (t.find(text) != std::string::npos) return true;
-  }
-  return false;
-}
-}  // namespace
-
-TEST(FocusUserTest, AnExpiredRequestShowsThePcCardAndTheStruckHourglass) {
+// confirmation, the bar's words, a call tapped on Details, the form's summary.
+TEST(FocusUserTest, AnExpiredRequestSaysAnswerOnPcAndStrikesTheHourglass) {
   auto sc = scenes::makeFocusScene("focus-now-onpc");
   ASSERT_TRUE(sc);
   EXPECT_TRUE(sc->view.onPc);
   EXPECT_EQ(sc->view.pcWhy, AL_CLEAR_WHY_EXPIRED);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
-  EXPECT_FALSE(l.status.empty());
   EXPECT_FALSE(l.head.timer.empty());  // the struck hourglass, where the time left was
   RecordCanvas c;
   drawFocus(c, l, sc->view);
-  EXPECT_TRUE(drew(c, "Answer on PC"));
+  EXPECT_TRUE(drewIn(c, "Answer on PC", l.state));
   EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
   // It is urgent: the owner must see the request is the PC's now.
   FocusView before = sc->view;
@@ -604,10 +818,15 @@ TEST(FocusUserTest, AFailedTurnShowsItsErrorUntilTheNextTurn) {
   EXPECT_TRUE(sc->view.failedTurn);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
-  EXPECT_EQ(l.status.h, FOCUS_FAILED_H);
   RecordCanvas c;
   drawFocus(c, l, sc->view);
-  EXPECT_TRUE(drew(c, "API Error"));
+  EXPECT_TRUE(drewIn(c, "API Error", l.content));
+  bool disc = false;
+  for (const RecordCanvas::Op& op : c.ops()) {
+    disc =
+        disc || (op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::error48 && l.state.encloses(op.box));
+  }
+  EXPECT_TRUE(disc);
 }
 
 TEST(FocusUserTest, OpenOnPcConfirmsWithNothingToPress) {
@@ -624,28 +843,46 @@ TEST(FocusUserTest, OpenOnPcConfirmsWithNothingToPress) {
   EXPECT_NE(urgentHash(v), urgentHash(sc->view));
 }
 
-TEST(FocusUserTest, TheBarNamesEachMark) {
+TEST(FocusUserTest, TheBarNamesItsMarks) {
   auto sc = scenes::makeFocusScene("focus-now-working");
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
   RecordCanvas c;
   drawFocus(c, l, sc->view);
-  EXPECT_TRUE(drew(c, "Stop"));
-  EXPECT_TRUE(drew(c, "Notify"));
-  EXPECT_TRUE(drew(c, "Snooze"));
+  EXPECT_TRUE(drewIn(c, "Type", l.bar.slots[0]));
+  EXPECT_TRUE(drewIn(c, "Stop", l.bar.slots[2]));
   for (int i = 0; i < sc->view.actCount; ++i) {
     if (l.acts[i].empty()) continue;
     EXPECT_TRUE(scenes::X4PRO_AREA.encloses(l.acts[i]));
   }
+  // The sheet's rows in whole words.
+  auto open = scenes::makeFocusScene("focus-now-sheet");
+  FocusLayout lo;
+  RecordCanvas co;
+  scenes::drawFocusScene(*open, co, &lo);
+  for (const char* word : {"Open on the PC", "Notify when done", "Snooze 30 min"}) {
+    EXPECT_TRUE(drewIn(co, word, lo.sheet.sheet)) << word;
+  }
 }
 
-TEST(FocusUserTest, ATappedTrailCallShowsInTheFooter) {
+TEST(FocusUserTest, ATappedCallShowsInTheFootLine) {
   auto sc = scenes::makeFocusScene("focus-trail-picked");
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
   RecordCanvas c;
   drawFocus(c, l, sc->view);
   EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
+  EXPECT_TRUE(drewIn(c, "Tests", l.trailFoot));
+  int glyphs = 0;
+  for (const RecordCanvas::Op& op : c.ops()) {
+    glyphs += op.kind == RecordCanvas::Kind::Glyph && l.trailFoot.encloses(op.box);
+  }
+  EXPECT_GE(glyphs, 3);  // its kind, how it went, the PC
+  // The picked call: its 4 px underline in the map.
+  const Box g = trailGlyphBox(trailCell(l, sc->view.trailSel), false);
+  bool under = false;
+  for (const RecordCanvas::Op& op : c.ops()) under = under || same(op.box, v2::underline(g, v2::GLYPH_S));
+  EXPECT_TRUE(under);
   FocusView v = sc->view;
   v.trailSel = -1;
   EXPECT_NE(allHash(v), allHash(sc->view));
