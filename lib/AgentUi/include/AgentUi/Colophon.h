@@ -17,7 +17,7 @@
 namespace agentui {
 
 // ---- Blot II (FUN.md, REFINE.md 5.4): a body for his age, a face for his mood drawn in white over
-// it, and his mood's state glyph at his upper left. v2::drawPet (Parts.h) draws the three layers.
+// it, and his mood's state glyph at his upper left. drawPet (Parts.h) draws the three layers.
 enum class Mood : uint8_t { Asleep, Happy, Busy, Alert, Sad };
 constexpr int BLOT = 96;
 constexpr int BLOT_FACE_X = 24;  // the 48 px face's place in his box

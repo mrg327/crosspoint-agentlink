@@ -10,7 +10,6 @@
 #include "Canvas.h"
 #include "Colophon.h"
 #include "Kinds.h"
-#include "Kit.h"
 #include "Parts.h"
 #include "Tokens.h"
 
@@ -27,7 +26,7 @@
 //
 // Six rows follow the lead on the first page; a later page has no lead and holds eight rows from the
 // lead's top. Desk mode (REFINE.md 6.3) is the same screen with rows of 56 px, the name in ReadBold
-// and the pin underlined. Built from the model in loop() (no renderer), laid out from the v2 tokens
+// and the pin underlined. Built from the model in loop() (no renderer), laid out from the tokens
 // and parts only, drawn through a Canvas.
 namespace agentui {
 
@@ -185,13 +184,13 @@ bool leadHasContent(const DeckLead& lead);
 int deckRowsOn(int page);
 int deckPages(int sessions);
 
-// ---- The layout: every zone and everything you can tap. From the v2 tokens only.
+// ---- The layout: every zone and everything you can tap. From the tokens only.
 
 struct DeckLayout {
-  v2::HeadLayout head;  // back, the link glyph, the PC's name; the battery
-  Box band;             // the lost band under the head
-  Box lead;             // the lead's zone, the same box in every state: opens the lead
-  Box leadGlyph;        // the 48 px state glyph in the glyph column
+  HeadLayout head;  // back, the link glyph, the PC's name; the battery
+  Box band;         // the lost band under the head
+  Box lead;         // the lead's zone, the same box in every state: opens the lead
+  Box leadGlyph;    // the 48 px state glyph in the glyph column
   Box name;
   Box title[2];   // two Label lines
   Box detail[2];  // two Fine lines
@@ -199,7 +198,7 @@ struct DeckLayout {
   Box beside;
   Box rule;
   Box rowsZone;  // the rows' zone on the first page (a later page's rows start at the lead's top)
-  v2::RowLayout rows[DECK_ROWS_MAX];
+  RowLayout rows[DECK_ROWS_MAX];
   uint8_t rowCount = 0;  // row boxes in use
   Box foot;              // the page dots
   Box dock;

@@ -14,7 +14,6 @@ namespace {
 namespace ag = agentglyph;
 using agentlink::Attention;
 using agentlink::Session;
-using v2::Glyph;
 
 void copy(char* dst, const size_t cap, const char* src) {
   if (!src) {
@@ -43,7 +42,7 @@ void fillFixed(HomeView& out, const HomeInputs& in) {
 }
 
 State stateOfSession(const Session& s, const Attention* att) {
-  return stateOf(sessionLook(agentlink::shownState(s), att != nullptr, att && att->kind == AL_ATT_KIND_QUESTION));
+  return sessionState(agentlink::shownState(s), att != nullptr);
 }
 
 // The lead's line: what it asks, else what its turn is about, else how it ended. An idle agent has
@@ -154,7 +153,6 @@ uint32_t allHash(const HomeView& v) {
 // ---- Layout
 
 void layoutHome(const Box& area, const HomeView& view, HomeLayout& out) {
-  using namespace v2;
   out = HomeLayout{};
   const Box col = column(area);
   const int top = area.y;
@@ -177,7 +175,7 @@ void layoutHome(const Box& area, const HomeView& view, HomeLayout& out) {
     out.title[i] = Box{tx, top + HOME_TITLE_Y + i * PITCH_LABEL, tw, PITCH_LABEL};
   }
   out.pipsHit = Box{tx, out.lead.bottom(), tw, out.agents.bottom() - out.lead.bottom()};
-  out.pips = Box{tx, top + HOME_PIPS_Y, tw, v2::PIP};
+  out.pips = Box{tx, top + HOME_PIPS_Y, tw, PIP};
   out.rules[0] = ruleAt(area, top + HOME_RULE1_Y);
   out.rules[1] = ruleAt(area, top + HOME_RULE2_Y);
 
@@ -186,7 +184,7 @@ void layoutHome(const Box& area, const HomeView& view, HomeLayout& out) {
   const int bx = col.x + INDENT_COVER;
   const int bw = col.right() - bx;
   out.bookTitle = Box{bx, out.book.y, bw, 2 * PITCH_READ};
-  out.author = Box{bx, out.bookTitle.bottom() + v2::GAP, bw, PITCH_LABEL};
+  out.author = Box{bx, out.bookTitle.bottom() + GAP, bw, PITCH_LABEL};
   out.gauge = Box{bx, out.book.bottom() - GAUGE_H, bw, GAUGE_H};
 
   out.recent = Box{col.x, top + HOME_RECENT_Y, col.w, HOME_RECENTS * HOME_RECENT_H};
@@ -212,7 +210,7 @@ HomeHit hitHome(const HomeLayout& l, const int x, const int y, int* index) {
       return HomeHit::Recent;
     }
   }
-  const int d = v2::dockHit(l.dock, x, y);
+  const int d = dockHit(l.dock, x, y);
   if (d >= 0) {
     if (index) *index = d;
     return HomeHit::Dock;
@@ -223,45 +221,6 @@ HomeHit hitHome(const HomeLayout& l, const int x, const int y, int* index) {
 // ---- Draw
 
 namespace {
-
-void glyphCentred(Canvas& c, const Glyph& g, const Box& box) {
-  c.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2);
-}
-
-// One line of `text` at the left of `box`, vertically centred, cut at the end to its width.
-void textLeft(Canvas& c, const Font f, const Box& box, const char* text) {
-  if (!text || !*text || box.w <= 0) return;
-  char buf[96];
-  const size_t n = fitText(c, f, text, strlen(text), box.w, Cut::End, buf, sizeof(buf));
-  if (n > 0) c.text(f, box.x, box.y + (box.h - c.lineHeight(f)) / 2, buf, n);
-}
-
-// `text` on the lines `lines` (each a box of one line), the first starting `indent` further right;
-// every line wraps at the first line's width. The last line is cut with an ellipsis when more follows.
-void lines(Canvas& c, const Font f, const Box* boxes, const int count, const int indent, const char* text) {
-  if (!text || !*text || count <= 0) return;
-  constexpr int CAP = 4;
-  LineSpan spans[CAP];
-  const size_t len = strlen(text);
-  const int width = boxes[0].w - indent;
-  if (width <= 0) return;
-  const int cap = count + 1 < CAP ? count + 1 : CAP;
-  const WrapResult r = wrapText(c, f, text, len, width, Wrap::Prose, spans, cap);
-  const int n = static_cast<int>(r.count) < count ? static_cast<int>(r.count) : count;
-  const bool more = static_cast<int>(r.count) > count || r.truncated;
-  for (int i = 0; i < n; ++i) {
-    const LineSpan& s = spans[i];
-    const Box line{boxes[i].x + (i == 0 ? indent : 0), boxes[i].y, width, boxes[i].h};
-    const int y = line.y + (line.h - c.lineHeight(f)) / 2;
-    if (i == n - 1 && more) {
-      char buf[96];
-      const size_t k = fitText(c, f, text + s.off, len - s.off, width, Cut::End, buf, sizeof(buf));
-      if (k > 0) c.text(f, line.x, y, buf, k);
-    } else if (s.len > 0) {
-      c.text(f, line.x, y, text + s.off, s.len);
-    }
-  }
-}
 
 const Glyph* linkGlyph(const HomeView& v) {
   switch (v.link) {
@@ -295,9 +254,9 @@ const Glyph& dockGlyph(const HomeDock item) {
 
 void drawAgents(Canvas& c, const HomeLayout& l, const HomeView& v) {
   if (v.blot) {
-    v2::drawPet(c, l.pet, petMood(v.mood, v.pet), v.pet.stage, petWaking(v.mood, v.pet));
+    drawPet(c, l.pet, petMood(v.mood, v.pet), v.pet.stage, petWaking(v.mood, v.pet));
   } else if (v.hasLead) {
-    glyphCentred(c, stateGlyph<48>(v.lead.state), l.pet);
+    glyphMid(c, stateGlyph<48>(v.lead.state), l.pet);
   }
   if (!v.hasLead) {
     // An empty state: one 48 px glyph and one Label line beside him. Linked with no agent: nothing.
@@ -321,7 +280,7 @@ void drawAgents(Canvas& c, const HomeLayout& l, const HomeView& v) {
     }
     if (g) {
       c.glyph(*g, l.name.x, l.name.y);
-      textLeft(c, Font::Label, Box{l.name.x, l.name.y + g->size + v2::GAP, l.name.w, v2::PITCH_LABEL}, word);
+      textLeft(c, Font::Label, Box{l.name.x, l.name.y + g->size + GAP, l.name.w, PITCH_LABEL}, word);
     }
     return;
   }
@@ -330,14 +289,14 @@ void drawAgents(Canvas& c, const HomeLayout& l, const HomeView& v) {
   if (v.lead.kind != HOME_NO_KIND) {
     const Glyph& k = kindGlyph<24>(v.lead.kind);
     c.glyph(k, l.title[0].x, l.title[0].y + (l.title[0].h - k.size) / 2);
-    indent = k.size + v2::GAP;
+    indent = k.size + GAP;
   }
-  lines(c, Font::Label, l.title, HOME_TITLE_LINES, indent, v.lead.title);
+  textLines(c, Font::Label, l.title, HOME_TITLE_LINES, indent, v.lead.title);
   if (v.pipCount > 0) {
     const Glyph* pips[HOME_PIPS_MAX];
     const int n = v.pipCount < HOME_PIPS_MAX ? v.pipCount : HOME_PIPS_MAX;
     for (int i = 0; i < n; ++i) pips[i] = &stateGlyph<16>(v.pips[i]);
-    v2::drawPips(c, l.pips, pips, v.pipCount);
+    drawPips(c, l.pips, pips, v.pipCount);
   }
 }
 
@@ -345,51 +304,50 @@ void drawBook(Canvas& c, const HomeLayout& l, const HomeView& v) {
   const HomeShelf& shelf = v.shelf;
   if (shelf.count == 0) {
     // No book yet: the open book in the glyph column, and where to find one.
-    const Box row{l.book.x, l.book.y, v2::GLYPH_COL, v2::ROW1_H};
-    glyphCentred(c, ag::book32, row);
-    textLeft(c, Font::Label, Box{l.book.x + v2::INDENT_GLYPH, l.book.y, l.book.w - v2::INDENT_GLYPH, v2::ROW1_H},
-             v.noBook);
+    const Box row{l.book.x, l.book.y, GLYPH_COL, ROW1_H};
+    glyphMid(c, ag::book32, row);
+    textLeft(c, Font::Label, Box{l.book.x + INDENT_GLYPH, l.book.y, l.book.w - INDENT_GLYPH, ROW1_H}, v.noBook);
     return;
   }
   const HomeBook& b = shelf.books[0];
   if (!shelf.cover) drawHomeCoverBlank(c, l.cover);
-  const Box titleLines[2] = {Box{l.bookTitle.x, l.bookTitle.y, l.bookTitle.w, v2::PITCH_READ},
-                             Box{l.bookTitle.x, l.bookTitle.y + v2::PITCH_READ, l.bookTitle.w, v2::PITCH_READ}};
-  lines(c, Font::Read, titleLines, 2, 0, b.title);
+  const Box titleLines[2] = {Box{l.bookTitle.x, l.bookTitle.y, l.bookTitle.w, PITCH_READ},
+                             Box{l.bookTitle.x, l.bookTitle.y + PITCH_READ, l.bookTitle.w, PITCH_READ}};
+  textLines(c, Font::Read, titleLines, 2, 0, b.title);
   textLeft(c, Font::Label, l.author, b.author);
   if (b.progress >= 0) {
     // How far, as one gauge across the text column: no figure.
-    v2::GaugeLayout g;
+    GaugeLayout g;
     g.gauge = l.gauge;
     g.track = l.gauge;
-    v2::GaugeView gv;
+    GaugeView gv;
     gv.fill = static_cast<int16_t>((b.progress > 100 ? 100 : b.progress) * 10);
-    v2::drawGauge(c, g, gv);
+    drawGauge(c, g, gv);
   }
 }
 
 }  // namespace
 
 void drawHomeCoverBlank(Canvas& c, const Box& cover) {
-  c.frame(cover, v2::W_LINE);
-  glyphCentred(c, ag::book32, cover);
+  c.frame(cover, W_LINE);
+  glyphMid(c, ag::book32, cover);
 }
 
 void drawHome(Canvas& c, const HomeLayout& l, const HomeView& v) {
-  v2::HeadView head;
+  HeadView head;
   head.glyph = linkGlyph(v);
   head.marks[0] = &ag::legend24;
   head.battery = v.battery;
-  v2::drawHead(c, l.head, head);
-  if (v.link == HomeLink::Lost) v2::drawLostBand(c, l.band);
+  drawHead(c, l.head, head);
+  if (v.link == HomeLink::Lost) drawLostBand(c, l.band);
   drawAgents(c, l, v);
-  v2::drawRule(c, l.rules[0]);
+  drawRule(c, l.rules[0]);
   drawBook(c, l, v);
-  v2::drawRule(c, l.rules[1]);
+  drawRule(c, l.rules[1]);
   for (int i = 0; i < l.recentCount; ++i) textLeft(c, Font::Label, l.recents[i], v.shelf.books[1 + i].title);
   const Glyph* dock[HOME_DOCK_MAX] = {};
   for (int i = 0; i < l.dock.count; ++i) dock[i] = &dockGlyph(v.dock[i]);
-  v2::drawDock(c, l.dock, dock, v.dockSel);
+  drawDock(c, l.dock, dock, v.dockSel);
 }
 
 }  // namespace agentui

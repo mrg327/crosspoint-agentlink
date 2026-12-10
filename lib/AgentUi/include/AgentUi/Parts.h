@@ -9,19 +9,22 @@
 #include "Glyphs.h"
 #include "Tokens.h"
 
-// The second pass's parts (docs/agentlink/overhaul/REFINE.md 3.6, "Kit II"). Every converted screen
-// is built from these. Each part has a layout function that works from Tokens.h only and never
-// measures text, and a draw function that draws through a Canvas inside the boxes it was given.
-// Glyphs come in as arguments, so the parts draw whatever masks the caller has. Nothing allocates.
+// Folio's parts (docs/agentlink/overhaul/REFINE.md 3.6, "Kit II"). Every screen is built from these. Each part has a
+// layout function that works from Tokens.h only and never measures text, and a draw function that draws through a
+// Canvas inside the boxes it was given. Glyphs come in as arguments, so the parts draw whatever masks the caller has.
+// Nothing allocates.
 //
 // The grid: box edges are on the 8 px grid from the area's top left, or from the column's right
 // edge and the area's bottom (the column is 434 px and the area 788 px, neither a multiple of 8).
-namespace agentui::v2 {
+namespace agentui {
 
 using agentglyph::Glyph;
 
 // The column: the area less MARGIN on each side, full height.
 Box column(const Box& area);
+
+// `g` centred in `box`, in ink or, with `ink` false, in paper.
+void glyphMid(Canvas& canvas, const Glyph& g, const Box& box, bool ink = true);
 
 // ---- Text in boxes. One line of `text` at the left of `box`, vertically centred, cut at the end to
 // its width; returns the width drawn. `text` over the one-line boxes `lines` (`count` of them), the
@@ -263,10 +266,15 @@ void drawDogEar(Canvas& canvas, const Box& ear);
 // width drawn.
 int drawTag(Canvas& canvas, const Box& box, const Glyph* glyph, const char* word);
 
+// ---- Small cross: a failed call's mark, SMALL_CROSS square, on a white patch with its top left at
+// (x, y), in the 2 px line.
+constexpr int SMALL_CROSS = 12;
+void drawSmallCross(Canvas& canvas, int x, int y);
+
 // ---- Pet: Blot II in a PET box at the top left of `zone`: the body of `stage` (1..3, petStage()),
 // the face of `mood` in white over it (the waking face with `waking`), and the mood's 24 px state
 // glyph at his upper left (none asleep). The caller applies the touches first (petMood, petWaking).
 Box petBox(const Box& zone);
 void drawPet(Canvas& canvas, const Box& box, Mood mood, uint8_t stage, bool waking);
 
-}  // namespace agentui::v2
+}  // namespace agentui

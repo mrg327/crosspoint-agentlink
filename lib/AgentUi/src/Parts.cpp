@@ -5,15 +5,11 @@
 
 #include "AgentUi/Text.h"
 
-namespace agentui::v2 {
+namespace agentui {
 
 namespace {
 
 int clampInt(const int v, const int lo, const int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-void glyphCentred(Canvas& canvas, const Glyph& g, const Box& box, const bool ink = true) {
-  canvas.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2, ink);
-}
 
 // The hold mark or a check at the right end of `box`, in its top ROW_H; returns the x left of it.
 int markRight(Canvas& canvas, const Box& box, const Glyph* g, const int right, const bool ink = true) {
@@ -24,6 +20,10 @@ int markRight(Canvas& canvas, const Box& box, const Glyph* g, const int right, c
 }
 
 }  // namespace
+
+void glyphMid(Canvas& canvas, const Glyph& g, const Box& box, const bool ink) {
+  canvas.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2, ink);
+}
 
 Box column(const Box& area) { return Box{area.x + MARGIN, area.y, area.w - 2 * MARGIN, area.h}; }
 
@@ -116,7 +116,7 @@ void layoutHead(const Box& area, const HeadSpec& spec, HeadLayout& out) {
 
 void drawHead(Canvas& canvas, const HeadLayout& layout, const HeadView& view) {
   if (layout.head.h == HEAD_SLIM_H) {
-    if (view.glyph && !layout.glyph.empty()) glyphCentred(canvas, *view.glyph, layout.glyph);
+    if (view.glyph && !layout.glyph.empty()) glyphMid(canvas, *view.glyph, layout.glyph);
     Box name = layout.name;
     const int w = textLeft(canvas, Font::FineBold, name, view.name);
     if (w > 0 && view.title) {
@@ -129,11 +129,11 @@ void drawHead(Canvas& canvas, const HeadLayout& layout, const HeadView& view) {
     drawRule(canvas, layout.rule);
     return;
   }
-  if (view.back && !layout.back.empty()) glyphCentred(canvas, *view.back, layout.back);
-  if (view.glyph && !layout.glyph.empty()) glyphCentred(canvas, *view.glyph, layout.glyph);
+  if (view.back && !layout.back.empty()) glyphMid(canvas, *view.back, layout.back);
+  if (view.glyph && !layout.glyph.empty()) glyphMid(canvas, *view.glyph, layout.glyph);
   textLeft(canvas, Font::Label, layout.name, view.name);
   for (int i = 0; i < HEAD_MARKS; ++i) {
-    if (view.marks[i] && !layout.marks[i].empty()) glyphCentred(canvas, *view.marks[i], layout.marks[i]);
+    if (view.marks[i] && !layout.marks[i].empty()) glyphMid(canvas, *view.marks[i], layout.marks[i]);
   }
   if (!layout.timer.empty()) drawTag(canvas, layout.timer, view.timerGlyph, view.timer);
   if (!layout.dots.empty()) drawPageDots(canvas, layout.dots, view.page, view.pages);
@@ -191,7 +191,7 @@ Box underline(const Box& glyphBox, const int glyphSize) {
 }
 
 void drawRow(Canvas& canvas, const RowLayout& layout, const RowView& view) {
-  if (view.glyph) glyphCentred(canvas, *view.glyph, layout.glyph);
+  if (view.glyph) glyphMid(canvas, *view.glyph, layout.glyph);
   // A name with no line under it is centred in the row, level with the glyph.
   const bool hasLine = !layout.line.empty() && view.line && *view.line;
   const Box name =
@@ -215,7 +215,7 @@ void drawOption(Canvas& canvas, const Box& box, const OptionView& view) {
   if (view.picked) right = markRight(canvas, box, view.check, right, ink);
   right = markRight(canvas, box, view.hold, right, ink);
   const int top = box.h > ROW_H ? ROW_H : box.h;
-  if (view.glyph) glyphCentred(canvas, *view.glyph, Box{box.x + UNIT, box.y, GLYPH_COL, top}, ink);
+  if (view.glyph) glyphMid(canvas, *view.glyph, Box{box.x + UNIT, box.y, GLYPH_COL, top}, ink);
   const int x = box.x + (view.glyph ? INDENT_GLYPH : GAP_ZONE);
   const int w = right - x;
   if (view.line && box.h >= ROW_H) {
@@ -238,7 +238,7 @@ void drawCell(Canvas& canvas, const Box& box, const CellView& view) {
   if (view.hold) {
     room.cutRight(GAP);
     const Box mark = room.cutRight(view.hold->size);
-    glyphCentred(canvas, *view.hold, mark, ink);
+    glyphMid(canvas, *view.hold, mark, ink);
   }
   room = room.inset(GAP_ZONE, 0);
   const int g = view.glyph ? view.glyph->size : 0;
@@ -306,7 +306,7 @@ void layoutDock(const Box& area, const int count, DockLayout& out) {
 void drawDock(Canvas& canvas, const DockLayout& layout, const Glyph* const* glyphs, const int chosen) {
   for (int i = 0; i < layout.count; ++i) {
     if (!glyphs[i]) continue;
-    glyphCentred(canvas, *glyphs[i], layout.cells[i]);
+    glyphMid(canvas, *glyphs[i], layout.cells[i]);
     if (i == chosen) canvas.fill(underline(layout.cells[i], glyphs[i]->size));
   }
 }
@@ -364,7 +364,7 @@ void drawSheet(Canvas& canvas, const SheetLayout& layout, const SheetRow* rows, 
       canvas.glyph(g, right - g.size, first.y + (first.h - g.size) / 2, ink);
       right -= g.size + GAP;
     }
-    if (row.glyph) glyphCentred(canvas, *row.glyph, Box{r.x, first.y, GLYPH_COL, first.h}, ink);
+    if (row.glyph) glyphMid(canvas, *row.glyph, Box{r.x, first.y, GLYPH_COL, first.h}, ink);
     const int x = r.x + INDENT_GLYPH;
     const int w = right - x;
     if (tall) {
@@ -422,24 +422,26 @@ void drawGauge(Canvas& canvas, const GaugeLayout& layout, const GaugeView& view)
   }
 }
 
+// ---- Small cross
+
+void drawSmallCross(Canvas& canvas, const int x, const int y) {
+  canvas.fill(Box{x, y, SMALL_CROSS, SMALL_CROSS}, false);
+  canvas.line(x + 2, y + 2, x + SMALL_CROSS - 3, y + SMALL_CROSS - 3, W_LINE);
+  canvas.line(x + SMALL_CROSS - 3, y + 2, x + 2, y + SMALL_CROSS - 3, W_LINE);
+}
+
 // ---- Pips
 
 int drawPips(Canvas& canvas, const Box& box, const Glyph* const* pips, const int count, const int max,
              const bool right) {
   if (count <= 0) return box.x;
   const int n = count > max ? max : count;
-  // A mask wider than PIP (a first-pass 20 px mark) overhangs its slot evenly; keep it in `box`.
-  int over = 0;
-  for (int i = 0; i < n; ++i) {
-    if (pips[i] && pips[i]->size > PIP + 2 * over) over = (pips[i]->size - PIP + 1) / 2;
-  }
-  const Box in = box.inset(over, 0);
   char more[16] = "";
   if (count > n) snprintf(more, sizeof(more), "+%d", count - n);
   const Font f = Font::Fine;
   const int tw = more[0] ? canvas.textWidth(f, more, strlen(more)) : 0;
   const int w = pipsWidth(n) + (tw > 0 ? GAP + tw : 0);
-  int x = right ? in.right() - w : in.x;
+  int x = right ? box.right() - w : box.x;
   const int y = box.y + (box.h - PIP) / 2;
   for (int i = 0; i < n; ++i, x += PIP + PIP_GAP) {
     if (pips[i]) canvas.glyph(*pips[i], x + (PIP - pips[i]->size) / 2, y + (PIP - pips[i]->size) / 2);
@@ -450,7 +452,7 @@ int drawPips(Canvas& canvas, const Box& box, const Glyph* const* pips, const int
     canvas.text(f, x, box.y + (box.h - canvas.lineHeight(f)) / 2, more, strlen(more));
     x += tw;
   }
-  return tw > 0 ? x : x + over;
+  return x;
 }
 
 // ---- Page dots
@@ -494,7 +496,7 @@ Box noticeLine(const Box& area) {
 }
 
 void drawNotice(Canvas& canvas, const Box& line, const Glyph* glyph, const char* text) {
-  if (glyph) glyphCentred(canvas, *glyph, Box{line.x, line.y, GLYPH_COL, line.h});
+  if (glyph) glyphMid(canvas, *glyph, Box{line.x, line.y, GLYPH_COL, line.h});
   textLeft(canvas, Font::Fine, Box{line.x + INDENT_GLYPH, line.y, line.w - INDENT_GLYPH, line.h}, text);
 }
 
@@ -543,4 +545,4 @@ void drawPet(Canvas& canvas, const Box& box, const Mood mood, const uint8_t stag
   if (const Glyph* mark = petMark(mood)) canvas.glyph(*mark, box.x + BLOT_MARK_AT, box.y + BLOT_MARK_AT);
 }
 
-}  // namespace agentui::v2
+}  // namespace agentui

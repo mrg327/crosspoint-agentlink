@@ -1,6 +1,6 @@
 // The calm rules of REFINE.md 2 that a test can check (those marked T), over the recorded drawing
-// calls of every preview scene. A scene is checked once it is converted to the second pass and listed
-// in CONVERTED with its budget of marks and its zones; every other scene only prints its numbers.
+// calls of every preview scene. Every scene is listed in SCREENS with its budget of marks and its
+// zones, and every scene is checked: there is no exemption.
 #include <AgentUi/Parts.h>
 #include <gtest/gtest.h>
 
@@ -22,12 +22,11 @@
 using agentui::Box;
 using agentui::Font;
 using Kind = RecordCanvas::Kind;
-namespace v2 = agentui::v2;
 namespace ag = agentglyph;
 
 namespace {
 
-// What a converted scene tells the test about itself.
+// What a scene tells the test about itself.
 struct CalmZones {
   std::vector<Box> content;  // a message, a command, code, a book, the map, the Legend's rows: no marks
   std::vector<Box> heads;    // a head's own slots place its text (C6 does not apply)
@@ -41,21 +40,9 @@ struct Converted {
   const char* scene;
   const char* screen;  // scenes of one screen share their zones (C7)
   int budget;          // marks (C2)
-  bool kitSheet;       // a sheet of parts side by side: no focal point (C1) and no stable zones (C7)
   void (*zonesOf)(const std::string& scene, CalmZones& out);
   int perRow = 0;  // marks a list row adds to the budget (C2)
 };
-
-void kit2Zones(const std::string&, CalmZones& out) {
-  RecordCanvas canvas;
-  std::vector<scenes::KitPart> parts;
-  scenes::drawKit2(canvas, scenes::KIT2_AREA, &parts);
-  for (const auto& p : parts) {
-    if (p.name == "head" || p.name == "slim") out.heads.push_back(p.box);
-    if (p.name == "text") out.content.push_back(p.box);
-    out.zones.push_back(p.box);
-  }
-}
 
 // Home's zones are the same in every scene (HomeTest holds it), so they come from an empty view.
 void homeZones(const std::string&, CalmZones& out) {
@@ -197,7 +184,7 @@ constexpr int COLOPHON_BUDGET = 18;
 // (its pips are the others). The marks off keep no band, so the page starts higher: its own screen.
 void pulseZones(const std::string& scene, CalmZones& out) {
   const auto sc = scenes::makePulseScene(scene);
-  agentui::v2::HeadLayout l;
+  agentui::HeadLayout l;
   agentui::layoutPulse(scenes::X4PRO_AREA, l);
   out.heads.push_back(l.head);
   out.content.push_back(scenes::bookText(*sc));
@@ -216,120 +203,117 @@ constexpr int DECK_PER_ROW = 3;
 constexpr int GAUGES_BUDGET = 10;
 constexpr int GAUGES_PER_ROW = 2;
 
-// The converted scenes. A stream that converts a screen adds its scenes here.
-const Converted CONVERTED[] = {
-    {"kit2", "kit2", 67, true, kit2Zones},
-    {"home-request", "home", HOME_BUDGET, false, homeZones},
-    {"home-question", "home", HOME_BUDGET, false, homeZones},
-    {"home-working", "home", HOME_BUDGET, false, homeZones},
-    {"home-done", "home", HOME_BUDGET, false, homeZones},
-    {"home-failed", "home", HOME_BUDGET, false, homeZones},
-    {"home-quiet", "home", HOME_BUDGET, false, homeZones},
-    {"home-unpaired", "home", HOME_BUDGET, false, homeZones},
-    {"home-nopc", "home", HOME_BUDGET, false, homeZones},
-    {"home-btoff", "home", HOME_BUDGET, false, homeZones},
-    {"home-lost", "home", HOME_BUDGET, false, homeZones},
-    {"home-nobook", "home", HOME_BUDGET, false, homeZones},
-    {"home-first", "home", HOME_BUDGET, false, homeZones},
-    {"home-plain", "home", HOME_BUDGET, false, homeZones},
-    {"home-keys", "home", HOME_BUDGET, false, homeZones},
-    {"home-many", "home", HOME_BUDGET, false, homeZones},
-    {"deck-request", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-question", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-working", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-done-tall", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-error", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-job", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-12", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-12-p2", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-lost", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-empty", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-never", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-nopc", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-btoff", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-blot", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-meta", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-desk", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"deck-nousage", "deck", DECK_BUDGET, false, deckZones, DECK_PER_ROW},
-    {"gauges", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
-    {"gauges-unknown", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
-    {"gauges-lost", "gauges", GAUGES_BUDGET, false, gaugesZones, GAUGES_PER_ROW},
-    {"focus-request-diff", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-request-plan", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-request-command", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-request-norule", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-request-loading", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-options", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-question", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-form", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-form-summary", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-rule-wide", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-rule-locked", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-refused", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-notice", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-handed", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-lost", "focus", FOCUS_BUDGET, false, focusZones},
-    {"focus-sheet", "focus", SHEET_BUDGET, false, focusZones},
-    {"focus-sheet-locked", "focus", SHEET_BUDGET, false, focusZones},
-    {"focus-now-working", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-done-ask", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-queued", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-job", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-job-ended", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-error", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-meta", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-refused", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-onpc", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-failed", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-now-sheet", "focus-now", NOW_BUDGET, false, focusNowZones},
-    {"focus-trail-small", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
-    {"focus-trail-full", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
-    {"focus-trail-empty", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
-    {"focus-trail-picked", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
-    {"review-diff-1", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-diff-last", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-plan", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-text", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-message-last", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-cleared", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-loading", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-refused", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-lost", "review", REVIEW_BUDGET, false, reviewZones},
-    {"review-hint", "review", REVIEW_BUDGET, false, reviewZones},
-    {"legend-1", "legend", LEGEND_BUDGET, false, legendZones},
-    {"legend-2", "legend", LEGEND_BUDGET, false, legendZones},
-    {"legend-3", "legend", LEGEND_BUDGET, false, legendZones},
-    {"legend-4", "legend", LEGEND_BUDGET, false, legendZones},
-    {"legend-5", "legend", LEGEND_BUDGET, false, legendZones},
-    {"colophon-day", "colophon", COLOPHON_BUDGET, false, colophonZones},
-    {"colophon-busy", "colophon", COLOPHON_BUDGET, false, colophonZones},
-    {"colophon-alert", "colophon", COLOPHON_BUDGET, false, colophonZones},
-    {"colophon-failed", "colophon", COLOPHON_BUDGET, false, colophonZones},
-    {"colophon-first", "colophon", COLOPHON_BUDGET, false, colophonZones},
-    {"pulse-page", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-pips", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-request", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-request-more", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-done", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-error", "pulse", PULSE_BUDGET, false, pulseZones},
-    {"pulse-overlay", "pulse-overlay", PULSE_BUDGET, false, pulseZones},
+// Every scene, with its screen, its budget and its zones. A new scene is added here.
+const Converted SCREENS[] = {
+    {"home-request", "home", HOME_BUDGET, homeZones},
+    {"home-question", "home", HOME_BUDGET, homeZones},
+    {"home-working", "home", HOME_BUDGET, homeZones},
+    {"home-done", "home", HOME_BUDGET, homeZones},
+    {"home-failed", "home", HOME_BUDGET, homeZones},
+    {"home-quiet", "home", HOME_BUDGET, homeZones},
+    {"home-unpaired", "home", HOME_BUDGET, homeZones},
+    {"home-nopc", "home", HOME_BUDGET, homeZones},
+    {"home-btoff", "home", HOME_BUDGET, homeZones},
+    {"home-lost", "home", HOME_BUDGET, homeZones},
+    {"home-nobook", "home", HOME_BUDGET, homeZones},
+    {"home-first", "home", HOME_BUDGET, homeZones},
+    {"home-plain", "home", HOME_BUDGET, homeZones},
+    {"home-keys", "home", HOME_BUDGET, homeZones},
+    {"home-many", "home", HOME_BUDGET, homeZones},
+    {"deck-request", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-question", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-working", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-done-tall", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-error", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-job", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-12", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-12-p2", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-lost", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-empty", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-never", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-nopc", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-btoff", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-blot", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-meta", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-desk", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"deck-nousage", "deck", DECK_BUDGET, deckZones, DECK_PER_ROW},
+    {"gauges", "gauges", GAUGES_BUDGET, gaugesZones, GAUGES_PER_ROW},
+    {"gauges-unknown", "gauges", GAUGES_BUDGET, gaugesZones, GAUGES_PER_ROW},
+    {"gauges-lost", "gauges", GAUGES_BUDGET, gaugesZones, GAUGES_PER_ROW},
+    {"focus-request-diff", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-request-plan", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-request-command", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-request-norule", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-request-loading", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-options", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-question", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-form", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-form-summary", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-rule-wide", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-rule-locked", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-refused", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-notice", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-handed", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-lost", "focus", FOCUS_BUDGET, focusZones},
+    {"focus-sheet", "focus", SHEET_BUDGET, focusZones},
+    {"focus-sheet-locked", "focus", SHEET_BUDGET, focusZones},
+    {"focus-now-working", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-done-ask", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-queued", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-job", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-job-ended", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-error", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-meta", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-refused", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-onpc", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-failed", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-now-sheet", "focus-now", NOW_BUDGET, focusNowZones},
+    {"focus-trail-small", "focus-trail", TRAIL_BUDGET, focusTrailZones},
+    {"focus-trail-full", "focus-trail", TRAIL_BUDGET, focusTrailZones},
+    {"focus-trail-empty", "focus-trail", TRAIL_BUDGET, focusTrailZones},
+    {"focus-trail-picked", "focus-trail", TRAIL_BUDGET, focusTrailZones},
+    {"review-diff-1", "review", REVIEW_BUDGET, reviewZones},
+    {"review-diff-last", "review", REVIEW_BUDGET, reviewZones},
+    {"review-plan", "review", REVIEW_BUDGET, reviewZones},
+    {"review-text", "review", REVIEW_BUDGET, reviewZones},
+    {"review-message-last", "review", REVIEW_BUDGET, reviewZones},
+    {"review-cleared", "review", REVIEW_BUDGET, reviewZones},
+    {"review-loading", "review", REVIEW_BUDGET, reviewZones},
+    {"review-refused", "review", REVIEW_BUDGET, reviewZones},
+    {"review-lost", "review", REVIEW_BUDGET, reviewZones},
+    {"review-hint", "review", REVIEW_BUDGET, reviewZones},
+    {"legend-1", "legend", LEGEND_BUDGET, legendZones},
+    {"legend-2", "legend", LEGEND_BUDGET, legendZones},
+    {"legend-3", "legend", LEGEND_BUDGET, legendZones},
+    {"legend-4", "legend", LEGEND_BUDGET, legendZones},
+    {"legend-5", "legend", LEGEND_BUDGET, legendZones},
+    {"colophon-day", "colophon", COLOPHON_BUDGET, colophonZones},
+    {"colophon-busy", "colophon", COLOPHON_BUDGET, colophonZones},
+    {"colophon-alert", "colophon", COLOPHON_BUDGET, colophonZones},
+    {"colophon-failed", "colophon", COLOPHON_BUDGET, colophonZones},
+    {"colophon-first", "colophon", COLOPHON_BUDGET, colophonZones},
+    {"pulse-page", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-pips", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-request", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-request-more", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-done", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-error", "pulse", PULSE_BUDGET, pulseZones},
+    {"pulse-overlay", "pulse-overlay", PULSE_BUDGET, pulseZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
-  for (const Converted& c : CONVERTED) {
+  for (const Converted& c : SCREENS) {
     if (name == c.scene) return &c;
   }
   return nullptr;
 }
 
-bool isLarge(const RecordCanvas::Op& op) {
-  return op.kind == Kind::Glyph && op.glyph->size >= 44 && op.glyph->size < v2::PET;
-}
-bool isPet(const RecordCanvas::Op& op) { return op.kind == Kind::Glyph && op.glyph->size >= v2::PET; }
+bool isLarge(const RecordCanvas::Op& op) { return op.kind == Kind::Glyph && op.glyph->size == agentui::GLYPH_L; }
+bool isPet(const RecordCanvas::Op& op) { return op.kind == Kind::Glyph && op.glyph->size >= agentui::PET; }
 bool isFrame(const RecordCanvas::Op& op) { return op.kind == Kind::Frame || op.kind == Kind::RoundFrame; }
 bool isDisc(const RecordCanvas::Op& op) { return op.box.w == op.box.h && op.radius * 2 == op.box.w; }
 bool isUnderline(const RecordCanvas::Op& op) {
-  return op.kind == Kind::Fill && op.ink && op.box.w == v2::GLYPH_M && op.box.h == v2::W_HEAVY;
+  return op.kind == Kind::Fill && op.ink && op.box.w == agentui::GLYPH_M && op.box.h == agentui::W_HEAVY;
 }
 bool within(const std::vector<Box>& boxes, const Box& b) {
   for (const Box& o : boxes) {
@@ -339,14 +323,12 @@ bool within(const std::vector<Box>& boxes, const Box& b) {
 }
 bool overlapY(const Box& a, const Box& b) { return a.y < b.bottom() && b.y < a.bottom(); }
 
-// The state glyphs, the first pass's sizes and the second's: one agent shows each at most once.
+// The state glyphs: one agent shows each at most once.
 bool isStateGlyph(const ag::Glyph* g) {
   static const ag::Glyph* const STATES[] = {
-      &ag::wait28,  &ag::wait36,  &ag::wait44,  &ag::wait52,  &ag::work28,  &ag::work36,  &ag::work44,  &ag::work52,
-      &ag::done28,  &ag::done36,  &ag::done44,  &ag::done52,  &ag::error28, &ag::error36, &ag::error44, &ag::error52,
-      &ag::idle28,  &ag::idle36,  &ag::idle44,  &ag::idle52,  &ag::wait16,  &ag::wait24,  &ag::wait32,  &ag::wait48,
-      &ag::work16,  &ag::work24,  &ag::work32,  &ag::work48,  &ag::done16,  &ag::done24,  &ag::done32,  &ag::done48,
-      &ag::error16, &ag::error24, &ag::error32, &ag::error48, &ag::idle16,  &ag::idle24,  &ag::idle32,  &ag::idle48,
+      &ag::wait16,  &ag::wait24,  &ag::wait32, &ag::wait48, &ag::work16, &ag::work24,  &ag::work32,
+      &ag::work48,  &ag::done16,  &ag::done24, &ag::done32, &ag::done48, &ag::error16, &ag::error24,
+      &ag::error32, &ag::error48, &ag::idle16, &ag::idle24, &ag::idle32, &ag::idle48,
   };
   for (const ag::Glyph* s : STATES) {
     if (s == g) return true;
@@ -360,8 +342,7 @@ struct Stats {
   int frames = 0;
   int hatches = 0;
   int marks = 0;                   // C2: text runs and glyphs outside the content, the pet as three
-  int large = 0;                   // glyphs of the answer size (44 to 52 px in the first pass, 48 in the second;
-                                   // the pet's face is part of him)
+  int large = 0;                   // glyphs of the answer size, 48 px (the pet's face is part of him)
   int heavy = 0;                   // 4 px frames and underlines
   std::vector<std::string> style;  // weights, radii, fonts, hatches (REFINE.md 3.2 to 3.5, C5)
   std::vector<std::string> calm;   // C1, C3, C5, C6, C8, C9
@@ -375,14 +356,14 @@ void fault(std::vector<std::string>& out, const char* rule, const RecordCanvas::
 
 Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
   Stats s;
-  const Box col = v2::column(area);
+  const Box col = agentui::column(area);
   const auto& ops = canvas.ops();
   std::vector<Box> pets, framed, cells;
   for (const auto& op : ops) {
     if (isPet(op)) pets.push_back(op.box);
     if (op.kind == Kind::RoundFrame || (op.kind == Kind::RoundFill && op.ink && !isDisc(op))) {
       framed.push_back(op.box);
-      if (op.box.h == v2::CELL_H) cells.push_back(op.box);
+      if (op.box.h == agentui::CELL_H) cells.push_back(op.box);
     }
   }
   std::vector<const RecordCanvas::Op*> large;
@@ -401,32 +382,29 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
       }
     }
     if (isLarge(op) && !within(pets, op.box)) large.push_back(&op);  // not the pet's face
-    if ((isFrame(op) && op.weight == v2::W_HEAVY) || isUnderline(op)) ++s.heavy;
+    if ((isFrame(op) && op.weight == agentui::W_HEAVY) || isUnderline(op)) ++s.heavy;
 
     // Style: two weights, one radius, three sizes.
-    if ((isFrame(op) || op.kind == Kind::Line) && op.weight != v2::W_LINE && op.weight != v2::W_HEAVY) {
+    if ((isFrame(op) || op.kind == Kind::Line) && op.weight != agentui::W_LINE && op.weight != agentui::W_HEAVY) {
       fault(s.style, "line", op, ("a " + std::to_string(op.weight) + " px stroke").c_str());
     }
-    if ((op.kind == Kind::RoundFill || op.kind == Kind::RoundFrame) && op.radius != v2::RADIUS && !isDisc(op)) {
+    if ((op.kind == Kind::RoundFill || op.kind == Kind::RoundFrame) && op.radius != agentui::RADIUS && !isDisc(op)) {
       fault(s.style, "corner", op, ("radius " + std::to_string(op.radius)).c_str());
-    }
-    if (op.kind == Kind::Text && (op.font == Font::Title || op.font == Font::Tiny)) {
-      fault(s.style, "type", op, ("\"" + op.text + "\" outside Read, Label and Fine").c_str());
     }
     // C5: a hatch is the lost band (UNIT high across the column under a head) or a gauge's tail
     // (GAUGE_FILL_H high, centred on a track that spans it); in the content, the Legend's sample of one.
     if (op.kind == Kind::Hatch && !within(z.content, op.box)) {
-      bool band = op.box.h == v2::UNIT && op.box.x == col.x && op.box.w == col.w;
+      bool band = op.box.h == agentui::UNIT && op.box.x == col.x && op.box.w == col.w;
       if (band) {
         bool underHead = false;
         for (const Box& h : z.heads) underHead = underHead || h.bottom() == op.box.y;
         band = underHead;
       }
       bool tail = false;
-      if (op.box.h == v2::GAUGE_FILL_H) {
+      if (op.box.h == agentui::GAUGE_FILL_H) {
         for (const auto& t : ops) {
-          if (t.kind == Kind::Fill && t.box.h == v2::W_LINE && t.box.x <= op.box.x && t.box.right() >= op.box.right() &&
-              2 * t.box.y + t.box.h == 2 * op.box.y + op.box.h) {
+          if (t.kind == Kind::Fill && t.box.h == agentui::W_LINE && t.box.x <= op.box.x &&
+              t.box.right() >= op.box.right() && 2 * t.box.y + t.box.h == 2 * op.box.y + op.box.h) {
             tail = true;
           }
         }
@@ -435,7 +413,7 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
     }
 
     // C1: a 4 px line is never a stroke of its own.
-    if (op.kind == Kind::Line && op.weight == v2::W_HEAVY) fault(s.calm, "C1", op, "a 4 px line");
+    if (op.kind == Kind::Line && op.weight == agentui::W_HEAVY) fault(s.calm, "C1", op, "a 4 px line");
     // C3: a state glyph once an agent.
     if (op.kind == Kind::Glyph && isStateGlyph(op.glyph) && !within(pets, op.box)) {  // not the pet's mark
       for (size_t a = 0; a < z.agents.size(); ++a) {
@@ -450,11 +428,11 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
     // edge or an indent, ends on its right edge, or follows a glyph (a tag's word, the pips' "+n").
     if (op.kind == Kind::Text && !within(z.heads, op.box) && !within(framed, op.box) && !within(z.content, op.box)) {
       const int in = op.box.x - col.x;
-      bool ok = in == 0 || in == v2::INDENT_GLYPH || in == v2::INDENT_PET || in == v2::INDENT_COVER ||
+      bool ok = in == 0 || in == agentui::INDENT_GLYPH || in == agentui::INDENT_PET || in == agentui::INDENT_COVER ||
                 op.box.right() == col.right();
       for (const auto& g : ops) {
         if (g.kind == Kind::Glyph && overlapY(g.box, op.box) && op.box.x >= g.box.right() &&
-            op.box.x <= g.box.right() + v2::GAP_ZONE) {
+            op.box.x <= g.box.right() + agentui::GAP_ZONE) {
           ok = true;
         }
       }
@@ -463,8 +441,8 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
     // C8: only cells, option rows, the sheet, a cover and the page dots are framed (and the battery,
     // a small mark).
     if (isFrame(op)) {
-      const bool ok = (op.kind == Kind::RoundFrame && (op.radius == v2::RADIUS || isDisc(op))) ||
-                      (op.box.w <= v2::GLYPH_M && op.box.h <= v2::GLYPH_S) || within(z.covers, op.box);
+      const bool ok = (op.kind == Kind::RoundFrame && (op.radius == agentui::RADIUS || isDisc(op))) ||
+                      (op.box.w <= agentui::GLYPH_M && op.box.h <= agentui::GLYPH_S) || within(z.covers, op.box);
       if (!ok) fault(s.calm, "C8", op, "a frame round something that is not pressed");
     }
     // C9: a word in a cell is never cut.
@@ -512,34 +490,12 @@ std::vector<SceneRun>& runs() {
 
 }  // namespace
 
-TEST(Calm, EveryHomeSceneIsConverted) {
-  for (const std::string& name : scenes::homeSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+TEST(Calm, EverySceneIsChecked) {
+  for (const SceneRun& r : runs()) EXPECT_TRUE(r.converted) << r.scene.name << " is not in SCREENS";
 }
 
-TEST(Calm, EveryDeckAndGaugesSceneIsConverted) {
-  for (const std::string& name : scenes::deckSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
-}
-
-TEST(Calm, EveryReviewSceneIsConverted) {
-  for (const std::string& name : scenes::reviewSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
-}
-
-TEST(Calm, EveryLegendPageIsConverted) {
-  for (int p = 1; p <= agentui::legendPages(scenes::X4PRO_AREA); ++p) {
-    EXPECT_TRUE(convertedOf("legend-" + std::to_string(p))) << p;
-  }
-}
-
-TEST(Calm, EveryColophonSceneIsConverted) {
-  for (const std::string& name : scenes::colophonSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
-}
-
-TEST(Calm, EveryPulseSceneIsConverted) {
-  for (const std::string& name : scenes::pulseSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
-}
-
-TEST(Calm, ConvertedScenesExist) {
-  for (const Converted& c : CONVERTED) {
+TEST(Calm, EveryListedSceneExists) {
+  for (const Converted& c : SCREENS) {
     bool found = false;
     for (const SceneRun& r : runs()) found = found || r.scene.name == c.scene;
     EXPECT_TRUE(found) << c.scene;
@@ -551,12 +507,12 @@ TEST(Calm, EveryScenePrintsItsNumbers) {
          "large", "heavy", "style", "calm");
   for (const SceneRun& r : runs()) {
     const Stats& s = r.stats;
-    printf("%-28s %5d %5d %6d %6d %7d %5d %5d %5zu %5zu%s\n", r.scene.name.c_str(), s.marks, s.texts, s.glyphs,
-           s.frames, s.hatches, s.large, s.heavy, s.style.size(), s.calm.size(), r.converted ? "  (converted)" : "");
+    printf("%-28s %5d %5d %6d %6d %7d %5d %5d %5zu %5zu\n", r.scene.name.c_str(), s.marks, s.texts, s.glyphs, s.frames,
+           s.hatches, s.large, s.heavy, s.style.size(), s.calm.size());
   }
 }
 
-TEST(Calm, ConvertedScenesKeepTheStyle) {
+TEST(Calm, EverySceneKeepsTheStyle) {
   for (const SceneRun& r : runs()) {
     if (!r.converted) continue;
     SCOPED_TRACE(r.scene.name);
@@ -564,19 +520,15 @@ TEST(Calm, ConvertedScenesKeepTheStyle) {
   }
 }
 
-TEST(Calm, ConvertedScenesKeepTheCalmRules) {
+TEST(Calm, EverySceneKeepsTheCalmRules) {
   for (const SceneRun& r : runs()) {
     if (!r.converted) continue;
     SCOPED_TRACE(r.scene.name);
-    for (const std::string& f : r.stats.calm) {
-      // C1 does not apply to a sheet of parts drawn side by side.
-      if (r.converted->kitSheet && f.rfind("C1", 0) == 0) continue;
-      ADD_FAILURE() << f;
-    }
+    for (const std::string& f : r.stats.calm) ADD_FAILURE() << f;
   }
 }
 
-TEST(Calm, ConvertedScenesKeepTheirBudgetOfMarks) {
+TEST(Calm, EverySceneKeepsItsBudgetOfMarks) {
   for (const SceneRun& r : runs()) {
     if (!r.converted) continue;
     EXPECT_LE(r.stats.marks, r.converted->budget + r.converted->perRow * r.zones.rows) << r.scene.name;
@@ -586,7 +538,7 @@ TEST(Calm, ConvertedScenesKeepTheirBudgetOfMarks) {
 TEST(Calm, ScenesOfOneScreenShareTheirZones) {
   std::map<std::string, const SceneRun*> first;
   for (const SceneRun& r : runs()) {
-    if (!r.converted || r.converted->kitSheet) continue;
+    if (!r.converted) continue;
     const auto [it, fresh] = first.emplace(r.converted->screen, &r);
     if (fresh) continue;
     const auto& a = it->second->zones.zones;

@@ -75,7 +75,7 @@ void checkLayout(const std::string& name, const FocusLayout& l, const FocusView&
     EXPECT_TRUE(area.encloses(z)) << z.x << "," << z.y << " " << z.w << "x" << z.h;
   }
   // REFINE.md 6.5 and 6.6: y from the top of the screen area.
-  EXPECT_EQ(l.head.head.h, v2::HEAD_H);
+  EXPECT_EQ(l.head.head.h, agentui::HEAD_H);
   EXPECT_EQ(l.titleRow.y - area.y, 64);
   EXPECT_EQ(l.titleRow.bottom() - area.y, 120);
   EXPECT_EQ(l.note.bottom() - area.y, 152);
@@ -218,7 +218,7 @@ TEST(Focus, AnAbsentActHasNoHitBox) {
     scenes::addAct(v, FocusAct::More);
     FocusLayout l;
     layoutFocus(scenes::X4PRO_AREA, v, l);
-    for (int s = 0; s < v2::BAR_SLOTS; ++s) {
+    for (int s = 0; s < agentui::BAR_SLOTS; ++s) {
       const Box slot = l.bar.slots[s];
       EXPECT_EQ(slot, full.bar.slots[s]);  // no cell moves
       int index = -1;
@@ -252,22 +252,22 @@ TEST(Focus, DenyAndAllowAreEqualInEveryRequestScene) {
     EXPECT_EQ(d.w, a.w);
     EXPECT_EQ(d.h, a.h);
     EXPECT_EQ(d.y, a.y);
-    EXPECT_EQ(d.h, v2::CELL_H);
+    EXPECT_EQ(d.h, agentui::CELL_H);
     EXPECT_LT(d.x, a.x);
-    EXPECT_EQ(d.x, v2::column(scenes::X4PRO_AREA).x);
-    EXPECT_EQ(a.right(), v2::column(scenes::X4PRO_AREA).right());
+    EXPECT_EQ(d.x, agentui::column(scenes::X4PRO_AREA).x);
+    EXPECT_EQ(a.right(), agentui::column(scenes::X4PRO_AREA).right());
     int frames = 0;
     for (const auto& op : c.ops()) {
       if (op.box == d || op.box == a) {
         EXPECT_NE(op.kind, RecordCanvas::Kind::RoundFill) << "a black answer at rest";
         if (op.kind == RecordCanvas::Kind::RoundFrame) {
-          EXPECT_EQ(op.weight, v2::W_LINE);
+          EXPECT_EQ(op.weight, agentui::W_LINE);
           ++frames;
         }
       }
       if (op.kind == RecordCanvas::Kind::Glyph && (d.encloses(op.box) || a.encloses(op.box)) &&
-          op.glyph->size >= v2::GLYPH_M) {
-        EXPECT_EQ(op.glyph->size, v2::GLYPH_L);
+          op.glyph->size >= agentui::GLYPH_M) {
+        EXPECT_EQ(op.glyph->size, agentui::GLYPH_L);
       }
     }
     EXPECT_EQ(frames, 2);
@@ -340,7 +340,7 @@ TEST(Focus, EveryFormPage) {
         FocusLayout l;
         layoutFocus(scenes::X4PRO_AREA, v, l);
         checkLayout("form " + std::to_string(questions) + "/" + std::to_string(q), l, v, scenes::X4PRO_AREA);
-        EXPECT_GE(l.question.h, v2::PITCH_READ * 2);
+        EXPECT_GE(l.question.h, agentui::PITCH_READ * 2);
         EXPECT_EQ(!l.qpill.empty(), questions > 1);
         // Send takes the right cell once offered; until then its slot is empty.
         const int s = actOf(v, FocusAct::Send);
@@ -356,7 +356,7 @@ TEST(Focus, TheContentHoldsTwentyOneLinesOfFine) {
     FocusLayout l;
     layoutFocus(scenes::X4PRO_AREA, sc->view, l);
     EXPECT_EQ(l.boxLines, 21) << name;
-    EXPECT_EQ(l.lineH, v2::PITCH_FINE) << name;
+    EXPECT_EQ(l.lineH, agentui::PITCH_FINE) << name;
   }
   auto plan = scene("focus-request-plan");
   FocusLayout l;
@@ -391,8 +391,8 @@ TEST(Focus, TheBarHasThreeSlotsAndTheRestIsOnTheSheet) {
   EXPECT_EQ(l.sheet.count, 3);
   EXPECT_EQ(l.sheet.sheet.h, 264);  // the Always row is 104
   EXPECT_EQ(l.sheet.sheet.bottom(), scenes::X4PRO_AREA.bottom());
-  EXPECT_EQ(l.sheet.rows[0].h, v2::SHEET_TALL_H);
-  EXPECT_EQ(l.leaf.y, scenes::X4PRO_AREA.y + v2::HEAD_H);  // 56 px of chrome
+  EXPECT_EQ(l.sheet.rows[0].h, agentui::SHEET_TALL_H);
+  EXPECT_EQ(l.leaf.y, scenes::X4PRO_AREA.y + agentui::HEAD_H);  // 56 px of chrome
   EXPECT_EQ(l.pageCount, 2);
   EXPECT_EQ(l.pageLeaf[l.page], FocusLeaf::Request);
   // The sheet open: its rows in their order, nothing under it.
@@ -421,7 +421,7 @@ TEST(Focus, RequestOnlyHasNoDots) {
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
   EXPECT_EQ(l.pageCount, 0);
   EXPECT_TRUE(l.head.dots.empty());
-  EXPECT_EQ(l.leaf.h, scenes::X4PRO_AREA.h - v2::HEAD_H);
+  EXPECT_EQ(l.leaf.h, scenes::X4PRO_AREA.h - agentui::HEAD_H);
 }
 
 TEST(Focus, FromTheModel) {
@@ -522,7 +522,7 @@ TEST(Focus, TheDogEarWhenTheContentIsCut) {
     EXPECT_TRUE(focusMore(l, sc->view)) << name;
     EXPECT_EQ(ear(canvas, l), 3) << name;
     const Box ear = focusEar(l);
-    EXPECT_EQ(ear.w, v2::GLYPH_S);
+    EXPECT_EQ(ear.w, agentui::GLYPH_S);
     EXPECT_EQ(ear.right(), l.block.right());
     EXPECT_EQ(ear.bottom(), l.block.bottom());
     EXPECT_EQ(hitFocus(l, sc->view, mid(l.text).x, mid(l.text).y), FocusHit::Content) << name;
@@ -635,8 +635,8 @@ TEST(Focus, TheSheetHitsItsRowsAndATapOffItClosesIt) {
   scenes::drawFocusScene(*sc, framed, &l);
   bool heavy = false;
   for (const auto& op : framed.ops()) {
-    heavy =
-        heavy || (op.kind == RecordCanvas::Kind::RoundFrame && op.weight == v2::W_HEAVY && op.box == l.sheet.rows[1]);
+    heavy = heavy ||
+            (op.kind == RecordCanvas::Kind::RoundFrame && op.weight == agentui::W_HEAVY && op.box == l.sheet.rows[1]);
   }
   EXPECT_TRUE(heavy);
 }
@@ -907,10 +907,10 @@ TEST(Focus, NoRuleThatFittedTheFirstPassIsLockedNow) {
     RecordCanvas c;
     LineSpan spans[FOCUS_RULE_LINES + 1];
     const WrapResult r =
-        wrapText(c, Font::Code, rule.c_str(), rule.size(), FIRST_PASS_W, Wrap::Code, spans, FOCUS_RULE_LINES + 1);
+        wrapText(c, Font::Fine, rule.c_str(), rule.size(), FIRST_PASS_W, Wrap::Code, spans, FOCUS_RULE_LINES + 1);
     bool fitted = !r.truncated && static_cast<int>(r.count) <= FOCUS_RULE_LINES;
     for (size_t k = 0; fitted && k < r.count; ++k) {
-      fitted = spans[k].indent + c.textWidth(Font::Code, rule.c_str() + spans[k].off, spans[k].len) <= FIRST_PASS_W;
+      fitted = spans[k].indent + c.textWidth(Font::Fine, rule.c_str() + spans[k].off, spans[k].len) <= FIRST_PASS_W;
     }
     auto sc = scene("focus-rule-wide");
     snprintf(sc->view.rule, sizeof(sc->view.rule), "%s", rule.c_str());

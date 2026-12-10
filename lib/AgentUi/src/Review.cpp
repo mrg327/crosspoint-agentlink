@@ -118,7 +118,7 @@ void indexDiff(const Canvas& c, const int width, Ix& ix) {
           ++cs;
         }
         if (indent > REVIEW_INDENT_MAX) indent = REVIEW_INDENT_MAX;
-        const Font f = kind == RL_ADDED ? Font::CodeBold : Font::Code;
+        const Font f = kind == RL_ADDED ? Font::FineBold : Font::Fine;
         const int avail = width - REVIEW_GUTTER - indent;
         const uint16_t before = ix.count;
         const WrapResult r = wrapText(c, f, t + cs, ce - cs, avail > 1 ? avail : 1, Wrap::Code, ix.spans + ix.count,
@@ -148,7 +148,7 @@ void indexDiff(const Canvas& c, const int width, Ix& ix) {
 
 void indexWrapped(const Canvas& c, const int width, Ix& ix) {
   const bool code = ix.kind == ReviewKind::Command;
-  const Font f = code ? Font::Code : Font::Body;
+  const Font f = code ? Font::Fine : Font::Read;
   const uint8_t kind = code ? RL_CODE : RL_PROSE;
   const WrapResult r =
       wrapText(c, f, ix.t, ix.len, width, code ? Wrap::Code : Wrap::Prose, ix.spans, ix.cap - 1, REVIEW_HANG);
@@ -216,20 +216,20 @@ int reviewLines(const ReviewText& rt) { return rt.count - reviewFirst(rt); }
 
 void layoutReview(const Box& area, const ReviewView& v, ReviewLayout& out) {
   out = ReviewLayout{};
-  v2::HeadSpec head;
+  HeadSpec head;
   head.glyph = false;
   head.timer = v.request;
-  v2::layoutHead(area, head, out.head);
-  const Box col = v2::column(area);
-  out.path = Box{col.x, out.head.head.bottom(), col.w, v2::FOOT_H};
+  layoutHead(area, head, out.head);
+  const Box col = column(area);
+  out.path = Box{col.x, out.head.head.bottom(), col.w, FOOT_H};
   out.body = Box{area.x, out.head.head.bottom(), area.w, area.bottom() - out.head.head.bottom()};
-  out.foot = Box{col.x, area.bottom() - v2::FOOT_H, col.w, v2::FOOT_H};
-  out.notice = v2::noticeLine(area);
-  v2::layoutBar(area, out.bar);
+  out.foot = Box{col.x, area.bottom() - FOOT_H, col.w, FOOT_H};
+  out.notice = noticeLine(area);
+  layoutBar(area, out.bar);
   out.code = reviewIsCode(v.kind);
-  out.lineH = out.code ? v2::PITCH_FINE : v2::PITCH_READ;
-  const int top = out.path.bottom() + v2::UNIT;
-  const int full = (out.foot.y - v2::UNIT - top) / out.lineH;
+  out.lineH = out.code ? PITCH_FINE : PITCH_READ;
+  const int top = out.path.bottom() + UNIT;
+  const int full = (out.foot.y - UNIT - top) / out.lineH;
   const int capPage = out.code ? REVIEW_CODE_LINES : REVIEW_PROSE_LINES;
   out.perPage = full < capPage ? (full > 0 ? full : 1) : capPage;
   // The last line's face may stand a pixel below its pitch (Fine is 25 px on 24).
@@ -238,13 +238,13 @@ void layoutReview(const Box& area, const ReviewView& v, ReviewLayout& out) {
   out.hasActions = v.actions != ReviewActions::None;
   out.perLast = out.perPage;
   if (!out.hasActions) return;
-  const int fits = (out.notice.y - v2::UNIT - top) / out.lineH;
+  const int fits = (out.notice.y - UNIT - top) / out.lineH;
   const int capLast = out.code ? REVIEW_CODE_LAST : REVIEW_PROSE_LAST;
   out.perLast = fits < capLast ? (fits > 0 ? fits : 0) : capLast;
   // The Focus bar's side cells: Deny (a tap) in the left and Allow (a hold) in the right, as on the
   // Request page; a message keeps Type at the left and On PC at the right.
-  const Box& left = out.bar.slots[static_cast<int>(v2::Slot::Left)];
-  const Box& right = out.bar.slots[static_cast<int>(v2::Slot::Right)];
+  const Box& left = out.bar.slots[static_cast<int>(Slot::Left)];
+  const Box& right = out.bar.slots[static_cast<int>(Slot::Right)];
   if (v.actions == ReviewActions::Answer) {
     out.action[0] = right;
     out.action[1] = left;
@@ -277,17 +277,13 @@ const ag::Glyph& kindGlyph24(const ReviewView& v) {
   }
 }
 
-void glyphIn(Canvas& c, const ag::Glyph& g, const Box& b) {
-  c.glyph(g, b.x + (b.w - g.size) / 2, b.y + (b.h - g.size) / 2);
-}
-
 // A hairline of dashes (a hunk) or dots (lines left out) from x0 to x1, centred on y.
 void brokenRule(Canvas& c, const int x0, const int x1, const int y, const bool dotted) {
-  const int on = dotted ? v2::W_LINE : DASH;
+  const int on = dotted ? W_LINE : DASH;
   const int pitch = dotted ? DOT_PITCH : DASH + DASH_GAP;
   for (int x = x0; x < x1; x += pitch) {
     const int w = x + on > x1 ? x1 - x : on;
-    c.fill(Box{x, y - v2::W_LINE / 2, w, v2::W_LINE});
+    c.fill(Box{x, y - W_LINE / 2, w, W_LINE});
   }
 }
 
@@ -300,8 +296,8 @@ void drawReviewLine(Canvas& c, const Box& box, const int lineH, const char* sour
   const uint8_t k = reviewLine(s);
   switch (k) {
     case RL_PATH: {
-      const size_t n = fitText(c, Font::CodeBold, t, s.len, box.w, Cut::Start, buf, sizeof(buf));
-      if (n) c.text(Font::CodeBold, box.x, y, buf, n);
+      const size_t n = fitText(c, Font::FineBold, t, s.len, box.w, Cut::Start, buf, sizeof(buf));
+      if (n) c.text(Font::FineBold, box.x, y, buf, n);
       return;
     }
     case RL_HUNK:
@@ -340,7 +336,7 @@ void drawReviewLine(Canvas& c, const Box& box, const int lineH, const char* sour
 }
 
 void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
-  v2::HeadView head;
+  HeadView head;
   head.back = &ag::back24;
   head.name = v.name[0] ? v.name : nullptr;
   head.battery = v.battery;
@@ -350,19 +346,19 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
     head.timerGlyph = &ag::hourglass24;
     head.timer = left;
   }
-  v2::drawHead(c, l.head, head);
-  if (v.lost) v2::drawLostBand(c, v2::lostBand(l.head));
+  drawHead(c, l.head, head);
+  if (v.lost) drawLostBand(c, lostBand(l.head));
 
   // The path line: the kind's glyph; a diff's path (cut at its start) and its counts at the right.
   Box path = l.path;
-  if (v.lost) path.y += v2::UNIT / 2;  // clear of the lost band's hatch, which covers its top 8 px
-  glyphIn(c, kindGlyph24(v), path.cutLeft(v2::GLYPH_COL));
-  path.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
+  if (v.lost) path.y += UNIT / 2;  // clear of the lost band's hatch, which covers its top 8 px
+  glyphMid(c, kindGlyph24(v), path.cutLeft(GLYPH_COL));
+  path.cutLeft(INDENT_GLYPH - GLYPH_COL);
   if (v.kind == ReviewKind::Diff && v.hasCounts) {
     char fig[20];
     formatDiff(fig, sizeof(fig), v.addN, v.delN);
-    const int w = v2::textRight(c, Font::Fine, path, fig);
-    path.cutRight(w + v2::GAP_ZONE);
+    const int w = textRight(c, Font::Fine, path, fig);
+    path.cutRight(w + GAP_ZONE);
   }
   const bool ready = v.state == ReviewState::Ready && v.body && v.body->count > 0;
   const int first = ready ? reviewFirst(*v.body) : 0;
@@ -384,10 +380,10 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
   }
 
   if (reviewCells(l, v)) {
-    v2::BarView bar;
-    const auto cell = [&](const v2::Slot slot, const ReviewButton which, const ag::Glyph& g, const char* word,
+    BarView bar;
+    const auto cell = [&](const Slot slot, const ReviewButton which, const ag::Glyph& g, const char* word,
                           const bool hold) {
-      v2::CellView& cv = bar.cells[static_cast<int>(slot)];
+      CellView& cv = bar.cells[static_cast<int>(slot)];
       cv.glyph = &g;
       cv.word = word;
       cv.held = v.armed == which;
@@ -395,31 +391,30 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
       bar.present[static_cast<int>(slot)] = true;
     };
     if (v.actions == ReviewActions::Answer) {
-      cell(v2::Slot::Left, ReviewButton::Deny, ag::cross48, nullptr, false);
-      cell(v2::Slot::Right, ReviewButton::Allow, ag::check48, nullptr, true);
+      cell(Slot::Left, ReviewButton::Deny, ag::cross48, nullptr, false);
+      cell(Slot::Right, ReviewButton::Allow, ag::check48, nullptr, true);
     } else {
-      if (v.keys) cell(v2::Slot::Left, ReviewButton::Keys, ag::keyboard32, v.keysWord, false);
-      cell(v2::Slot::Right, ReviewButton::OnPc, ag::monitor32, v.pcWord, false);
+      if (v.keys) cell(Slot::Left, ReviewButton::Keys, ag::keyboard32, v.keysWord, false);
+      cell(Slot::Right, ReviewButton::OnPc, ag::monitor32, v.pcWord, false);
     }
-    v2::drawBar(c, l.bar, bar);
+    drawBar(c, l.bar, bar);
   }
 
   // The foot line, one thing at a time: a refusal's reason, else Allow let go too early, else the
   // request answered on the PC (one Label line), else the hourglass while the text comes, else the dots.
   const Box& foot = reviewFoot(l, v);
-  const Box mark{foot.x, foot.y, v2::GLYPH_COL, foot.h};
+  const Box mark{foot.x, foot.y, GLYPH_COL, foot.h};
   if (v.refused != ReviewButton::None) {
-    v2::drawNotice(c, foot, &ag::warn24, v.reason);
+    drawNotice(c, foot, &ag::warn24, v.reason);
   } else if (v.holdHint && reviewCells(l, v)) {
-    v2::drawNotice(c, foot, &ag::hold24, v.holdText);
+    drawNotice(c, foot, &ag::hold24, v.holdText);
   } else if (v.cleared) {
-    glyphIn(c, ag::monitor_ok24, mark);
-    v2::textLeft(c, Font::Label, Box{foot.x + v2::INDENT_GLYPH, foot.y, foot.w - v2::INDENT_GLYPH, foot.h},
-                 v.clearedText);
+    glyphMid(c, ag::monitor_ok24, mark);
+    textLeft(c, Font::Label, Box{foot.x + INDENT_GLYPH, foot.y, foot.w - INDENT_GLYPH, foot.h}, v.clearedText);
   } else if (v.state == ReviewState::Loading) {
-    glyphIn(c, ag::hourglass24, mark);
+    glyphMid(c, ag::hourglass24, mark);
   } else {
-    v2::drawPageDots(c, foot, v.page, v.pages);
+    drawPageDots(c, foot, v.page, v.pages);
   }
 }
 

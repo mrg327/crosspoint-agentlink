@@ -253,9 +253,9 @@ void buildColophon(ColophonView& v, const DayLedger& l, const uint32_t nowUnix, 
 
 namespace {
 
-constexpr int COUNTS_H = v2::PITCH_READ;
-constexpr int FIGURES_H = v2::FOOT_H;
-constexpr int WEEK_H = v2::FOOT_H;
+constexpr int COUNTS_H = PITCH_READ;
+constexpr int FIGURES_H = FOOT_H;
+constexpr int WEEK_H = FOOT_H;
 constexpr int PET_LIFT = 8;     // Blot sits this much above the hub's centre, his age under him
 constexpr int COUNT_GAP = 32;   // between the finished and the failed count
 constexpr int FIGURE_GAP = 24;  // between the day's tags
@@ -309,11 +309,11 @@ void drawDial(Canvas& c, const ColophonLayout& l, const ColophonView& v) {
     if (failed > 0) disc(c, x, y, 8, false);  // an hour with a failed turn ends in a ring
   }
   // The hub, with a tick at midnight, six, noon and eighteen.
-  c.roundFrame(Box{cx - DIAL_HUB_R, cy - DIAL_HUB_R, 2 * DIAL_HUB_R, 2 * DIAL_HUB_R}, DIAL_HUB_R, v2::W_LINE);
-  c.fill(Box{cx - 1, cy - DIAL_HUB_R, v2::W_LINE, 8});
-  c.fill(Box{cx - 1, cy + DIAL_HUB_R - 8, v2::W_LINE, 8});
-  c.fill(Box{cx - DIAL_HUB_R, cy - 1, 8, v2::W_LINE});
-  c.fill(Box{cx + DIAL_HUB_R - 8, cy - 1, 8, v2::W_LINE});
+  c.roundFrame(Box{cx - DIAL_HUB_R, cy - DIAL_HUB_R, 2 * DIAL_HUB_R, 2 * DIAL_HUB_R}, DIAL_HUB_R, W_LINE);
+  c.fill(Box{cx - 1, cy - DIAL_HUB_R, W_LINE, 8});
+  c.fill(Box{cx - 1, cy + DIAL_HUB_R - 8, W_LINE, 8});
+  c.fill(Box{cx - DIAL_HUB_R, cy - 1, 8, W_LINE});
+  c.fill(Box{cx + DIAL_HUB_R - 8, cy - 1, 8, W_LINE});
   // The time the page was made: a bead on the hub.
   if (v.minute != NO_MINUTE) {
     int x = 0, y = 0;
@@ -323,7 +323,7 @@ void drawDial(Canvas& c, const ColophonLayout& l, const ColophonView& v) {
     disc(c, x, y, 6, false);
   }
   // Blot asleep in the hub, his age under him.
-  v2::drawPet(c, colophonPet(l), Mood::Asleep, petStage(v.age), false);
+  drawPet(c, colophonPet(l), Mood::Asleep, petStage(v.age), false);
   if (v.age > 0 && v.dayWord) {
     char day[24];
     const int n = snprintf(day, sizeof(day), "%s %u", v.dayWord, static_cast<unsigned>(v.age));
@@ -337,13 +337,11 @@ void drawDial(Canvas& c, const ColophonLayout& l, const ColophonView& v) {
 }
 
 // A 32 px state glyph and its count in Read; returns the width.
-int countWidth(const Canvas& c, const char* fig) {
-  return v2::GLYPH_M + v2::GAP + c.textWidth(Font::Read, fig, strlen(fig));
-}
+int countWidth(const Canvas& c, const char* fig) { return GLYPH_M + GAP + c.textWidth(Font::Read, fig, strlen(fig)); }
 
 void drawCount(Canvas& c, const Box& row, const int x, const ag::Glyph& g, const char* fig) {
   c.glyph(g, x, row.y + (row.h - g.size) / 2);
-  c.text(Font::Read, x + g.size + v2::GAP, row.y + (row.h - c.lineHeight(Font::Read)) / 2, fig, strlen(fig));
+  c.text(Font::Read, x + g.size + GAP, row.y + (row.h - c.lineHeight(Font::Read)) / 2, fig, strlen(fig));
 }
 
 void drawCounts(Canvas& c, const Box& row, const ColophonView& v) {
@@ -383,13 +381,13 @@ void drawFigures(Canvas& c, const Box& row, const ColophonView& v) {
   }
   int w = n > 1 ? (n - 1) * FIGURE_GAP : 0;
   for (int i = 0; i < n; ++i) {
-    tags[i].w = v2::GLYPH_S + v2::GAP + c.textWidth(Font::Fine, tags[i].text, strlen(tags[i].text));
+    tags[i].w = GLYPH_S + GAP + c.textWidth(Font::Fine, tags[i].text, strlen(tags[i].text));
     w += tags[i].w;
   }
   int x = row.x + (row.w - w) / 2;
   for (int i = 0; i < n; ++i) {
     if (x + tags[i].w > row.right()) break;
-    v2::drawTag(c, Box{x, row.y, tags[i].w, row.h}, tags[i].glyph, tags[i].text);
+    drawTag(c, Box{x, row.y, tags[i].w, row.h}, tags[i].glyph, tags[i].text);
     x += tags[i].w + FIGURE_GAP;
   }
 }
@@ -404,15 +402,15 @@ void drawWeek(Canvas& c, const Box& row, const ColophonView& v) {
   }
   char run[12] = "";
   if (v.streak >= 2) formatCount(run, sizeof(run), v.streak);
-  const int pipsW = v2::pipsWidth(COLOPHON_DAYS);
-  const int runW = run[0] ? v2::GAP_ZONE + c.textWidth(Font::Label, run, strlen(run)) : 0;
+  const int pipsW = pipsWidth(COLOPHON_DAYS);
+  const int runW = run[0] ? GAP_ZONE + c.textWidth(Font::Label, run, strlen(run)) : 0;
   const int x = row.x + (row.w - pipsW - runW) / 2;
   const Box at{x, row.y, pipsW, row.h};
-  v2::drawPips(c, at, pips, COLOPHON_DAYS, COLOPHON_DAYS);
-  const int pipY = row.y + (row.h - v2::PIP) / 2;
-  c.fill(Box{at.right() - v2::PIP, pipY + v2::PIP + TODAY_RULE, v2::PIP, v2::W_LINE});
+  drawPips(c, at, pips, COLOPHON_DAYS, COLOPHON_DAYS);
+  const int pipY = row.y + (row.h - PIP) / 2;
+  c.fill(Box{at.right() - PIP, pipY + PIP + TODAY_RULE, PIP, W_LINE});
   if (run[0]) {
-    c.text(Font::Label, at.right() + v2::GAP_ZONE, row.y + (row.h - c.lineHeight(Font::Label)) / 2, run, strlen(run));
+    c.text(Font::Label, at.right() + GAP_ZONE, row.y + (row.h - c.lineHeight(Font::Label)) / 2, run, strlen(run));
   }
 }
 
@@ -422,15 +420,15 @@ void layoutColophon(const Box& area, ColophonLayout& out) {
   out = ColophonLayout{};
   // The dial as large as the width allows, the rest stacked under it and the stack centred.
   const int side = area.w < 2 * DIAL_R ? area.w : 2 * DIAL_R;
-  const int stack = side + v2::GAP_ZONE + COUNTS_H + v2::GAP + FIGURES_H + 2 * v2::GAP_ZONE + WEEK_H;
+  const int stack = side + GAP_ZONE + COUNTS_H + GAP + FIGURES_H + 2 * GAP_ZONE + WEEK_H;
   int y = area.y + (area.h > stack ? (area.h - stack) / 2 : 0);
   out.dial = Box{area.x + (area.w - side) / 2, y, side, side};
-  y += side + v2::GAP_ZONE;
-  const Box col = v2::column(area);
+  y += side + GAP_ZONE;
+  const Box col = column(area);
   out.counts = Box{col.x, y, col.w, COUNTS_H};
-  y += COUNTS_H + v2::GAP;
+  y += COUNTS_H + GAP;
   out.figures = Box{col.x, y, col.w, FIGURES_H};
-  y += FIGURES_H + 2 * v2::GAP_ZONE;
+  y += FIGURES_H + 2 * GAP_ZONE;
   out.week = Box{col.x, y, col.w, WEEK_H};
 }
 
@@ -442,7 +440,7 @@ Box colophonPet(const ColophonLayout& l) {
 
 Box colophonAge(const ColophonLayout& l) {
   const Box pet = colophonPet(l);
-  return Box{pet.x, pet.bottom(), pet.w, v2::PITCH_FINE};
+  return Box{pet.x, pet.bottom(), pet.w, PITCH_FINE};
 }
 
 void drawColophon(Canvas& canvas, const ColophonLayout& layout, const ColophonView& view) {

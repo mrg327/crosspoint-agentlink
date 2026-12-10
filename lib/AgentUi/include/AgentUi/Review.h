@@ -149,14 +149,14 @@ struct ReviewView {
 // ---- The layout. From Tokens only: the same on the panel and on the PC.
 
 struct ReviewLayout {
-  v2::HeadLayout head;  // back, the name, the countdown (a request), the battery
-  Box path;             // the path line: the kind's glyph, a diff's path, its counts
-  Box body;             // everything under the head: the page turns here
-  Box text;             // the lines of a page
-  Box foot;             // the foot line of a page without cells: the dots or a notice
-  Box notice;           // the foot line of a last page with cells: the notice line above the bar
-  v2::BarLayout bar;    // the Focus bar's boxes; its middle slot is never used here
-  Box action[2];        // Allow and Deny (Deny in the left cell), or Type and On PC (On PC in the right cell)
+  HeadLayout head;  // back, the name, the countdown (a request), the battery
+  Box path;         // the path line: the kind's glyph, a diff's path, its counts
+  Box body;         // everything under the head: the page turns here
+  Box text;         // the lines of a page
+  Box foot;         // the foot line of a page without cells: the dots or a notice
+  Box notice;       // the foot line of a last page with cells: the notice line above the bar
+  BarLayout bar;    // the Focus bar's boxes; its middle slot is never used here
+  Box action[2];    // Allow and Deny (Deny in the left cell), or Type and On PC (On PC in the right cell)
   int lineH = 0;
   int perPage = 1;
   int perLast = 1;

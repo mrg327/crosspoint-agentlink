@@ -1,6 +1,5 @@
 #include "AgentUi/Legend.h"
 
-#include "AgentUi/Kit.h"
 #include "AgentUi/Tokens.h"
 
 namespace agentui {
@@ -90,7 +89,7 @@ constexpr size_t ITEM_COUNT = sizeof(ITEMS) / sizeof(ITEMS[0]);
 static_assert(ITEM_COUNT == LEGEND_WORDS, "one Legend item per word");
 
 // The settings take their caption and as many lines of the pitch as their rows cover.
-constexpr int SETTINGS_LINES = 1 + (LEGEND_SETTINGS * v2::ROW1_H + v2::PITCH_LABEL - 1) / v2::PITCH_LABEL;
+constexpr int SETTINGS_LINES = 1 + (LEGEND_SETTINGS * ROW1_H + PITCH_LABEL - 1) / PITCH_LABEL;
 
 // Walks the lines in their pages: a caption where a group starts, then its items. A caption never ends
 // a page (it moves to the next with its first item). Calls `visit(page, line, item, group)` with item
@@ -138,13 +137,13 @@ void layoutLegend(const Box& area, const int page, LegendLayout& out) {
   out.pages = static_cast<uint8_t>(walk([](int, int, int, G) {}, &setPage, &setLine));
   const int p = page < 0 ? 0 : (page >= out.pages ? out.pages - 1 : page);
   out.page = static_cast<uint8_t>(p);
-  v2::HeadSpec spec;
+  HeadSpec spec;
   spec.pages = out.pages;
-  v2::layoutHead(area, spec, out.head);
-  const Box col = v2::column(area);
-  const int top = out.head.head.bottom() + v2::UNIT;
+  layoutHead(area, spec, out.head);
+  const Box col = column(area);
+  const int top = out.head.head.bottom() + UNIT;
   out.list = Box{col.x, top, col.w, area.bottom() - top};
-  const auto lineBox = [&](const int line) { return Box{col.x, top + line * v2::PITCH_LABEL, col.w, v2::PITCH_LABEL}; };
+  const auto lineBox = [&](const int line) { return Box{col.x, top + line * PITCH_LABEL, col.w, PITCH_LABEL}; };
   walk([&](const int pg, const int line, const int item, const G group) {
     if (pg != p || out.lineCount >= LEGEND_ROWS) return;
     out.lines[out.lineCount++] = LegendLine{lineBox(line), static_cast<int8_t>(item), group};
@@ -154,8 +153,8 @@ void layoutLegend(const Box& area, const int page, LegendLayout& out) {
   if (out.lineCount < LEGEND_ROWS) out.lines[out.lineCount++] = LegendLine{lineBox(setLine), -1, G::Settings};
   int y = lineBox(setLine + 1).y;
   for (Box& row : out.settings) {
-    row = Box{col.x, y, col.w, v2::ROW1_H};
-    y += v2::ROW1_H;
+    row = Box{col.x, y, col.w, ROW1_H};
+    y += ROW1_H;
   }
 }
 
@@ -175,45 +174,41 @@ int hitLegendSetting(const LegendLayout& layout, const int x, const int y) {
 
 namespace {
 
-void glyphIn(Canvas& c, const ag::Glyph& g, const Box& b) {
-  c.glyph(g, b.x + (b.w - g.size) / 2, b.y + (b.h - g.size) / 2);
-}
-
 // A row's symbol in the glyph column, as the screens draw it.
 void drawSymbol(Canvas& c, const LegendItem& item, const Box& col) {
   const int mid = col.y + col.h / 2;
   switch (item.drawn) {
     case D::Glyph:
-      glyphIn(c, *item.glyph, col);
+      glyphMid(c, *item.glyph, col);
       return;
     case D::Expired: {
-      glyphIn(c, *item.glyph, col);
+      glyphMid(c, *item.glyph, col);
       const int gx = col.x + (col.w - item.glyph->size) / 2;
       drawSmallCross(c, gx + item.glyph->size - 4, col.y + (col.h - item.glyph->size) / 2 - 2);
       return;
     }
     case D::Pips: {
       const ag::Glyph* pips[] = {&ag::wait16, &ag::work16};
-      const int w = v2::pipsWidth(2);
-      v2::drawPips(c, Box{col.x + (col.w - w) / 2, col.y, w, col.h}, pips, 2);
+      const int w = pipsWidth(2);
+      drawPips(c, Box{col.x + (col.w - w) / 2, col.y, w, col.h}, pips, 2);
       return;
     }
     case D::DogEar:
-      v2::drawDogEar(c, Box{col.x + (col.w - v2::GLYPH_S) / 2, mid - v2::GLYPH_S / 2, v2::GLYPH_S, v2::GLYPH_S});
+      drawDogEar(c, Box{col.x + (col.w - GLYPH_S) / 2, mid - GLYPH_S / 2, GLYPH_S, GLYPH_S});
       return;
     case D::LostBand:
-      v2::drawLostBand(c, Box{col.x, mid - v2::UNIT / 2, col.w, v2::UNIT});
+      drawLostBand(c, Box{col.x, mid - UNIT / 2, col.w, UNIT});
       return;
     case D::Gauge:
     case D::Pace: {
       // The gauge's track across the column, its fill and hatched tail, or a fill with the pace tick.
-      c.fill(Box{col.x, mid - v2::W_LINE / 2, col.w, v2::W_LINE});
+      c.fill(Box{col.x, mid - W_LINE / 2, col.w, W_LINE});
       const int fill = col.w / 2;
-      c.fill(Box{col.x, mid - v2::GAUGE_FILL_H / 2, fill, v2::GAUGE_FILL_H});
+      c.fill(Box{col.x, mid - GAUGE_FILL_H / 2, fill, GAUGE_FILL_H});
       if (item.drawn == D::Gauge) {
-        c.hatch(Box{col.x + fill, mid - v2::GAUGE_FILL_H / 2, col.w / 4, v2::GAUGE_FILL_H}, v2::UNIT);
+        c.hatch(Box{col.x + fill, mid - GAUGE_FILL_H / 2, col.w / 4, GAUGE_FILL_H}, UNIT);
       } else {
-        c.fill(Box{col.x + col.w * 3 / 4, mid - v2::GAUGE_TICK_H / 2, v2::W_LINE, v2::GAUGE_TICK_H});
+        c.fill(Box{col.x + col.w * 3 / 4, mid - GAUGE_TICK_H / 2, W_LINE, GAUGE_TICK_H});
       }
       return;
     }
@@ -222,34 +217,34 @@ void drawSymbol(Canvas& c, const LegendItem& item, const Box& col) {
 
 // One value of a setting: its glyph, or two side by side; the chosen one underlined.
 void drawValue(Canvas& c, const Box& box, const ag::Glyph& a, const ag::Glyph* b, const bool chosen) {
-  const int w = a.size + (b ? v2::GAP + b->size : 0);
+  const int w = a.size + (b ? GAP + b->size : 0);
   const int x = box.x + (box.w - w) / 2;
   const int y = box.y + (box.h - a.size) / 2;
   c.glyph(a, x, y);
-  if (b) c.glyph(*b, x + a.size + v2::GAP, y);
-  if (chosen) c.fill(v2::underline(box, a.size));
+  if (b) c.glyph(*b, x + a.size + GAP, y);
+  if (chosen) c.fill(underline(box, a.size));
 }
 
 void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view) {
   for (int i = 0; i < LEGEND_SETTINGS; ++i) {
     const Box& row = layout.settings[i];
-    const Box mark{row.x, row.y, v2::GLYPH_COL, row.h};
+    const Box mark{row.x, row.y, GLYPH_COL, row.h};
     const auto setting = static_cast<LegendSetting>(i);
     if (setting == LegendSetting::Pips) {
       const ag::Glyph* pips[] = {&ag::wait16, &ag::work16};
-      const int w = v2::pipsWidth(2);
-      v2::drawPips(c, Box{mark.x + (mark.w - w) / 2, mark.y, w, mark.h}, pips, 2);
+      const int w = pipsWidth(2);
+      drawPips(c, Box{mark.x + (mark.w - w) / 2, mark.y, w, mark.h}, pips, 2);
     } else {
-      glyphIn(c,
-              setting == LegendSetting::Glow  ? ag::glow24
-              : setting == LegendSetting::Fun ? ag::pet24
-                                              : ag::home24,
-              mark);
+      glyphMid(c,
+               setting == LegendSetting::Glow  ? ag::glow24
+               : setting == LegendSetting::Fun ? ag::pet24
+                                               : ag::home24,
+               mark);
     }
     const int values = LEGEND_SETTING_VALUES[i];
-    const int wordX = row.x + v2::INDENT_GLYPH;
-    v2::textLeft(c, Font::Label, Box{wordX, row.y, row.right() - values * LEGEND_VALUE_W - v2::GAP - wordX, row.h},
-                 view.settingWords[i]);
+    const int wordX = row.x + INDENT_GLYPH;
+    textLeft(c, Font::Label, Box{wordX, row.y, row.right() - values * LEGEND_VALUE_W - GAP - wordX, row.h},
+             view.settingWords[i]);
     for (int v = 0; v < values; ++v) {
       const Box box = legendValue(row, i, v);
       const bool chosen = view.settings[i] == v;
@@ -269,24 +264,24 @@ void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view)
 }  // namespace
 
 void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& view) {
-  v2::HeadView head;
+  HeadView head;
   head.back = &ag::back24;
   head.glyph = &ag::legend24;
   head.page = layout.page;
   head.pages = layout.pages;
   head.battery = view.battery;
-  v2::drawHead(canvas, layout.head, head);
+  drawHead(canvas, layout.head, head);
   for (int i = 0; i < layout.lineCount; ++i) {
     const LegendLine& line = layout.lines[i];
     Box b = line.box;
     if (line.item < 0) {
-      v2::textLeft(canvas, Font::Fine, b, view.groups[static_cast<size_t>(line.group)]);
+      textLeft(canvas, Font::Fine, b, view.groups[static_cast<size_t>(line.group)]);
       continue;
     }
     const LegendItem& item = ITEMS[line.item];
-    drawSymbol(canvas, item, b.cutLeft(v2::GLYPH_COL));
-    b.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
-    v2::textLeft(canvas, Font::Label, b, view.words[static_cast<size_t>(item.word)]);
+    drawSymbol(canvas, item, b.cutLeft(GLYPH_COL));
+    b.cutLeft(INDENT_GLYPH - GLYPH_COL);
+    textLeft(canvas, Font::Label, b, view.words[static_cast<size_t>(item.word)]);
   }
   if (layout.hasSettings) drawSettings(canvas, layout, view);
 }

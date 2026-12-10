@@ -124,34 +124,18 @@ uint8_t toolKind(const char* toolName, const char* command) {
 
 #undef AGENTUI_IN
 
-Look sessionLook(const uint8_t state, const bool waiting, const bool asks) {
-  if (waiting) return asks ? Look::Asks : Look::NeedsYou;
+State sessionState(const uint8_t state, const bool waiting) {
+  if (waiting) return State::Wait;
   switch (state) {
     case AL_SESS_STATE_INPUT:
-      return Look::NeedsYou;
+      return State::Wait;
     case AL_SESS_STATE_ERROR:
-      return Look::Failed;
+      return State::Error;
     case AL_SESS_STATE_WORK:
     case AL_SESS_STATE_START:
-      return Look::Working;
-    case AL_SESS_STATE_DONE:
-      return Look::Done;
-    default:
-      return Look::Idle;
-  }
-}
-
-State stateOf(const Look look) {
-  switch (look) {
-    case Look::NeedsYou:
-    case Look::Asks:
-      return State::Wait;
-    case Look::Working:
       return State::Work;
-    case Look::Done:
+    case AL_SESS_STATE_DONE:
       return State::Done;
-    case Look::Failed:
-      return State::Error;
     default:
       return State::Idle;
   }
@@ -160,14 +144,14 @@ State stateOf(const Look look) {
 const agentglyph::Glyph* modeGlyph(const uint8_t permMode) {
   switch (permMode) {
     case AL_PERM_MODE_PLAN:
-      return &agentglyph::plan20;
+      return &agentglyph::plan24;
     case AL_PERM_MODE_ACCEPT_EDITS:
-      return &agentglyph::accept20;
+      return &agentglyph::accept24;
     case AL_PERM_MODE_AUTO:
     case AL_PERM_MODE_DONT_ASK:
-      return &agentglyph::bolt20;
+      return &agentglyph::bolt24;
     case AL_PERM_MODE_BYPASS:
-      return &agentglyph::warn20;
+      return &agentglyph::warn24;
     default:
       return nullptr;
   }

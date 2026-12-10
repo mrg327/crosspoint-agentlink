@@ -119,7 +119,7 @@ void drawPulseScene(PulseScene& scene, RecordCanvas& canvas, agentui::PulseView*
   int y = text.y;
   for (const char* line : PAGE) {
     if (y + lineH > text.bottom()) break;
-    canvas.text(agentui::Font::Read, text.x + agentui::v2::MARGIN, y, line, strlen(line), true);
+    canvas.text(agentui::Font::Read, text.x + agentui::MARGIN, y, line, strlen(line), true);
     y += lineH + 8;
   }
   agentui::PulseView v;

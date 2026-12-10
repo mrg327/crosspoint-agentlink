@@ -58,7 +58,7 @@ struct Content {
 FocusView nowView(const Content& c) {
   FocusView v;
   v.leaf = FocusLeaf::Now;
-  v.look = c.failed ? Look::Failed : (c.working ? Look::Working : Look::Done);
+  v.state = c.failed ? State::Error : (c.working ? State::Work : State::Done);
   v.working = c.working;
   v.job = c.job;
   v.jobRunning = c.job && c.working;
@@ -139,7 +139,7 @@ TEST(FocusNow, ZonesAreTheSameInEveryState) {
       EXPECT_TRUE(same(l.block, first.block));
       EXPECT_TRUE(same(l.notice, first.notice));
       EXPECT_TRUE(same(l.bar.bar, first.bar.bar));
-      for (int s = 0; s < v2::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], first.bar.slots[s]));
+      for (int s = 0; s < agentui::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], first.bar.slots[s]));
     }
     // What the block holds stays in it.
     for (const Box& b : {l.job, l.queued, l.content}) {
@@ -154,7 +154,8 @@ TEST(FocusNow, ZonesAreTheSameInEveryState) {
     // The state glyph at 48 px, once, in the state block.
     int states = 0;
     for (const RecordCanvas::Op& op : canvas.ops()) {
-      if (op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == v2::GLYPH_L && l.state.encloses(op.box)) ++states;
+      if (op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == agentui::GLYPH_L && l.state.encloses(op.box))
+        ++states;
     }
     EXPECT_EQ(states, 1);
   }
@@ -184,7 +185,7 @@ TEST(FocusNow, TheContentBlockHoldsItsPartsInOrder) {
       if (c.queued) EXPECT_EQ(l.queued.bottom(), l.block.bottom());
       const bool rowsShown = !c.working && replies > 0;
       if (!c.job && !rowsShown) EXPECT_EQ(l.boxLines, c.queued ? 11 : 13);
-      EXPECT_EQ(l.lineH, v2::PITCH_READ);
+      EXPECT_EQ(l.lineH, agentui::PITCH_READ);
       std::vector<Box> parts = {l.job, l.content, l.queued};
       int rows = 0;
       for (int i = 0; i < v.actCount; ++i) {
@@ -273,7 +274,7 @@ TEST(FocusNow, TheBarIsTypeMoreAndStop) {
     if (keys >= 0) EXPECT_TRUE(same(l.acts[keys], l.bar.slots[0]));
     if (stop >= 0) EXPECT_TRUE(same(l.acts[stop], l.bar.slots[2]));
     EXPECT_TRUE(same(l.acts[more], l.bar.slots[1]));
-    for (int s = 0; s < v2::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], ref.bar.slots[s]));
+    for (int s = 0; s < agentui::BAR_SLOTS; ++s) EXPECT_TRUE(same(l.bar.slots[s], ref.bar.slots[s]));
     // An empty slot hits nothing that acts.
     for (const int s : {0, 2}) {
       if ((s == 0 && k.left) || (s == 2 && k.right)) continue;
@@ -286,7 +287,7 @@ TEST(FocusNow, TheBarIsTypeMoreAndStop) {
       a.armed = static_cast<int8_t>(armed && stop >= 0 ? stop : -1);
       RecordCanvas canvas;
       drawFocus(canvas, l, a);
-      for (int s = 0; s < v2::BAR_SLOTS; ++s) {
+      for (int s = 0; s < agentui::BAR_SLOTS; ++s) {
         int frames = 0, fills = 0;
         for (const RecordCanvas::Op& op : canvas.ops()) {
           if (!same(op.box, l.bar.slots[s])) continue;
@@ -423,12 +424,12 @@ TEST(FocusNow, ASheetToggleChangesOneRow) {
   int heavy = 0, checks = 0;
   for (const RecordCanvas::Op& op : a.ops()) {
     if (!row.encloses(op.box)) outA.push_back(&op);
-    heavy += op.kind == RecordCanvas::Kind::RoundFrame && op.weight == v2::W_HEAVY && same(op.box, row);
+    heavy += op.kind == RecordCanvas::Kind::RoundFrame && op.weight == agentui::W_HEAVY && same(op.box, row);
     checks += op.kind == RecordCanvas::Kind::Glyph && op.glyph == &agentglyph::check24 && row.encloses(op.box);
   }
   for (const RecordCanvas::Op& op : b.ops()) {
     if (!row.encloses(op.box)) outB.push_back(&op);
-    EXPECT_FALSE(op.kind == RecordCanvas::Kind::RoundFrame && op.weight == v2::W_HEAVY && same(op.box, row));
+    EXPECT_FALSE(op.kind == RecordCanvas::Kind::RoundFrame && op.weight == agentui::W_HEAVY && same(op.box, row));
   }
   EXPECT_EQ(heavy, 1);
   EXPECT_EQ(checks, 1);
@@ -559,7 +560,7 @@ TEST(FocusNow, NodeBitsToMarks) {
   EXPECT_EQ(laneKindGlyph(7), nullptr);
   for (uint8_t la = 1; la <= 6; ++la) {
     ASSERT_NE(laneKindGlyph(la), nullptr);
-    EXPECT_EQ(laneKindGlyph(la)->size, v2::GLYPH_S);
+    EXPECT_EQ(laneKindGlyph(la)->size, agentui::GLYPH_S);
   }
 }
 
@@ -570,10 +571,10 @@ TEST(FocusNow, SixtyFourCallsFitTheMap) {
   ASSERT_EQ(sc->view.nodeCount, 64);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
-  const Box col = v2::column(scenes::X4PRO_AREA);
+  const Box col = agentui::column(scenes::X4PRO_AREA);
   EXPECT_EQ(l.grid.w, FOCUS_TRAIL_COLS * FOCUS_CELL_W);
   EXPECT_TRUE(col.encloses(l.grid));
-  EXPECT_GE(l.grid.y, l.rule.bottom() + v2::GAP);
+  EXPECT_GE(l.grid.y, l.rule.bottom() + agentui::GAP);
   EXPECT_LE(l.grid.bottom(), l.trailFoot.y);
   for (int i = 0; i < 64; ++i) {
     const Box c = trailCell(l, i);
@@ -585,7 +586,7 @@ TEST(FocusNow, SixtyFourCallsFitTheMap) {
     for (const bool sub : {false, true}) {
       const Box g = trailGlyphBox(c, sub);
       EXPECT_TRUE(c.encloses(g));
-      EXPECT_TRUE(c.encloses(v2::underline(g, v2::GLYPH_S)));
+      EXPECT_TRUE(c.encloses(agentui::underline(g, agentui::GLYPH_S)));
     }
     EXPECT_GE(trailGlyphBox(c, true).y, trailGlyphBox(c, false).bottom());
   }
@@ -597,7 +598,7 @@ TEST(FocusNow, SixtyFourCallsFitTheMap) {
   for (const RecordCanvas::Op& op : canvas.ops()) {
     if (!l.grid.encloses(op.box)) continue;
     if (op.kind == RecordCanvas::Kind::Glyph) EXPECT_TRUE(op.glyph->size == 24 || op.glyph->size == 16);
-    if (op.kind == RecordCanvas::Kind::Fill) EXPECT_TRUE(op.box.w == v2::W_LINE || op.box.h == v2::W_LINE);
+    if (op.kind == RecordCanvas::Kind::Fill) EXPECT_TRUE(op.box.w == agentui::W_LINE || op.box.h == agentui::W_LINE);
   }
   // Three lanes, each with one fork and one merge; a failed call; the running one last.
   int forks = 0, merges = 0, failed = 0;
@@ -622,8 +623,8 @@ TEST(FocusNow, DetailsHoldsTheFactsTheOtherPagesGaveUp) {
   FocusLayout l;
   scenes::drawFocusScene(*sc, canvas, &l);
   for (int k = 0; k < FOCUS_TAG_LINES; ++k) {
-    EXPECT_EQ(l.tagLines[k].y - area.y, 64 + k * v2::FOOT_H);
-    EXPECT_EQ(l.tagLines[k].h, v2::FOOT_H);
+    EXPECT_EQ(l.tagLines[k].y - area.y, 64 + k * agentui::FOOT_H);
+    EXPECT_EQ(l.tagLines[k].h, agentui::FOOT_H);
   }
   EXPECT_EQ(l.rule.y - area.y, 200);
   EXPECT_EQ(l.trailFoot.bottom(), area.bottom());
@@ -706,16 +707,16 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   quiet("age", [](FocusView& v) { put(v.age, "15m"); });
   quiet("graph", [](FocusView& v) { v.nodes[0] = 3; });
   quiet("job", [](FocusView& v) { v.jobS = 99; });
-  quiet("idle", [](FocusView& v) { v.look = Look::Idle; });
+  quiet("idle", [](FocusView& v) { v.state = State::Idle; });
   // Urgent: done, error, input; a new message; a refusal; an armed hold; the sheet.
   const auto urgent = [&](const char* what, const auto& change) {
     FocusView v = base;
     change(v);
     EXPECT_NE(urgentHash(v), u) << what;
   };
-  urgent("done", [](FocusView& v) { v.look = Look::Done; });
-  urgent("error", [](FocusView& v) { v.look = Look::Failed; });
-  urgent("input", [](FocusView& v) { v.look = Look::NeedsYou; });
+  urgent("done", [](FocusView& v) { v.state = State::Done; });
+  urgent("error", [](FocusView& v) { v.state = State::Error; });
+  urgent("input", [](FocusView& v) { v.state = State::Wait; });
   urgent("message", [](FocusView& v) { v.lm = 99; });
   urgent("refused", [](FocusView& v) {
     v.refused = 2;
@@ -732,7 +733,7 @@ TEST(FocusNow, UrgentOnlyForWhatIsListed) {
   v.nodeCount = static_cast<uint8_t>(v.nodeCount + 1);
   v.calls = 40;
   v.drop = 3;
-  v.look = Look::Done;
+  v.state = State::Done;
   v.lm = 77;
   EXPECT_EQ(urgentHash(v), tu);
   EXPECT_NE(allHash(v), allHash(t->view));
@@ -762,7 +763,7 @@ TEST(FocusNow, FromTheModel) {
   // Another session's graph is not this one's.
   agentlink::Graph g = sc->graph;
   g.sid = 99;
-  focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_FULL, w, &g);
+  focusNowFrom(s, false, scenes::NOW, AL_PRIVACY_FULL, w, &g);
   EXPECT_FALSE(w.graphIn);
   // Privacy meta: no question or replies, no summary, no message; the queued message is the owner's
   // own.
@@ -774,7 +775,7 @@ TEST(FocusNow, FromTheModel) {
   put(s.lp, "secret");
   s.lm = 4;
   s.ll = 400;
-  focusNowFrom(s, false, false, scenes::NOW, AL_PRIVACY_META, w, nullptr);
+  focusNowFrom(s, false, scenes::NOW, AL_PRIVACY_META, w, nullptr);
   EXPECT_STREQ(w.ask, "");
   EXPECT_EQ(w.rpCount, 0);
   EXPECT_STREQ(w.summary, "");
@@ -814,7 +815,7 @@ TEST(FocusUserTest, AnExpiredRequestSaysAnswerOnPcAndStrikesTheHourglass) {
 TEST(FocusUserTest, AFailedTurnShowsItsErrorUntilTheNextTurn) {
   auto sc = scenes::makeFocusScene("focus-now-failed");
   ASSERT_TRUE(sc);
-  EXPECT_EQ(sc->view.look, Look::Failed);  // idle after a failure still reads failed
+  EXPECT_EQ(sc->view.state, State::Error);  // idle after a failure still reads failed
   EXPECT_TRUE(sc->view.failedTurn);
   FocusLayout l;
   layoutFocus(scenes::X4PRO_AREA, sc->view, l);
@@ -881,7 +882,7 @@ TEST(FocusUserTest, ATappedCallShowsInTheFootLine) {
   // The picked call: its 4 px underline in the map.
   const Box g = trailGlyphBox(trailCell(l, sc->view.trailSel), false);
   bool under = false;
-  for (const RecordCanvas::Op& op : c.ops()) under = under || same(op.box, v2::underline(g, v2::GLYPH_S));
+  for (const RecordCanvas::Op& op : c.ops()) under = under || same(op.box, agentui::underline(g, agentui::GLYPH_S));
   EXPECT_TRUE(under);
   FocusView v = sc->view;
   v.trailSel = -1;

@@ -9,11 +9,31 @@
 #include "Box.h"
 #include "Canvas.h"
 #include "Kinds.h"
-#include "Kit.h"
 #include "Parts.h"
 #include "Review.h"
 #include "Text.h"
 #include "Tokens.h"
+
+namespace agentui {
+
+// ---- Figures of a session, as Details shows them.
+constexpr uint8_t NO_EXIT = 0xFF;   // exitCode: none
+constexpr uint8_t CTX_NONE = 0xFF;  // ctx: unknown
+
+// The turn's figures (session keys 30-34): files, +added -removed, tests, duration.
+struct TurnChips {
+  uint8_t has = 0;  // agentlink::TURN_* bits
+  bool tp = false;
+  uint16_t fc = 0;
+  uint32_t la = 0;
+  uint32_t lr = 0;
+  uint32_t dur = 0;
+};
+TurnChips turnChipsOf(const agentlink::TurnFigures& t);
+// A job's exit status clamped to 0..254, NO_EXIT for none.
+uint8_t exitCodeOf(const agentlink::Session& s);
+
+}  // namespace agentui
 
 // Focus (PLAN 7.5 to 7.8, REFINE.md 6.5): one agent as pages you turn. The shell is the head (back,
 // the agent's name, the countdown while a request waits, a page dot for each page, the battery) and
@@ -127,7 +147,7 @@ struct FocusView {
   bool lost = false;        // the link is down: the content stays, nothing acts
   bool job = false;         // a shell job, not an agent
   uint8_t agent = AL_AGENT_OTHER;
-  Look look = Look::Idle;  // the agent's state: the Now page
+  State state = State::Idle;  // the agent's state: the Now page
   int8_t battery = -1;
   bool handed = false;           // Open on PC went through: the leaf shows the PC and `pcWord` a moment
   const char* pcWord = nullptr;  // "Answer on PC", from tr()
@@ -229,8 +249,8 @@ void focusRequestFrom(const agentlink::Attention& a, const agentlink::Session* s
                       uint8_t privacy, uint32_t nowMs, uint32_t nowUnix, FocusView& out, bool reviewGone = false);
 // The Now and Trail leaves and the state for session `s`. `graph` (may be null) is the link's one
 // graph: used when it is this session's (Details' map).
-void focusNowFrom(const agentlink::Session& s, bool waiting, bool asks, uint32_t nowUnix, uint8_t privacy,
-                  FocusView& out, const agentlink::Graph* graph = nullptr);
+void focusNowFrom(const agentlink::Session& s, bool waiting, uint32_t nowUnix, uint8_t privacy, FocusView& out,
+                  const agentlink::Graph* graph = nullptr);
 
 // ---- The Now leaf's acts and what each sends.
 
@@ -283,7 +303,7 @@ constexpr int FOCUS_QUESTION_LINES = 5;  // Read lines a question takes at most
 constexpr int FOCUS_RULE_LINES = 2;      // Fine lines a standing rule takes at most in the sheet
 constexpr int FOCUS_SHEET_ORDER = 7;     // the sheet's rows in their order (focusSheetAct)
 constexpr int FOCUS_STATE_LINES = 2;     // Label lines in the Now page's state block
-constexpr int FOCUS_AGE_W = v2::TAG_W;   // the state block's age tag: a 24 px glyph and "14m"
+constexpr int FOCUS_AGE_W = TAG_W;       // the state block's age tag: a 24 px glyph and "14m"
 constexpr int FOCUS_TAG_LINES = 4;       // Details: model and mode, branch and pull request, context, the turn
 constexpr int FOCUS_CELL_W = 48;         // Details: a call in the map
 constexpr int FOCUS_CELL_H = 64;         // its row: the agent's line, and a sub-agent's call under it
@@ -310,7 +330,7 @@ struct FocusLayout {
   Box note;   // the agent's note, Fine at the glyph indent; empty when there is none
   Box block;  // the content block: the text, a question and its option rows
   Box notice;
-  v2::BarLayout bar;  // the left cell, More, the right cell
+  BarLayout bar;  // the left cell, More, the right cell
   // In them (the kind's glyph and the title take the rest of the title row: focusTitle).
   Box pill;      // the waiting requests' "1/3" (a tap: the next); empty with one
   Box qpill;     // Form: the question's tag, a tap shows the next
@@ -321,9 +341,9 @@ struct FocusLayout {
   int boxLines = 0;
   // The sheet, laid out for the rows the request has whether it is open or not (fitFocusRule measures
   // its Always row); its acts take its rows only while it is open.
-  v2::SheetLayout sheet;
-  int8_t sheetAct[v2::SHEET_ROWS] = {-1, -1, -1, -1, -1};
-  int8_t barAct[v2::BAR_SLOTS] = {-1, -1, -1};
+  SheetLayout sheet;
+  int8_t sheetAct[SHEET_ROWS] = {-1, -1, -1, -1, -1};
+  int8_t barAct[BAR_SLOTS] = {-1, -1, -1};
 
   // The Now page (REFINE.md 6.6): the head, the state block, the content block (`block`), the notice
   // line and the bar, the same boxes in every state. In the block, from the top: a job's row; the

@@ -12,7 +12,6 @@ namespace agentui {
 namespace {
 
 namespace ag = agentglyph;
-using v2::Glyph;
 
 void copy(char* dst, const size_t cap, const char* src) {
   if (!src) {
@@ -75,7 +74,6 @@ void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, Gauges
 }
 
 void layoutGauges(const Box& area, const GaugesView& view, GaugesLayout& out) {
-  using namespace v2;
   out = GaugesLayout{};
   const Box col = column(area);
   const int top = area.y;
@@ -95,50 +93,49 @@ void layoutGauges(const Box& area, const GaugesView& view, GaugesLayout& out) {
   out.agentCount = static_cast<uint8_t>(n);
 }
 
-void layoutGaugesAgent(const Box& row, Box& name, v2::GaugeLayout& gauge) {
-  using namespace v2;
+void layoutGaugesAgent(const Box& row, Box& name, GaugeLayout& gauge) {
   name = Box{row.x, row.y, GAUGES_NAME_W, row.h};
   layoutGauge(Box{row.x + INDENT_COVER, row.y + (row.h - GAUGE_H) / 2, row.w - INDENT_COVER, GAUGE_H}, gauge);
 }
 
 void drawGauges(Canvas& c, const GaugesLayout& l, const GaugesView& v) {
-  v2::HeadView head;
+  HeadView head;
   head.back = &ag::back24;
   head.glyph = &ag::gauges24;
   head.battery = v.battery;
-  v2::drawHead(c, l.head, head);
-  if (v.link == DeckLink::Lost) v2::drawLostBand(c, l.band);
+  drawHead(c, l.head, head);
+  if (v.link == DeckLink::Lost) drawLostBand(c, l.band);
   for (int w = 0; w < 2; ++w) {
     const GaugeWindow& win = v.windows[w];
-    v2::textLeft(c, Font::Label, l.labels[w], v.windowLabel[w]);
-    v2::GaugeView gv;
+    textLeft(c, Font::Label, l.labels[w], v.windowLabel[w]);
+    GaugeView gv;
     if (shown(win.row)) {
       gv.fill = win.row.fill;
       gv.pace = win.row.pace;
       if (win.row.state == DockState::RunsOut) gv.tail = 1000;
       gv.figure = win.figure;
     }
-    v2::drawGauge(c, l.gauges[w], gv);
+    drawGauge(c, l.gauges[w], gv);
     if (shown(win.row) && win.tag[0]) {
       const Glyph& g = win.row.state == DockState::RunsOut ? ag::warn24 : ag::clock24;
       const Box& t = l.tags[w];
       c.glyph(g, t.x, t.y + (t.h - g.size) / 2);
-      v2::textLeft(c, Font::Fine, Box{t.x + g.size + v2::GAP, t.y, t.w - g.size - v2::GAP, t.h}, win.tag);
+      textLeft(c, Font::Fine, Box{t.x + g.size + GAP, t.y, t.w - g.size - GAP, t.h}, win.tag);
     }
   }
-  v2::drawRule(c, l.rule);
+  drawRule(c, l.rule);
   for (int i = 0; i < l.agentCount; ++i) {
     const GaugeAgent& a = v.agents[i];
     Box name;
-    v2::GaugeLayout g;
+    GaugeLayout g;
     layoutGaugesAgent(l.agents[i], name, g);
-    v2::textLeft(c, Font::LabelBold, name, a.name);
+    textLeft(c, Font::LabelBold, name, a.name);
     char fig[6] = "";
     if (a.ctx > 0) snprintf(fig, sizeof(fig), "%u%%", static_cast<unsigned>(a.ctx));
-    v2::GaugeView gv;
+    GaugeView gv;
     gv.fill = static_cast<int16_t>(a.ctx * 10);
     gv.figure = fig;
-    v2::drawGauge(c, g, gv);
+    drawGauge(c, g, gv);
   }
 }
 

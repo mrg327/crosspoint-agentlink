@@ -26,14 +26,12 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 SRC = os.path.join(ROOT, "lib", "EpdFont", "builtinFonts", "source")
 FONTS = {
     # role: (file, points, ascent)
-    "Title": ("NotoSans/NotoSans-Bold.ttf", 16, 36),
-    "Body": ("NotoSans/NotoSans-Regular.ttf", 14, 32),
-    "BodyBold": ("NotoSans/NotoSans-Bold.ttf", 14, 32),
+    "Read": ("NotoSans/NotoSans-Regular.ttf", 14, 32),
+    "ReadBold": ("NotoSans/NotoSans-Bold.ttf", 14, 32),
     "Label": ("Ubuntu/UbuntuSans-SemiBold.ttf", 12, 24),
     "LabelBold": ("Ubuntu/UbuntuSans-ExtraBold.ttf", 12, 24),
-    "Code": ("Ubuntu/UbuntuSans-SemiBold.ttf", 10, 20),
-    "CodeBold": ("Ubuntu/UbuntuSans-ExtraBold.ttf", 10, 20),
-    "Tiny": ("Ubuntu/UbuntuSans-SemiBold.ttf", 8, 16),
+    "Fine": ("Ubuntu/UbuntuSans-SemiBold.ttf", 10, 20),
+    "FineBold": ("Ubuntu/UbuntuSans-ExtraBold.ttf", 10, 20),
 }
 _cache = {}
 

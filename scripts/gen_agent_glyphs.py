@@ -125,8 +125,8 @@ def arc(cx, cy, r, w, a0, a1):
     return f
 
 
-# Passkey digits: strokes in a 12 x 18 box, so six fit across a portrait screen at 80 px.
-DIGIT_W = 2.6
+# Passkey digits: strokes in a 12 x 18 box, 2 units wide (4 px, the house line at 48 px).
+DIGIT_W = 2.0
 DIGITS = [
     ellipse_ring(12, 12, 5.4, 8.6, DIGIT_W),
     union(poly([(8.6, 6.4), (12.6, 3.4), (12.6, 21)], DIGIT_W), seg(8.4, 21, 16.6, 21, DIGIT_W)),
@@ -223,14 +223,6 @@ LUCIDE_NAMES = {
     "book": "book-open",
     "backspace": "delete",
     "commit": "git-commit-horizontal",
-}
-# First-pass names the table does not list, until their screens are rebuilt (REFINE.md 4.4).
-LEFTOVERS = {
-    "yes": "check",
-    "no": "x",
-    "explain": "circle-question-mark",
-    "monitor_off_thin": "monitor-off",
-    "pin_on": "pin",
 }
 
 _svg = {}
@@ -431,108 +423,34 @@ def face_rows(mood):
 
 
 # ------------------------------------------------------------------------------ the sizes
-# (name, size in px). First every size the first-pass screens draw, so no layout moves.
-GLYPHS = [
-    ("wait", 52),  # tiles
-    ("error", 52),
-    ("work", 52),
-    ("done", 52),
-    ("idle", 52),
-    ("work", 44),  # session screen state
-    ("done", 44),
-    ("error", 44),
-    ("idle", 44),
-    ("wait", 44),
-    ("edit", 36),  # session steps beside the last message (72 px tiles)
-    ("run", 36),
-    ("read", 36),
-    ("search", 36),
-    ("web", 36),
-    ("other", 36),
-    ("check", 36),  # answers
-    ("cross", 36),
-    ("monitor", 28),
-    ("monitor_off", 28),
-    ("monitor_ok", 120),
-    ("monitor_off_thin", 120),
-    ("back", 28),
-    ("next", 24),
-    ("spark", 28),
-    ("bt", 28),  # pairing
-    ("bt", 96),
-    ("bubble", 28),  # the message reader's header
-    ("keyboard", 28),  # the keyboard's header
-    ("backspace", 30),  # keys
-    ("send", 34),
-    ("update", 28),  # the Updating screen's header
-    ("update", 96),
-    ("hourglass", 36),  # an update that timed out
-    ("yes", 48),  # quick-reply tiles
-    ("no", 48),
-    ("continue", 48),
-    ("stop", 48),
-    ("tests", 48),
-    ("commit", 48),
-    ("explain", 48),
-    ("undo", 48),
-    ("bolt", 30),  # the key that shows the tiles
-    ("keyboard", 30),  # and the one that shows the keys again
-] + [(f"digit{d}_", 80) for d in range(10)]
-
-# Folio's first-pass sizes (PLAN.md 6.4). The Legend shows every glyph at 36 px.
-FIRST_STATES = ["wait", "question", "work", "done", "error", "idle"]
+# (name, size in px). The second pass's sizes (REFINE.md 4.4): every name at 24 px; the glyphs of
+# rows, cells and the dock at 32; the focal ones at 48; the states also at 16 (the pips).
 KINDS = ["other", "read", "edit", "run", "search", "web", "agent", "question", "plan", "git", "tests", "mcp"]
-QUIET = ["monitor", "eye", "keyboard", "stop", "bell", "bell_on", "snooze", "rerun", "queue", "send"]
-RAIL = ["back", "plug", "bt", "monitor_off", "pin", "pin_on", "legend", "spark", "bot", "run", "trail"]
-SMALL = ["git", "pr", "files", "clock", "hourglass", "rerun", "warn", "folder", "spark", "bot", "bubble", "diff"]
-SMALL += ["eye", "tests", "plan", "accept", "bolt"]
-FOLIO = (
-    [(n, px) for n in FIRST_STATES for px in (52, 44, 36, 28)]
-    + [(n, px) for n in KINDS for px in (36, 28, 20)]
-    + [("check", 44), ("check", 20), ("cross", 44), ("cross", 20), ("always", 36)]
-    + [(n, 36) for n in QUIET]
-    + [(n, 28) for n in RAIL]
-    + [(n, 20) for n in SMALL]
-    + [("next", 28), ("diff", 28)]  # next: the banner; diff: Review's rail
-    + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
-    + [("hold", 20), ("hold_long", 20), ("hold", 36), ("hold_long", 36)]  # the hold mark (audit P1-8)
-    + [("monitor", 20), ("plug", 20)]  # a refusal "on the PC", a locked rule; the dock without usage
-    + [(n, 36) for n in ("library", "gear", "transfer", "puzzle")]  # Home's dock (HOME.md)
-    + [("bt_off", 28), ("read", 96)]  # Bluetooth off; no book yet
-    + [("spark", 32)]  # the classic Home's Agents line, at its menu's icon size
-)
-
-# The second pass's sizes (REFINE.md 4.4): every name at 24 px; the glyphs of rows, cells and the
-# dock at 32; the focal ones at 48; the states also at 16 (the pips) and at every state size.
 ROWS = KINDS + ["more", "check", "cross", "always", "monitor", "monitor_ok", "monitor_off", "eye", "keyboard"]
 ROWS += ["stop", "bell", "bell_on", "snooze", "rerun", "queue", "send", "back", "next", "accept", "pin", "plug"]
 ROWS += ["bt", "bt_off", "trail", "diff", "undo", "continue", "library", "folder", "files", "gear", "puzzle"]
-ROWS += ["transfer", "home", "gauges", "legend", "book", "update", "bubble", "glow", "pr", "commit"]
+ROWS += ["transfer", "home", "gauges", "legend", "book", "update", "bubble", "glow", "pr", "commit", "hourglass"]
+ROWS += ["spark"]  # also the classic Home's Agents line, at its menu's icon size
 FOCAL = STATES + ["check", "cross", "bt", "bt_off", "monitor_ok", "monitor_off", "update"]
-SECOND = (
+GLYPHS = (
     [(n, 24) for n in STATES + list(LUCIDE_NAMES)]
     + [(n, 32) for n in STATES + ROWS]
     + [(n, 48) for n in FOCAL]
-    + [(n, px) for n in STATES for px in (16, 28, 36, 44, 52)]
+    + [(n, 16) for n in STATES]  # the pips
     + [("hold", 24), ("hold_long", 24)]  # beside a 24 px notice and in a cell
     + [("pet", 24), ("dial", 24)]  # the Legend's rows and its Fun setting: Blot whole and the Colophon's dial
+    + [(f"digit{d}_", 48) for d in range(10)]  # the passkey
 )
 # The pet's parts: three bodies, six faces.
-PETS = [(f"pet_body{s}_", PET) for s in PET_BODY] + [(f"pet_{m}", FACE) for m in PET_FACE]
-
-# Sizes no screen draws (the wrap-up of PLAN 12 S8): left out of the header.
-DROPPED = [("bubble", 20), ("pin_on", 36)]
-for g in FOLIO + SECOND + PETS:
-    if g not in GLYPHS and g not in DROPPED:
-        GLYPHS.append(g)
+GLYPHS += [(f"pet_body{s}_", PET) for s in PET_BODY] + [(f"pet_{m}", FACE) for m in PET_FACE]
 
 
 def rows_of(name, px):
     """The mask of a (name, size) as rows of booleans."""
     if name in STATES:
         return state_rows(name, px)
-    if name in LUCIDE_NAMES or name in LEFTOVERS:
-        return svgline.stroke_rows(lucide(LUCIDE_NAMES.get(name) or LEFTOVERS[name]), px, line_px(px))
+    if name in LUCIDE_NAMES:
+        return svgline.stroke_rows(lucide(LUCIDE_NAMES[name]), px, line_px(px))
     if name in DRAWN:
         return raster(DRAWN[name](px), px)
     if name.startswith("pet_body"):

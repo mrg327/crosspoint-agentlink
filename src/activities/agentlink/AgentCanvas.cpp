@@ -19,26 +19,21 @@ struct Face {
   EpdFontFamily::Style style;
 };
 
-// PLAN 6.2: Title Noto Sans 16 bold; Body Noto Sans 14; Label Ubuntu Sans 12; Code Ubuntu Sans 10;
-// Tiny the small UI font.
+// REFINE.md 3.2: Read Noto Sans 14; Label Ubuntu Sans 12; Fine Ubuntu Sans 10; each regular and bold.
 Face face(const Font font) {
   switch (font) {
-    case Font::Title:
-      return {NOTOSANS_16_FONT_ID, EpdFontFamily::BOLD};
-    case Font::Body:
+    case Font::Read:
       return {NOTOSANS_14_FONT_ID, EpdFontFamily::REGULAR};
-    case Font::BodyBold:
+    case Font::ReadBold:
       return {NOTOSANS_14_FONT_ID, EpdFontFamily::BOLD};
     case Font::Label:
       return {UI_12_FONT_ID, EpdFontFamily::REGULAR};
     case Font::LabelBold:
       return {UI_12_FONT_ID, EpdFontFamily::BOLD};
-    case Font::Code:
+    case Font::Fine:
       return {UI_10_FONT_ID, EpdFontFamily::REGULAR};
-    case Font::CodeBold:
-      return {UI_10_FONT_ID, EpdFontFamily::BOLD};
     default:
-      return {SMALL_FONT_ID, EpdFontFamily::REGULAR};
+      return {UI_10_FONT_ID, EpdFontFamily::BOLD};
   }
 }
 

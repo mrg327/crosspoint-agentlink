@@ -207,12 +207,12 @@ void AgentDetailActivity::rebuild() {
     }
   }
   if (s) {
-    agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, link->unixNow(), link->privacy(), v, graph);
+    agentui::focusNowFrom(*s, a != nullptr, link->unixNow(), link->privacy(), v, graph);
   } else {
     // A request whose session the reader does not hold: its title names the screen.
     const char* name = a && a->title[0] ? a->title : tr(STR_AGENTS);
     agentlink::copyText(v.name, sizeof(v.name), name, strlen(name));
-    v.look = a ? agentui::Look::NeedsYou : agentui::Look::Idle;
+    v.state = a ? agentui::State::Wait : agentui::State::Idle;
     v.age[0] = '\0';
     v.summary[0] = '\0';
     v.preview[0] = '\0';

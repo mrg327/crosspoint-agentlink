@@ -97,8 +97,8 @@ TEST(WrapText, ProseKeepsBlankLinesAndBreaksAtWords) {
   RecordCanvas c;
   const char* text = "The quick brown fox jumps over the lazy dog\n\nSecond paragraph.\n";
   LineSpan spans[16];
-  const int width = c.textWidth(Font::Body, "The quick brown fox", 19);
-  const WrapResult r = wrapText(c, Font::Body, text, strlen(text), width, Wrap::Prose, spans, 16);
+  const int width = c.textWidth(Font::Read, "The quick brown fox", 19);
+  const WrapResult r = wrapText(c, Font::Read, text, strlen(text), width, Wrap::Prose, spans, 16);
   ASSERT_FALSE(r.truncated);
   ASSERT_EQ(r.count, 5u);
   EXPECT_EQ(span(text, spans[0]), "The quick brown fox");
@@ -109,7 +109,7 @@ TEST(WrapText, ProseKeepsBlankLinesAndBreaksAtWords) {
   EXPECT_EQ(spans[3].kind, LINE_FIRST);
   EXPECT_EQ(span(text, spans[4]), "Second paragraph.");
   for (size_t i = 0; i < r.count; ++i) {
-    EXPECT_LE(c.textWidth(Font::Body, text + spans[i].off, spans[i].len), width);
+    EXPECT_LE(c.textWidth(Font::Read, text + spans[i].off, spans[i].len), width);
     EXPECT_EQ(spans[i].indent, 0);
   }
 }
@@ -118,12 +118,12 @@ TEST(WrapText, BreaksAWordWiderThanTheLine) {
   RecordCanvas c;
   const char* text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   LineSpan spans[16];
-  const int width = c.textWidth(Font::Body, "aaaaaaa", 7);
-  const WrapResult r = wrapText(c, Font::Body, text, strlen(text), width, Wrap::Prose, spans, 16);
+  const int width = c.textWidth(Font::Read, "aaaaaaa", 7);
+  const WrapResult r = wrapText(c, Font::Read, text, strlen(text), width, Wrap::Prose, spans, 16);
   ASSERT_EQ(r.count, 5u);
   size_t total = 0;
   for (size_t i = 0; i < r.count; ++i) {
-    EXPECT_LE(c.textWidth(Font::Body, text + spans[i].off, spans[i].len), width);
+    EXPECT_LE(c.textWidth(Font::Read, text + spans[i].off, spans[i].len), width);
     total += spans[i].len;
   }
   EXPECT_EQ(total, strlen(text));
@@ -134,15 +134,15 @@ TEST(WrapText, CodeHangsContinuationsAndKeepsEveryByte) {
   const char* text = "    cargo test --workspace --all-features -- --nocapture --test-threads=1\nok";
   LineSpan spans[16];
   const int width = 240;
-  const WrapResult r = wrapText(c, Font::Code, text, strlen(text), width, Wrap::Code, spans, 16, 16);
+  const WrapResult r = wrapText(c, Font::Fine, text, strlen(text), width, Wrap::Code, spans, 16, 16);
   ASSERT_GE(r.count, 3u);
-  const int lead = c.textWidth(Font::Code, "    ", 4);
+  const int lead = c.textWidth(Font::Fine, "    ", 4);
   size_t bytes = 0;
   for (size_t i = 0; i + 1 < r.count; ++i) {
     bytes += spans[i].len;
     EXPECT_EQ(spans[i].kind, i == 0 ? LINE_FIRST : LINE_CONT);
     EXPECT_EQ(spans[i].indent, i == 0 ? 0 : lead + 16);
-    EXPECT_LE(spans[i].indent + c.textWidth(Font::Code, text + spans[i].off, spans[i].len), width);
+    EXPECT_LE(spans[i].indent + c.textWidth(Font::Fine, text + spans[i].off, spans[i].len), width);
   }
   EXPECT_EQ(bytes, strlen(text) - 3);  // all of the first line, without "\nok"
   EXPECT_EQ(span(text, spans[r.count - 1]), "ok");
@@ -153,12 +153,12 @@ TEST(WrapText, StopsAtTheSpanCap) {
   RecordCanvas c;
   const char* text = "one\ntwo\nthree\nfour\nfive";
   LineSpan spans[3];
-  const WrapResult r = wrapText(c, Font::Body, text, strlen(text), 400, Wrap::Prose, spans, 3);
+  const WrapResult r = wrapText(c, Font::Read, text, strlen(text), 400, Wrap::Prose, spans, 3);
   EXPECT_EQ(r.count, 3u);
   EXPECT_TRUE(r.truncated);
   EXPECT_EQ(span(text, spans[2]), "three");
   LineSpan exact[5];
-  const WrapResult full = wrapText(c, Font::Body, text, strlen(text), 400, Wrap::Prose, exact, 5);
+  const WrapResult full = wrapText(c, Font::Read, text, strlen(text), 400, Wrap::Prose, exact, 5);
   EXPECT_EQ(full.count, 5u);
   EXPECT_FALSE(full.truncated);
 }
@@ -167,7 +167,7 @@ TEST(WrapText, NeverSplitsACharacter) {
   RecordCanvas c;
   const char* text = "日本語のテキストですとても長い行が続きます";
   LineSpan spans[32];
-  const WrapResult r = wrapText(c, Font::Body, text, strlen(text), 60, Wrap::Prose, spans, 32);
+  const WrapResult r = wrapText(c, Font::Read, text, strlen(text), 60, Wrap::Prose, spans, 32);
   for (size_t i = 0; i < r.count; ++i) {
     EXPECT_TRUE(validUtf8(span(text, spans[i])));
   }

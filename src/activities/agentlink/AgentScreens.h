@@ -72,7 +72,7 @@ struct Box {
   bool contains(const int px, const int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-constexpr int HEADER_H = 64;
+constexpr int HEADER_H = 56;  // Kit II's head (agentui::HEAD_H)
 
 // The screen area clear of the bezel.
 Box screenArea(const GfxRenderer& renderer);
@@ -80,8 +80,8 @@ Box screenArea(const GfxRenderer& renderer);
 // A one-colour glyph mask, ink in black (or white on a black ground).
 void drawGlyph(const GfxRenderer& renderer, const agentglyph::Glyph& g, int x, int y, bool black = true);
 
-// The Agents header: a back chevron, the title, and an optional glyph on the right. Returns the
-// back chevron's touch box.
+// The older screens' head, Kit II's head part: back, an optional 24 px glyph, the title in Label and
+// the battery. Returns the back mark's touch box.
 Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph::Glyph* right);
 
 // Back: the Back key, a tap on the header's chevron, or the left-edge swipe.

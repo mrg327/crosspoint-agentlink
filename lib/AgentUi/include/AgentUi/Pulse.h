@@ -7,7 +7,6 @@
 
 #include "Box.h"
 #include "Canvas.h"
-#include "Kit.h"
 #include "Parts.h"
 
 // Pulse (PLAN 7.1, REFINE.md 6.9): what a book page shows about the agents. A running head over the
@@ -21,15 +20,17 @@ namespace agentui {
 // The daemon's terminal window: a request answered at the PC inside it never shows.
 constexpr uint32_t PULSE_DELAY_MS = 2000;
 // The running head, from the area's top across the column.
-constexpr int PULSE_HEAD_H = v2::HEAD_SLIM_H;
+constexpr int PULSE_HEAD_H = HEAD_SLIM_H;
 // The band the book keeps clear above its first line for the head (user test: the marks covered it),
 // while the marks are on. The head fills it.
 constexpr int PULSE_BAND_H = PULSE_HEAD_H;
 // The strip a head-only paint shows: the full width, from the top of the screen to this far below
 // the area's top (the band and two grid units under it).
-constexpr int PULSE_STRIP_H = PULSE_BAND_H + 2 * v2::UNIT;
+constexpr int PULSE_STRIP_H = PULSE_BAND_H + 2 * UNIT;
 // Pips in the head: four, then "+n".
-constexpr int PULSE_PIPS = v2::SLIM_PIPS;
+constexpr int PULSE_PIPS = SLIM_PIPS;
+// What a pip says of an agent: needs you, working, finished, failed. Drawn as its state glyph.
+enum class Pip : uint8_t { NeedsYou, Working, Finished, Failed };
 // A swipe that sends a done or failed head away may start this far below it (a finger aimed at a
 // strip against the panel's edge lands a little low). Taps keep to the head: the page's own start
 // under it.
@@ -129,7 +130,7 @@ class PulseGate {
 
 // The running head in the area: Kit II's slim head across the column, with its glyph and its pips.
 // The same boxes whatever it shows.
-void layoutPulse(const Box& area, v2::HeadLayout& out);
+void layoutPulse(const Box& area, HeadLayout& out);
 
 // A touch on a book page, as the head takes it. Taps hit the head only: from the panel's top edge to
 // the head's bottom, across the width; the page's own taps start under it. A swipe that sends a head

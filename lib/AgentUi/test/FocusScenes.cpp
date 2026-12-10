@@ -64,7 +64,7 @@ void build(FocusScene& sc, const uint32_t sid, const uint8_t privacy = AL_PRIVAC
       if (m.attention(i).rid == a->rid) v.waitIndex = static_cast<uint8_t>(i + 1);
     }
   }
-  if (s) agentui::focusNowFrom(*s, a != nullptr, a && a->questionCount > 0, NOW, privacy, v, &sc.graph);
+  if (s) agentui::focusNowFrom(*s, a != nullptr, NOW, privacy, v, &sc.graph);
   if (a) {
     agentui::focusRequestFrom(*a, s, sc.detail.get(), privacy, NOW_MS + 2000, NOW, v);
     v.leaf = FocusLeaf::Request;

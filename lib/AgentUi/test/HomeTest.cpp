@@ -89,7 +89,7 @@ int count(const RecordCanvas& c, const ag::Glyph& g) {
 int large(const RecordCanvas& c) {
   int n = 0;
   for (const RecordCanvas::Op& op : c.ops()) {
-    n += op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == v2::GLYPH_L && op.ink ? 1 : 0;
+    n += op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == agentui::GLYPH_L && op.ink ? 1 : 0;
   }
   return n;
 }
@@ -130,22 +130,22 @@ TEST(Home, ZonesAreThoseOfTheBrief) {
   EXPECT_EQ(l.dock.dock.y - top, 716);
   EXPECT_EQ(l.dock.dock.bottom(), area.bottom());
   // The pet at 16, 72; the name at indent 112, y 72; the title from y 112; the pips at y 192.
-  const Box col = v2::column(area);
+  const Box col = agentui::column(area);
   EXPECT_EQ(l.pet.x - area.x, 16);
   EXPECT_EQ(l.pet.y - top, 72);
-  EXPECT_EQ(l.pet.w, v2::PET);
-  EXPECT_EQ(l.name.x - col.x, v2::INDENT_PET);
+  EXPECT_EQ(l.pet.w, agentui::PET);
+  EXPECT_EQ(l.name.x - col.x, agentui::INDENT_PET);
   EXPECT_EQ(l.name.y - top, 72);
   EXPECT_EQ(l.title[0].y - top, 112);
   EXPECT_EQ(l.title[1].y - top, 144);
   EXPECT_EQ(l.pips.y - top, 192);
-  EXPECT_EQ(l.pips.x - col.x, v2::INDENT_PET);
+  EXPECT_EQ(l.pips.x - col.x, agentui::INDENT_PET);
   // The cover 150 x 226 at the column's edge; the text at indent 160; the gauge on the last line.
   EXPECT_EQ(l.cover.x, col.x);
   EXPECT_EQ(l.cover.w, 150);
   EXPECT_EQ(l.cover.h, 226);
-  EXPECT_EQ(l.bookTitle.x - col.x, v2::INDENT_COVER);
-  EXPECT_EQ(l.author.x - col.x, v2::INDENT_COVER);
+  EXPECT_EQ(l.bookTitle.x - col.x, agentui::INDENT_COVER);
+  EXPECT_EQ(l.author.x - col.x, agentui::INDENT_COVER);
   EXPECT_EQ(l.gauge.bottom(), l.book.bottom());
   // Every zone in the column; zones do not overlap.
   const std::vector<Box> zones{l.head.head, l.band, l.agents, l.rules[0], l.book, l.rules[1], l.recent, l.dock.dock};
@@ -202,7 +202,7 @@ TEST(Home, BoxesInsideAndTappableBoxesLargeAndApart) {
         EXPECT_EQ(b.view.pipCount, std::max(0, sessions - 1)) << what;
         const std::vector<Box> taps = tappable(l);
         for (size_t i = 0; i < taps.size(); ++i) {
-          EXPECT_GE(std::min(taps[i].w, taps[i].h), v2::TOUCH_MIN) << what << " box " << i;
+          EXPECT_GE(std::min(taps[i].w, taps[i].h), agentui::TOUCH_MIN) << what << " box " << i;
           EXPECT_TRUE(area.encloses(taps[i])) << what;
           for (size_t j = 0; j < i; ++j) EXPECT_FALSE(taps[i].overlaps(taps[j])) << what << " " << i << "/" << j;
         }
@@ -511,7 +511,7 @@ TEST(Home, TheKeysChoiceIsTheUnderline) {
   EXPECT_EQ(v.dockSel, 1);
   int underlines = 0, frames = 0;
   for (const RecordCanvas::Op& op : c.ops()) {
-    if (op.kind == RecordCanvas::Kind::Fill && op.box.w == v2::GLYPH_M && op.box.h == v2::W_HEAVY) {
+    if (op.kind == RecordCanvas::Kind::Fill && op.box.w == agentui::GLYPH_M && op.box.h == agentui::W_HEAVY) {
       EXPECT_TRUE(l.dock.cells[1].encloses(op.box));
       ++underlines;
     }
@@ -668,12 +668,12 @@ TEST(Home, NoBookAndNoCover) {
   int lines = 0;
   for (const RecordCanvas::Op& op : b.canvas.ops()) {
     if (op.kind == RecordCanvas::Kind::Glyph && op.glyph == &ag::book32) {
-      EXPECT_EQ(op.box.x, b.layout.book.x + (v2::GLYPH_COL - v2::GLYPH_M) / 2);
+      EXPECT_EQ(op.box.x, b.layout.book.x + (agentui::GLYPH_COL - agentui::GLYPH_M) / 2);
     }
     if (op.kind == RecordCanvas::Kind::Text && b.layout.book.encloses(op.box)) {
       EXPECT_EQ(op.text, "No open book");
       EXPECT_EQ(op.font, Font::Label);
-      EXPECT_EQ(op.box.x, b.layout.book.x + v2::INDENT_GLYPH);
+      EXPECT_EQ(op.box.x, b.layout.book.x + agentui::INDENT_GLYPH);
       ++lines;
     }
   }

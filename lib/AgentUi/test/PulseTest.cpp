@@ -189,7 +189,7 @@ TEST(Pulse, AnotherRequestBehindTheHeadCostsNoRepaint) {
   EXPECT_NE(pipsHash(two), pipsHash(one));
   // The strip a head-only paint shows holds the head and its pips: 48 px where it was 64.
   const Box area{0, 0, 480, 800};
-  v2::HeadLayout l;
+  agentui::HeadLayout l;
   layoutPulse(area, l);
   EXPECT_LE(l.head.bottom(), area.y + PULSE_STRIP_H);
   EXPECT_EQ(PULSE_STRIP_H, 48);
@@ -369,7 +369,7 @@ TEST(Pulse, FinishWantedRules) {
 TEST(Pulse, TheFirstLineNeverLiesUnderTheHead) {
   EXPECT_EQ(PULSE_BAND_H, 32);
   EXPECT_EQ(PULSE_HEAD_H, 32);
-  v2::HeadLayout l;
+  agentui::HeadLayout l;
   layoutPulse(scenes::X4PRO_AREA, l);
   EXPECT_EQ(l.head.h, PULSE_HEAD_H);
   EXPECT_EQ(l.head.y, scenes::X4PRO_AREA.y);
@@ -488,7 +488,7 @@ TEST(Pulse, TouchOnTheHead) {
 // ---- Drawing
 
 TEST(Pulse, ScenesDrawTheHeadOrThePipsAlone) {
-  v2::HeadLayout l;
+  agentui::HeadLayout l;
   layoutPulse(scenes::X4PRO_AREA, l);
   const Box strip{scenes::X4PRO_AREA.x, scenes::X4PRO_AREA.y, scenes::X4PRO_AREA.w, PULSE_STRIP_H};
   for (const std::string& name : scenes::pulseSceneNames()) {
@@ -508,7 +508,7 @@ TEST(Pulse, ScenesDrawTheHeadOrThePipsAlone) {
       rule = rule || (op.kind == RecordCanvas::Kind::Fill && op.ink && op.box.y == l.rule.y && op.box.w == l.rule.w);
       if (op.kind == RecordCanvas::Kind::Glyph) {
         ++glyphs;
-        EXPECT_TRUE(op.glyph->size == v2::GLYPH_S || op.glyph->size == v2::PIP) << op.glyph->size;
+        EXPECT_TRUE(op.glyph->size == agentui::GLYPH_S || op.glyph->size == agentui::PIP) << op.glyph->size;
       }
     }
     if (v.kind == BannerKind::None) {
@@ -526,7 +526,7 @@ TEST(Pulse, ScenesDrawTheHeadOrThePipsAlone) {
       EXPECT_EQ(frames, 0);
       int states = 0;
       for (const auto& op : c.ops())
-        states += op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == v2::GLYPH_S ? 1 : 0;
+        states += op.kind == RecordCanvas::Kind::Glyph && op.glyph->size == agentui::GLYPH_S ? 1 : 0;
       EXPECT_EQ(states, 1);
       EXPECT_EQ(glyphs, 1 + (v.pipCount < PULSE_PIPS ? v.pipCount : PULSE_PIPS));
       for (const std::string& t : c.texts()) {

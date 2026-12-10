@@ -35,7 +35,7 @@ const Named NAMES[] = {
     {"question", {nullptr, &ag::question24, &ag::question32, nullptr}},
     {"plan", {nullptr, &ag::plan24, &ag::plan32, nullptr}},
     {"git", {nullptr, &ag::git24, &ag::git32, nullptr}},
-    {"tests", {nullptr, &ag::tests24, &ag::tests32, &ag::tests48}},
+    {"tests", {nullptr, &ag::tests24, &ag::tests32, nullptr}},
     {"mcp", {nullptr, &ag::mcp24, &ag::mcp32, nullptr}},
     {"other", {nullptr, &ag::other24, &ag::other32, nullptr}},
     {"more", {nullptr, &ag::more24, &ag::more32, nullptr}},
@@ -48,7 +48,7 @@ const Named NAMES[] = {
     {"spark", {nullptr, &ag::spark24, &ag::spark32, nullptr}},
     {"pr", {nullptr, &ag::pr24, &ag::pr32, nullptr}},
     {"clock", {nullptr, &ag::clock24, nullptr, nullptr}},
-    {"hourglass", {nullptr, &ag::hourglass24, nullptr, nullptr}},
+    {"hourglass", {nullptr, &ag::hourglass24, &ag::hourglass32, nullptr}},
     {"folder", {nullptr, &ag::folder24, &ag::folder32, nullptr}},
     {"diff", {nullptr, &ag::diff24, &ag::diff32, nullptr}},
     {"library", {nullptr, &ag::library24, &ag::library32, nullptr}},
@@ -56,14 +56,14 @@ const Named NAMES[] = {
     {"puzzle", {nullptr, &ag::puzzle24, &ag::puzzle32, nullptr}},
     {"gauges", {nullptr, &ag::gauges24, &ag::gauges32, nullptr}},
     {"update", {nullptr, &ag::update24, &ag::update32, &ag::update48}},
-    {"undo", {nullptr, &ag::undo24, &ag::undo32, &ag::undo48}},
-    {"continue", {nullptr, &ag::continue24, &ag::continue32, &ag::continue48}},
+    {"undo", {nullptr, &ag::undo24, &ag::undo32, nullptr}},
+    {"continue", {nullptr, &ag::continue24, &ag::continue32, nullptr}},
     {"monitor", {nullptr, &ag::monitor24, &ag::monitor32, nullptr}},
     {"monitor_off", {nullptr, &ag::monitor_off24, &ag::monitor_off32, &ag::monitor_off48}},
     {"monitor_ok", {nullptr, &ag::monitor_ok24, &ag::monitor_ok32, &ag::monitor_ok48}},
     {"eye", {nullptr, &ag::eye24, &ag::eye32, nullptr}},
     {"keyboard", {nullptr, &ag::keyboard24, &ag::keyboard32, nullptr}},
-    {"stop", {nullptr, &ag::stop24, &ag::stop32, &ag::stop48}},
+    {"stop", {nullptr, &ag::stop24, &ag::stop32, nullptr}},
     {"bell", {nullptr, &ag::bell24, &ag::bell32, nullptr}},
     {"bell_on", {nullptr, &ag::bell_on24, &ag::bell_on32, nullptr}},
     {"snooze", {nullptr, &ag::snooze24, &ag::snooze32, nullptr}},
@@ -85,7 +85,7 @@ const Named NAMES[] = {
     {"home", {nullptr, &ag::home24, &ag::home32, nullptr}},
     {"book", {nullptr, &ag::book24, &ag::book32, nullptr}},
     {"backspace", {nullptr, &ag::backspace24, nullptr, nullptr}},
-    {"commit", {nullptr, &ag::commit24, &ag::commit32, &ag::commit48}},
+    {"commit", {nullptr, &ag::commit24, &ag::commit32, nullptr}},
     {"hold", {nullptr, &ag::hold24, nullptr, nullptr}},
     {"hold_long", {nullptr, &ag::hold_long24, nullptr, nullptr}},
 };
@@ -131,7 +131,7 @@ TEST(Legend, EveryItemOnExactlyOnePage) {
     EXPECT_EQ(static_cast<size_t>(items[i].word), i);  // the activity's phrases are in this order
     if (items[i].drawn == LegendDrawn::Glyph || items[i].drawn == LegendDrawn::Expired) {
       ASSERT_NE(items[i].glyph, nullptr);
-      EXPECT_EQ(items[i].glyph->size, v2::GLYPH_S) << i;
+      EXPECT_EQ(items[i].glyph->size, agentui::GLYPH_S) << i;
     }
   }
 }
@@ -140,7 +140,7 @@ TEST(Legend, EveryItemOnExactlyOnePage) {
 // ends a page.
 TEST(Legend, OneColumnOfTwentyLinesOnTheLabelPitch) {
   const Box area = scenes::X4PRO_AREA;
-  const Box col = v2::column(area);
+  const Box col = agentui::column(area);
   size_t count = 0;
   const LegendItem* items = legendItems(count);
   int captions = 0;
@@ -153,8 +153,8 @@ TEST(Legend, OneColumnOfTwentyLinesOnTheLabelPitch) {
       const LegendLine& line = l.lines[i];
       EXPECT_EQ(line.box.x, col.x);
       EXPECT_EQ(line.box.w, col.w);
-      EXPECT_EQ(line.box.h, v2::PITCH_LABEL);
-      EXPECT_EQ(line.box.y, l.list.y + i * v2::PITCH_LABEL) << "page " << p << " line " << i;
+      EXPECT_EQ(line.box.h, agentui::PITCH_LABEL);
+      EXPECT_EQ(line.box.y, l.list.y + i * agentui::PITCH_LABEL) << "page " << p << " line " << i;
       EXPECT_TRUE(area.encloses(line.box));
       if (line.item < 0) {
         ++captions;
@@ -193,7 +193,7 @@ TEST(Legend, DrawsInsideTheAreaWithEveryPhrase) {
         placed = true;
         const bool caption = l.lines[i].item < 0;
         EXPECT_EQ(op.font, caption ? Font::Fine : Font::Label) << op.text;
-        EXPECT_EQ(op.box.x - l.lines[i].box.x, caption ? 0 : v2::INDENT_GLYPH) << op.text;
+        EXPECT_EQ(op.box.x - l.lines[i].box.x, caption ? 0 : agentui::INDENT_GLYPH) << op.text;
       }
       for (const Box& row : l.settings) placed = placed || (l.hasSettings && row.encloses(op.box));
       EXPECT_TRUE(placed) << op.text;
@@ -228,7 +228,7 @@ TEST(Legend, SettingsOnTheLastPage) {
     for (int i = 0; i < LEGEND_SETTINGS; ++i) {
       const Box& row = l.settings[i];
       EXPECT_TRUE(area.encloses(row));
-      EXPECT_EQ(row.h, v2::ROW1_H);
+      EXPECT_EQ(row.h, agentui::ROW1_H);
       EXPECT_GE(row.h, TOUCH_MIN);
       for (int k = 0; k < l.lineCount; ++k) EXPECT_FALSE(row.overlaps(l.lines[k].box));
       EXPECT_EQ(hitLegendSetting(l, row.x + 10, row.y + row.h / 2), i);
@@ -239,7 +239,7 @@ TEST(Legend, SettingsOnTheLastPage) {
     EXPECT_TRUE(c.inside(area));
     int underlines = 0;
     for (const auto& op : c.ops()) {
-      if (op.kind == RecordCanvas::Kind::Fill && op.box.w == v2::GLYPH_M && op.box.h == v2::W_HEAVY) {
+      if (op.kind == RecordCanvas::Kind::Fill && op.box.w == agentui::GLYPH_M && op.box.h == agentui::W_HEAVY) {
         ++underlines;
         bool inValue = false;
         for (int i = 0; i < LEGEND_SETTINGS; ++i) {

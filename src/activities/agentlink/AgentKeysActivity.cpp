@@ -2,6 +2,7 @@
 #include "AgentKeysActivity.h"
 
 #include <AgentLink/Stroke.h>
+#include <AgentUi/Tokens.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -37,7 +38,7 @@ constexpr int BACK_EDGE_PX = 24;
 // After a tile tap the repaint waits for the daemon's answer (the new line) this long at most.
 constexpr unsigned long REPLY_WAIT_MS = 1500;
 constexpr int TILE_GAP = 8;
-constexpr int TILE_GLYPH = 48;
+constexpr int TILE_GLYPH = 32;
 // The touch rate goes to the log once per boot, from the first swipe at least this long.
 constexpr uint32_t RATE_LOG_MIN_MS = 200;
 bool rateLogged = false;
@@ -52,10 +53,20 @@ struct TileGlyph {
   const agentglyph::Glyph* glyph;
 };
 constexpr TileGlyph TILE_GLYPHS[] = {
-    {"yes", &agentglyph::yes48},         {"no", &agentglyph::no48},       {"continue", &agentglyph::continue48},
-    {"stop", &agentglyph::stop48},       {"tests", &agentglyph::tests48}, {"commit", &agentglyph::commit48},
-    {"explain", &agentglyph::explain48}, {"undo", &agentglyph::undo48},
+    {"yes", &agentglyph::check32},      {"no", &agentglyph::cross32},    {"continue", &agentglyph::continue32},
+    {"stop", &agentglyph::stop32},      {"tests", &agentglyph::tests32}, {"commit", &agentglyph::commit32},
+    {"explain", &agentglyph::bubble32}, {"undo", &agentglyph::undo32},
 };
+// Kit II's line and radius (REFINE.md 3.3, 3.4).
+constexpr int LINE = agentui::W_LINE;
+constexpr int HEAVY = agentui::W_HEAVY;
+constexpr int RADIUS = agentui::RADIUS;
+
+// `g` centred in `box`.
+void centred(const GfxRenderer& renderer, const agentglyph::Glyph& g, const Box& box) {
+  agentscreens::drawGlyph(renderer, g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2);
+}
+
 const agentglyph::Glyph* tileGlyph(const char* id) {
   for (const TileGlyph& t : TILE_GLYPHS) {
     if (strcmp(t.id, id) == 0) return t.glyph;
@@ -105,8 +116,8 @@ void AgentKeysActivity::buildLayout() {
   const Box area = agentscreens::screenArea(renderer);
   const int left = area.x + SIDE;
   const int width = area.w - 2 * SIDE;
-  const int textTop = area.y + agentscreens::HEADER_H + 18;
-  const int fixed = (textTop - area.y) + 12 + STRIP_H + 16 + BOTTOM;
+  const int textTop = area.y + agentscreens::HEADER_H + 16;
+  const int fixed = (textTop - area.y) + 8 + STRIP_H + 16 + BOTTOM;
   int keyH = KEY_H;
   int boxH = std::min(BOX_H, area.h - fixed - (4 * keyH + 3 * ROW_GAP));
   if (boxH < BOX_MIN_H) {  // landscape: shorter keys first, then the box
@@ -114,7 +125,7 @@ void AgentKeysActivity::buildLayout() {
     boxH = std::max(60, area.h - fixed - (4 * keyH + 3 * ROW_GAP));
   }
   textBox = Box{left, textTop, width, boxH};
-  stripBox = Box{left, textTop + boxH + 12, width, STRIP_H};
+  stripBox = Box{left, textTop + boxH + 8, width, STRIP_H};
   // The tiles key needs a daemon that sends tiles (proto 0.28).
   const Link* link = agentlinksvc::link();
   const bool tilesKey = link && link->peerMinor() >= agentlink::KB_REPLIES_MINOR;
@@ -595,10 +606,10 @@ void AgentKeysActivity::loop() {
 
 void AgentKeysActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, repo.c_str(), &agentglyph::keyboard28);
+  backBox = agentscreens::drawHeader(renderer, repo.c_str(), &agentglyph::keyboard24);
 
   // What is typed: the last lines that fit, the word a pick would replace bold and underlined.
-  renderer.drawRoundedRect(textBox.x, textBox.y, textBox.w, textBox.h, 2, 12, true);
+  renderer.drawRoundedRect(textBox.x, textBox.y, textBox.w, textBox.h, LINE, RADIUS, true);
   const int font = agentscreens::BODY_FONT_ID;
   const int lineH = renderer.getLineHeight(font);
   const int innerW = textBox.w - 32;
@@ -619,7 +630,7 @@ void AgentKeysActivity::render(RenderLock&&) {
       const int sw = renderer.getSpaceWidth(font);
       const int bx = std::min(textBox.x + 16 + (line.empty() ? 0 : renderer.getTextWidth(font, line.c_str()) + sw),
                               textBox.x + textBox.w - 16 - 2 * sw);
-      renderer.fillRect(bx, y + renderer.getFontAscenderSize(font) + 4, 2 * sw, 3, true);
+      renderer.fillRect(bx, y + renderer.getFontAscenderSize(font) + 4, 2 * sw, LINE, true);
       continue;
     }
     // The current word (after the last space) while a tap run or its candidates are open.
@@ -637,21 +648,21 @@ void AgentKeysActivity::render(RenderLock&&) {
     if (!head.empty()) renderer.drawText(font, hx, y, head.c_str());
     renderer.drawText(font, wx, y, word.c_str(), true, EpdFontFamily::BOLD);
     const int ww = renderer.getTextWidth(font, word.c_str(), EpdFontFamily::BOLD);
-    renderer.fillRect(wx, y + renderer.getFontAscenderSize(font) + 4, ww, 3, true);
+    renderer.fillRect(wx, y + renderer.getFontAscenderSize(font) + 4, ww, LINE, true);
   }
 
   // The candidates, or why there are none; or, in their place and the letter rows', the tiles.
   const Box& s = stripBox;
-  if (!tilesShown) renderer.drawRoundedRect(s.x, s.y, s.w, s.h, 2, 12, true);
+  if (!tilesShown) renderer.drawRoundedRect(s.x, s.y, s.w, s.h, LINE, RADIUS, true);
   if (tilesShown) {
     drawTiles();
   } else if (err == Err::Unsupported) {
-    agentscreens::drawGlyph(renderer, agentglyph::monitor_off28, s.x + (s.w - 28) / 2, s.y + (s.h - 28) / 2);
+    centred(renderer, agentglyph::monitor_off32, s);
   } else if (needsYou) {
     // A request or question waits for this session: a tap here opens it.
-    agentscreens::drawGlyph(renderer, agentglyph::wait44, s.x + (s.w - 44) / 2, s.y + (s.h - 44) / 2);
+    centred(renderer, agentglyph::wait48, s);
   } else if (err == Err::Denied) {
-    agentscreens::drawGlyph(renderer, agentglyph::cross36, s.x + (s.w - 36) / 2, s.y + (s.h - 36) / 2);
+    centred(renderer, agentglyph::cross32, s);
   } else if (holdHint) {
     const char* hold = tr(STR_AGENTS_HOLD);
     const int w = renderer.getTextWidth(UI_12_FONT_ID, hold, EpdFontFamily::BOLD);
@@ -660,9 +671,9 @@ void AgentKeysActivity::render(RenderLock&&) {
   } else {
     const int cellW = s.w / static_cast<int>(agentlink::KB_MAX_CANDS);
     const int maxW = cellW - 12;
-    // A long candidate steps the font down, as tile names do; one that still does not fit is cut
-    // keeping its end ("in…ational" beside "in…rmation"): candidates share their start.
-    constexpr int CAND_FONTS[] = {UI_12_FONT_ID, UI_10_FONT_ID, SMALL_FONT_ID};
+    // A long candidate steps down from Label to Fine; one that still does not fit is cut keeping its
+    // end ("in…ational" beside "in…rmation"): candidates share their start.
+    constexpr int CAND_FONTS[] = {UI_12_FONT_ID, UI_10_FONT_ID};
     for (uint8_t i = 0; i < candCount; ++i) {
       const bool isTyped = i == typed;
       const auto style = isTyped ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
@@ -676,7 +687,7 @@ void AgentKeysActivity::render(RenderLock&&) {
       const int ch = renderer.getLineHeight(font);
       const int cx = s.x + i * cellW;
       renderer.drawText(font, cx + (cellW - tw) / 2, s.y + (s.h - ch) / 2, t.c_str(), true, style);
-      if (isTyped) renderer.fillRect(cx + 6, s.y + s.h - 6, cellW - 12, 4, true);
+      if (isTyped) renderer.fillRect(cx + 8, s.y + s.h - 8, cellW - 16, HEAVY, true);
     }
   }
 
@@ -687,24 +698,21 @@ void AgentKeysActivity::render(RenderLock&&) {
     const Box& b = k.box;
     // Under the tiles: no letter row and no space; the tiles key (as the keyboard) and Send stay.
     if (underTiles(b) || (tilesShown && k.cp == agentlink::KB_CP_SPACE)) continue;
+    // The daemon types nothing here: the keys are absent, the strip's monitor says why.
+    if (err == Err::Unsupported) continue;
+    renderer.drawRoundedRect(b.x, b.y, b.w, b.h, LINE, RADIUS, true);
     if (k.cp == CP_SEND) {
-      renderer.fillRoundedRect(b.x, b.y, b.w, b.h, 8, Color::Black);
-      agentscreens::drawGlyph(renderer, agentglyph::send34, b.x + (b.w - 34) / 2, b.y + (b.h - 34) / 2, false);
-      continue;
-    }
-    renderer.drawRoundedRect(b.x, b.y, b.w, b.h, 2, 8, true);
-    if (k.cp == CP_TILES) {
-      const agentglyph::Glyph& g = tilesShown ? agentglyph::keyboard30 : agentglyph::bolt30;
-      agentscreens::drawGlyph(renderer, g, b.x + (b.w - 30) / 2, b.y + (b.h - 30) / 2);
+      centred(renderer, agentglyph::send32, b);
+    } else if (k.cp == CP_TILES) {
+      centred(renderer, tilesShown ? agentglyph::keyboard24 : agentglyph::bolt24, b);
     } else if (k.cp == agentlink::KB_CP_BACKSPACE) {
-      agentscreens::drawGlyph(renderer, agentglyph::backspace30, b.x + (b.w - 30) / 2, b.y + (b.h - 30) / 2);
+      centred(renderer, agentglyph::backspace24, b);
     } else if (k.cp != agentlink::KB_CP_SPACE) {
       char label[4] = {static_cast<char>(k.cp), '\0', '\0', '\0'};
       if (k.cp == agentlink::KB_CP_LAYER) snprintf(label, sizeof(label), "%s", symbols ? "abc" : "?12");
       const int w = renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD);
       renderer.drawText(UI_12_FONT_ID, b.x + (b.w - w) / 2, b.y + (b.h - lh) / 2, label, true, EpdFontFamily::BOLD);
     }
-    if (err == Err::Unsupported) agentscreens::drawHatch(renderer, Box{b.x + 3, b.y + 3, b.w - 6, b.h - 6});
   }
   agentscreens::present(renderer, "keys", millis());
 }
@@ -722,7 +730,7 @@ void AgentKeysActivity::drawTiles() const {
   for (uint8_t i = 0; i < tileCount(); ++i) {
     const int x = tilesBox.x + (i % TILE_COLS) * (tileW + TILE_GAP);
     const int y = tilesBox.y + (i / TILE_COLS) * (tileH + TILE_GAP);
-    renderer.drawRoundedRect(x, y, tileW, tileH, 2, 12, true);
+    renderer.drawRoundedRect(x, y, tileW, tileH, LINE, RADIUS, true);
     const char* id = link->kbTile(i);
     const agentglyph::Glyph* g = glyphFits ? tileGlyph(id) : nullptr;
     if (!g) {

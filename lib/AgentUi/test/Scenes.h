@@ -21,7 +21,7 @@ constexpr int SCREEN_H = 800;
 extern const char* const LEGEND_EN[agentui::LEGEND_WORDS];
 extern const char* const LEGEND_GROUPS_EN[agentui::LEGEND_GROUPS];
 
-// One component the kit scene drew: its box and the calls it made.
+// One part the kit2 scene drew: its box and the calls it made.
 struct KitPart {
   std::string name;
   agentui::Box box;
@@ -29,8 +29,6 @@ struct KitPart {
   size_t to;
 };
 
-// Every Kit component in every state.
-void drawKit(RecordCanvas& canvas, const agentui::Box& area, std::vector<KitPart>* parts = nullptr);
 // Kit II (REFINE.md 3.6): every part once, each in its states, on a canvas taller than the panel.
 constexpr int KIT2_H = 1600;
 constexpr agentui::Box KIT2_AREA{7, 9, 466, KIT2_H - 18};
@@ -40,7 +38,7 @@ void drawLegendPage(RecordCanvas& canvas, const agentui::Box& area, int page);
 
 struct Scene {
   std::string name;
-  int legendPage;         // -1 for the kit or a Deck / Gauges scene
+  int legendPage;         // -1 for any scene but a Legend page
   bool deck = false;      // a scene of DeckScenes.h
   bool review = false;    // a scene of ReviewScenes.h
   bool focus = false;     // a scene of FocusScenes.h
@@ -52,7 +50,10 @@ struct Scene {
 };
 // The screen area a scene is drawn in.
 agentui::Box areaOf(const Scene& scene);
+// Every screen's scenes (CalmTest checks each).
 std::vector<Scene> all();
+// The parts sheet (kit2): every part side by side, a picture of the kit and not a screen.
+std::vector<Scene> sheets();
 void draw(const Scene& scene, RecordCanvas& canvas);
 
 }  // namespace scenes

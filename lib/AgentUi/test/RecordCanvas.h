@@ -19,7 +19,7 @@ class RecordCanvas final : public agentui::Canvas {
     int radius = 0;
     bool ink = true;
     int x1 = 0, y1 = 0, x2 = 0, y2 = 0;  // a line's ends
-    agentui::Font font = agentui::Font::Body;
+    agentui::Font font = agentui::Font::Read;
     std::string text;
     const agentglyph::Glyph* glyph = nullptr;
   };

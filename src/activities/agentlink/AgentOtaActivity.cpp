@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK) && defined(CROSSPOINT_AGENTLINK_OTA)
 #include "AgentOtaActivity.h"
 
+#include <AgentUi/Parts.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <string>
 
+#include "AgentCanvas.h"
 #include "MappedInputManager.h"
 #include "agentlink/AgentLinkOta.h"
 #include "fontIds.h"
@@ -17,13 +19,14 @@ using agentlink::OtaEnd;
 using agentscreens::Box;
 
 namespace {
-constexpr int GLYPH = 96;
-constexpr int GLYPH_GAP = 48;
-constexpr int BAR_H = 28;
-constexpr int BAR_BORDER = 3;
-constexpr int BAR_MARGIN = 48;
-constexpr int TEXT_GAP = 20;
-constexpr int BADGE_GAP = 36;
+namespace ui = agentui;
+
+constexpr int GLYPH = ui::GLYPH_L;
+
+// `g` centred in `box`.
+void centred(const GfxRenderer& renderer, const agentglyph::Glyph& g, const Box& box) {
+  agentscreens::drawGlyph(renderer, g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2);
+}
 }  // namespace
 
 bool AgentOtaActivity::shown = false;
@@ -103,55 +106,59 @@ void AgentOtaActivity::loop() {
 
 void AgentOtaActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, "", &agentglyph::update28);
+  backBox = agentscreens::drawHeader(renderer, "", &agentglyph::update24);
   const Box area = agentscreens::screenArea(renderer);
+  GfxCanvas canvas(renderer);
+  // Kit II (REFINE.md 6.11): the 48 px glyph, the gauge in the column, the version in Label, the
+  // state as one 48 px glyph (32 while the PC is away) and a failure's words in Label.
   const int top = area.y + agentscreens::HEADER_H;
-  const int lineH = renderer.getLineHeight(UI_12_FONT_ID);
-  const int badgeH = 52 + (end == OtaEnd::Failed && msg[0] ? TEXT_GAP + lineH : 0);
-  const int blockH = GLYPH + GLYPH_GAP + BAR_H + TEXT_GAP + lineH + BADGE_GAP + badgeH;
-  int y = top + (area.y + area.h - top - blockH) / 2;
+  const int lineH = ui::PITCH_LABEL;
+  const bool failText = ended && end == OtaEnd::Failed && msg[0];
+  const int badgeH = GLYPH + (failText ? ui::GAP_ZONE + lineH : 0);
+  const int blockH = GLYPH + 2 * ui::GAP_ZONE + ui::GAUGE_H + ui::GAP + lineH + 2 * ui::GAP_ZONE + badgeH;
+  int y = top + (area.y + area.h - top - blockH) / 2 / ui::UNIT * ui::UNIT;
+  const ui::Box col = ui::column(ui::Box{area.x, area.y, area.w, area.h});
 
-  agentscreens::drawGlyph(renderer, agentglyph::update96, area.x + (area.w - GLYPH) / 2, y);
-  y += GLYPH + GLYPH_GAP;
+  centred(renderer, agentglyph::update48, Box{col.x, y, col.w, GLYPH});
+  y += GLYPH + 2 * ui::GAP_ZONE;
 
-  const int barX = area.x + BAR_MARGIN;
-  const int barW = area.w - 2 * BAR_MARGIN;
-  renderer.drawRect(barX, y, barW, BAR_H, BAR_BORDER, true);
-  const int inner = barW - 4 * BAR_BORDER;
-  const int fill = inner * (decile > 10 ? 10 : decile) / 10;
-  if (fill > 0) renderer.fillRect(barX + 2 * BAR_BORDER, y + 2 * BAR_BORDER, fill, BAR_H - 4 * BAR_BORDER, true);
-  y += BAR_H + TEXT_GAP;
+  ui::GaugeLayout gauge;
+  ui::layoutGauge(ui::Box{col.x, y, col.w, ui::GAUGE_H}, gauge);
+  ui::GaugeView fill;
+  fill.fill = static_cast<int16_t>((decile > 10 ? 10 : decile) * 100);
+  ui::drawGauge(canvas, gauge, fill);
+  y += ui::GAUGE_H + ui::GAP;
 
   if (ver[0]) {
-    const std::string v = agentscreens::middleCut(renderer, UI_12_FONT_ID, ver, barW, false);
-    renderer.drawCenteredText(UI_12_FONT_ID, y, v.c_str());
+    const std::string v = agentscreens::middleCut(renderer, UI_12_FONT_ID, ver, col.w, false);
+    renderer.drawCenteredText(UI_12_FONT_ID, y + (lineH - renderer.getLineHeight(UI_12_FONT_ID)) / 2, v.c_str());
   }
-  y += lineH + BADGE_GAP;
+  y += lineH + 2 * ui::GAP_ZONE;
 
-  // What is happening now, as one glyph under the bar.
+  // What is happening now, as one glyph under the gauge.
   const agentglyph::Glyph* badge = nullptr;
   if (ended) {
     switch (end) {
       case OtaEnd::Done:
-        badge = &agentglyph::check36;
+        badge = &agentglyph::check48;
         break;
       case OtaEnd::TimedOut:
-        badge = &agentglyph::hourglass36;
+        badge = &agentglyph::hourglass32;
         break;
       case OtaEnd::Failed:
-        badge = &agentglyph::error52;
+        badge = &agentglyph::error48;
         break;
       default:  // cancelled here, or stopped by the PC
-        badge = &agentglyph::cross36;
+        badge = &agentglyph::cross48;
         break;
     }
   } else if (waiting) {
-    badge = &agentglyph::monitor_off28;  // the link is away: it resumes if the PC is back in 30 s
+    badge = &agentglyph::monitor_off32;  // the link is away: it resumes if the PC is back in 30 s
   }
-  if (badge) agentscreens::drawGlyph(renderer, *badge, area.x + (area.w - badge->size) / 2, y + (52 - badge->size) / 2);
-  if (ended && end == OtaEnd::Failed && msg[0]) {
-    const std::string m = agentscreens::middleCut(renderer, UI_12_FONT_ID, msg, barW, false);
-    renderer.drawCenteredText(UI_12_FONT_ID, y + 52 + TEXT_GAP, m.c_str());
+  if (badge) centred(renderer, *badge, Box{col.x, y, col.w, GLYPH});
+  if (failText) {
+    const std::string m = agentscreens::middleCut(renderer, UI_12_FONT_ID, msg, col.w, false);
+    renderer.drawCenteredText(UI_12_FONT_ID, y + GLYPH + ui::GAP_ZONE, m.c_str());
   }
 
   // Half refresh on entry and for the ending; the progress in between is fast.

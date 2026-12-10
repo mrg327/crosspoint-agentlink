@@ -50,13 +50,13 @@ void buildGaugesView(const agentlink::Model* model, const DeckInputs& in, Gauges
 constexpr int GAUGES_WINDOW_Y[2] = {64, 136};
 constexpr int GAUGES_RULE_Y = 208;
 constexpr int GAUGES_AGENTS_Y = 216;
-constexpr int GAUGES_NAME_W = v2::INDENT_COVER - v2::GAP_ZONE;  // an agent's name; its gauge at INDENT_COVER
+constexpr int GAUGES_NAME_W = INDENT_COVER - GAP_ZONE;  // an agent's name; its gauge at INDENT_COVER
 
 struct GaugesLayout {
-  v2::HeadLayout head;  // back, the gauges glyph; the battery
-  Box band;             // the lost band
-  Box labels[2];        // "5h", "wk"
-  v2::GaugeLayout gauges[2];
+  HeadLayout head;  // back, the gauges glyph; the battery
+  Box band;         // the lost band
+  Box labels[2];    // "5h", "wk"
+  GaugeLayout gauges[2];
   Box tags[2];  // under each gauge, at INDENT_GLYPH
   Box rule;
   Box agents[agentlink::MAX_SESSIONS];
@@ -65,7 +65,7 @@ struct GaugesLayout {
 
 void layoutGauges(const Box& area, const GaugesView& view, GaugesLayout& out);
 // An agent's row: its name's box and its gauge.
-void layoutGaugesAgent(const Box& row, Box& name, v2::GaugeLayout& gauge);
+void layoutGaugesAgent(const Box& row, Box& name, GaugeLayout& gauge);
 void drawGauges(Canvas& canvas, const GaugesLayout& layout, const GaugesView& view);
 
 uint32_t urgentHash(const GaugesView& view);

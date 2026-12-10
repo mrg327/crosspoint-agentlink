@@ -26,7 +26,7 @@
 //   dock    716 to 788  unframed glyphs in 72 px cells
 //
 // Nothing folds: a zone keeps its box whatever is in it. Built from the model in loop() (no
-// renderer), laid out from the v2 tokens and parts only, drawn through a Canvas; the cover's bitmap
+// renderer), laid out from the tokens and parts only, drawn through a Canvas; the cover's bitmap
 // is the activity's to draw. Nothing on Home answers a request.
 namespace agentui {
 
@@ -38,8 +38,8 @@ constexpr int HOME_BOOK_Y = 272;
 constexpr int HOME_BOOK_H = 226;
 constexpr int HOME_RULE2_Y = 506;
 constexpr int HOME_RECENT_Y = 514;
-constexpr int HOME_RECENT_H = v2::ROW1_H;  // one line a book
-constexpr int HOME_RECENTS = 3;            // books read before
+constexpr int HOME_RECENT_H = ROW1_H;  // one line a book
+constexpr int HOME_RECENTS = 3;        // books read before
 // Inside the agents zone, from the area's top.
 constexpr int HOME_PET_Y = 72;
 constexpr int HOME_NAME_Y = 72;
@@ -49,7 +49,7 @@ constexpr int HOME_PIPS_Y = 192;
 constexpr int HOME_LEAD_H = 120;  // the name and the title: 64 to 184, the lead's tap box
 constexpr int HOME_COVER_W = 150;
 constexpr int HOME_COVER_H = 226;  // the Lyra theme's thumbnail height, so its cached covers serve
-constexpr int HOME_DOCK_MAX = v2::DOCK_MAX;
+constexpr int HOME_DOCK_MAX = DOCK_MAX;
 constexpr int HOME_PIPS_MAX = static_cast<int>(agentlink::MAX_SESSIONS);
 constexpr uint8_t HOME_NO_KIND = 0xFF;  // the lead's line has no kind glyph
 
@@ -128,12 +128,12 @@ struct HomeInputs {
 void buildHomeView(const agentlink::Model* model, const HomeInputs& in, HomeView& out);
 
 struct HomeLayout {
-  v2::HeadLayout head;  // the link glyph; one mark, the Legend; the battery
-  Box band;             // the lost band under the head
-  Box agents;           // the agents zone
-  Box pet;              // v2::PET square at the zone's left
-  Box petHit;           // the pet's column, the zone's height: opens the Deck
-  Box lead;             // the name and the title: opens the lead (or the Deck)
+  HeadLayout head;  // the link glyph; one mark, the Legend; the battery
+  Box band;         // the lost band under the head
+  Box agents;       // the agents zone
+  Box pet;          // PET square at the zone's left
+  Box petHit;       // the pet's column, the zone's height: opens the Deck
+  Box lead;         // the name and the title: opens the lead (or the Deck)
   Box name;
   Box title[HOME_TITLE_LINES];
   Box pipsHit;  // the pips' line, to the zone's foot: opens the Deck
@@ -147,7 +147,7 @@ struct HomeLayout {
   Box recent;  // the recent zone
   Box recents[HOME_RECENTS];
   uint8_t recentCount = 0;  // rows that hold a book
-  v2::DockLayout dock;
+  DockLayout dock;
   bool leadOpens = false;  // the lead waits or works on a live link: its box opens Focus
 };
 

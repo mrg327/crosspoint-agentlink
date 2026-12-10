@@ -226,12 +226,12 @@ PulseStep PulseGate::offer(const uint32_t banner, const uint32_t pips, const uin
 
 // ---- Layout, touch and drawing
 
-void layoutPulse(const Box& area, v2::HeadLayout& out) {
-  v2::HeadSpec spec;
+void layoutPulse(const Box& area, HeadLayout& out) {
+  HeadSpec spec;
   spec.slim = true;
   spec.glyph = true;
   spec.pips = true;
-  v2::layoutHead(area, spec, out);
+  layoutHead(area, spec, out);
 }
 
 PulseAct pulseTouch(const Box& area, const PulseView& view, const PulseGesture gesture, const int x, const int y) {
@@ -276,14 +276,14 @@ State pipState(const Pip p) {
 
 void drawPulse(Canvas& canvas, const Box& area, const PulseView& view) {
   if (view.kind == BannerKind::None && view.pipCount == 0) return;
-  v2::HeadLayout l;
+  HeadLayout l;
   layoutPulse(area, l);
   const agentglyph::Glyph* pips[PULSE_PIPS] = {};
   const int n = view.pipCount < PULSE_PIPS ? view.pipCount : PULSE_PIPS;
   for (int i = 0; i < n; ++i) pips[i] = &stateGlyph<16>(pipState(view.pips[i]));
   if (view.kind == BannerKind::None) {
     // Quiet: the pips alone at the head's right, no rule.
-    v2::drawPips(canvas, l.pips, pips, view.pipCount, PULSE_PIPS, true);
+    drawPips(canvas, l.pips, pips, view.pipCount, PULSE_PIPS, true);
     return;
   }
   // The title takes the room fewer than four pips leave (all of it with none); with more, the count
@@ -291,16 +291,16 @@ void drawPulse(Canvas& canvas, const Box& area, const PulseView& view) {
   if (view.pipCount == 0) {
     l.name.w = l.pips.right() - l.name.x;
   } else if (view.pipCount <= PULSE_PIPS) {
-    l.name.w += l.pips.w - v2::pipsWidth(view.pipCount);
+    l.name.w += l.pips.w - pipsWidth(view.pipCount);
   }
   canvas.fill(Box{area.x, area.y, area.w, view.overlay ? PULSE_STRIP_H : PULSE_HEAD_H}, false);
-  v2::HeadView hv;
+  HeadView hv;
   hv.glyph = &stateGlyph<24>(headState(view.kind));
   hv.name = view.name;
   hv.title = view.title[0] ? view.title : nullptr;
   hv.pips = pips;
   hv.pipCount = view.pipCount;
-  v2::drawHead(canvas, l, hv);
+  drawHead(canvas, l, hv);
 }
 
 // ---- Glow

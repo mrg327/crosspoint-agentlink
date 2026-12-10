@@ -115,7 +115,7 @@ TEST(Review, IndentationAndWrapping) {
   }
   for (int i = 1; i < w.rt->count; ++i) {
     const LineSpan& s = w.rt->spans[i];
-    EXPECT_LE(REVIEW_GUTTER + s.indent + canvas.textWidth(Font::CodeBold, w.rt->text + s.off, s.len), WIDTH) << i;
+    EXPECT_LE(REVIEW_GUTTER + s.indent + canvas.textWidth(Font::FineBold, w.rt->text + s.off, s.len), WIDTH) << i;
   }
   // Prose wraps between words, without indent.
   const Indexed p = index(scenes::REVIEW_MESSAGE, ReviewKind::Message);
@@ -124,7 +124,7 @@ TEST(Review, IndentationAndWrapping) {
     const LineSpan& s = p.rt->spans[i];
     EXPECT_EQ(reviewLine(s), RL_PROSE);
     EXPECT_EQ(s.indent, 0);
-    EXPECT_LE(canvas.textWidth(Font::Body, p.rt->text + s.off, s.len), WIDTH);
+    EXPECT_LE(canvas.textWidth(Font::Read, p.rt->text + s.off, s.len), WIDTH);
   }
 }
 
@@ -203,13 +203,13 @@ TEST(Review, LinesPerPageOnTheX4Pro) {
   v.kind = ReviewKind::Diff;
   v.actions = ReviewActions::Answer;
   layoutReview(area, v, l);
-  EXPECT_EQ(l.lineH, v2::PITCH_FINE);
-  EXPECT_LE(l.text.y + l.perLast * l.lineH + v2::UNIT, l.notice.y);
-  EXPECT_LE(l.notice.bottom() + v2::UNIT, l.action[0].y);
-  EXPECT_LE(l.text.bottom() + v2::UNIT - 1, l.foot.y);
+  EXPECT_EQ(l.lineH, agentui::PITCH_FINE);
+  EXPECT_LE(l.text.y + l.perLast * l.lineH + agentui::UNIT, l.notice.y);
+  EXPECT_LE(l.notice.bottom() + agentui::UNIT, l.action[0].y);
+  EXPECT_LE(l.text.bottom() + agentui::UNIT - 1, l.foot.y);
   EXPECT_EQ(l.foot.bottom(), area.bottom());
-  EXPECT_EQ(l.path.h, v2::FOOT_H);
-  EXPECT_EQ(l.foot.h, v2::FOOT_H);
+  EXPECT_EQ(l.path.h, agentui::FOOT_H);
+  EXPECT_EQ(l.foot.h, agentui::FOOT_H);
   EXPECT_EQ(l.path.y, l.head.head.bottom());
 }
 
@@ -318,7 +318,7 @@ TEST(Review, ScenesDrawTheirMarks) {
   bool check = false, cell = false, line = false;
   for (const auto& op : c3.ops()) {
     check |= op.glyph == &agentglyph::monitor_ok24 && l.notice.encloses(op.box);
-    cell |= op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == v2::CELL_H;
+    cell |= op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == agentui::CELL_H;
     line |= op.kind == RecordCanvas::Kind::Text && op.font == Font::Label && l.notice.encloses(op.box);
   }
   EXPECT_TRUE(check);
@@ -363,11 +363,11 @@ TEST(Review, DenyAndAllowAreInTheRequestPagesBoxes) {
     // Equal weight: two 2 px cells with 48 px glyphs, no black at rest, no More between them.
     int frames = 0, answers = 0;
     for (const auto& op : c.ops()) {
-      if (op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == v2::CELL_H) {
+      if (op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == agentui::CELL_H) {
         ++frames;
-        EXPECT_EQ(op.weight, v2::W_LINE);
+        EXPECT_EQ(op.weight, agentui::W_LINE);
       }
-      if (op.kind == RecordCanvas::Kind::RoundFill && op.box.h == v2::CELL_H) ADD_FAILURE() << "a black cell";
+      if (op.kind == RecordCanvas::Kind::RoundFill && op.box.h == agentui::CELL_H) ADD_FAILURE() << "a black cell";
       answers += op.glyph == &agentglyph::check48 || op.glyph == &agentglyph::cross48 ? 1 : 0;
     }
     EXPECT_EQ(frames, 2);
@@ -385,8 +385,8 @@ TEST(Review, TheLastPageTakesNoPressFor500MsAfterTheTurn) {
   ReviewLayout l;
   scenes::drawReviewScene(*sc, c, &l);
   ASSERT_EQ(sc->view.pages, 2);
-  const Box allow = l.bar.slots[static_cast<int>(v2::Slot::Right)];
-  const Box deny = l.bar.slots[static_cast<int>(v2::Slot::Left)];
+  const Box allow = l.bar.slots[static_cast<int>(agentui::Slot::Right)];
+  const Box deny = l.bar.slots[static_cast<int>(agentui::Slot::Left)];
   EXPECT_FALSE(reviewCells(l, sc->view));
   EXPECT_EQ(hitReview(l, sc->view, allow.x + 8, allow.y + 8), ReviewHit::Next);
   EXPECT_EQ(hitReview(l, sc->view, deny.x + 8, deny.y + 8), ReviewHit::Prev);
@@ -425,7 +425,7 @@ TEST(Review, AMessageKeepsTypeAndOnPc) {
   v.keys = false;
   layoutReview(scenes::X4PRO_AREA, v, l);
   EXPECT_TRUE(l.action[0].empty());
-  const Box left = l.bar.slots[static_cast<int>(v2::Slot::Left)];
+  const Box left = l.bar.slots[static_cast<int>(agentui::Slot::Left)];
   EXPECT_EQ(hitReview(l, v, left.x + 4, left.y + 4), ReviewHit::Prev);
 }
 

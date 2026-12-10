@@ -111,7 +111,7 @@ TEST(Pet, HisMarkIsTheStateGlyphOfHisMood) {
   // The three layers, in his box: the body, the face in white at (24, 40), the mark at (2, 2).
   const Box box{100, 200, BLOT, BLOT};
   RecordCanvas c;
-  v2::drawPet(c, box, Mood::Alert, 3, false);
+  agentui::drawPet(c, box, Mood::Alert, 3, false);
   ASSERT_EQ(c.ops().size(), 3u);
   EXPECT_EQ(c.ops()[0].glyph, &agentglyph::pet_body3_96);
   EXPECT_EQ(c.ops()[0].box.x, box.x);
@@ -125,10 +125,10 @@ TEST(Pet, HisMarkIsTheStateGlyphOfHisMood) {
   EXPECT_TRUE(c.inside(box));
   // Asleep he has no mark; waking he shows the waking face and keeps his mood's mark.
   RecordCanvas d;
-  v2::drawPet(d, box, Mood::Asleep, 1, false);
+  agentui::drawPet(d, box, Mood::Asleep, 1, false);
   EXPECT_EQ(d.ops().size(), 2u);
   RecordCanvas w;
-  v2::drawPet(w, box, Mood::Busy, 2, true);
+  agentui::drawPet(w, box, Mood::Busy, 2, true);
   ASSERT_EQ(w.ops().size(), 3u);
   EXPECT_EQ(w.ops()[1].glyph, &agentglyph::pet_waking48);
   EXPECT_EQ(w.ops()[2].glyph, &agentglyph::work24);

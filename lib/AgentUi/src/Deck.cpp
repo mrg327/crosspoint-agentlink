@@ -14,7 +14,6 @@ namespace {
 namespace ag = agentglyph;
 using agentlink::Attention;
 using agentlink::Session;
-using v2::Glyph;
 
 int clampInt(const int v, const int lo, const int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -27,7 +26,7 @@ void copy(char* dst, const size_t cap, const char* src) {
 }
 
 State stateOfSession(const Session& s, const Attention* att) {
-  return stateOf(sessionLook(agentlink::shownState(s), att != nullptr, att && att->kind == AL_ATT_KIND_QUESTION));
+  return sessionState(agentlink::shownState(s), att != nullptr);
 }
 
 // The agent's title, as Home's lead has it: what it asks, else what its turn is about (a job's
@@ -301,7 +300,6 @@ uint32_t deskHash(const DeckView& v) {
 // ---- Layout
 
 void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
-  using namespace v2;
   out = DeckLayout{};
   const Box col = column(area);
   const int top = area.y;
@@ -326,15 +324,15 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
   out.foot = Box{col.x, top + DECK_FOOT_Y, col.w, FOOT_H};
 
   // The dock: the usage cell at the left, the Legend, the pin at the right edge.
-  out.dock = Box{col.x, area.bottom() - v2::DOCK_H, col.w, v2::DOCK_H};
-  out.usage = Box{col.x, out.dock.y, DECK_USAGE_W, v2::DOCK_H};
+  out.dock = Box{col.x, area.bottom() - DOCK_H, col.w, DOCK_H};
+  out.usage = Box{col.x, out.dock.y, DECK_USAGE_W, DOCK_H};
   for (int w = 0; w < 2; ++w) {
     const int y = out.dock.y + UNIT + w * (PITCH_FINE + UNIT);
     out.usageLabel[w] = Box{col.x, y, DECK_USAGE_LABEL_W, PITCH_FINE};
     out.usageTrack[w] = Box{col.x + DECK_USAGE_LABEL_W, y, DECK_USAGE_W - DECK_USAGE_LABEL_W, PITCH_FINE};
   }
-  out.legend = Box{col.x + DECK_LEGEND_X, out.dock.y, DOCK_CELL_W, v2::DOCK_H};
-  out.pin = Box{col.right() - DOCK_CELL_W, out.dock.y, DOCK_CELL_W, v2::DOCK_H};
+  out.legend = Box{col.x + DECK_LEGEND_X, out.dock.y, DOCK_CELL_W, DOCK_H};
+  out.pin = Box{col.right() - DOCK_CELL_W, out.dock.y, DOCK_CELL_W, DOCK_H};
   out.pinShown = view.desk != DeskPin::None;
   out.dockLive =
       view.link == DeckLink::Live && (view.usage[0].state != DockState::None || view.usage[1].state != DockState::None);
@@ -382,10 +380,6 @@ const Glyph* linkGlyph(const DeckView& v) {
   }
 }
 
-void glyphCentred(Canvas& c, const Glyph& g, const Box& box) {
-  c.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2);
-}
-
 // No agent to lead: Blot asleep with the link's glyph beside him, or the glyph alone in the glyph
 // column. No sentence.
 void drawEmpty(Canvas& c, const DeckLayout& l, const DeckView& v) {
@@ -406,7 +400,7 @@ void drawEmpty(Canvas& c, const DeckLayout& l, const DeckView& v) {
       break;
   }
   if (v.blot) {
-    v2::drawPet(c, l.pet, petMood(Mood::Asleep, v.pet), v.pet.stage, false);
+    drawPet(c, l.pet, petMood(Mood::Asleep, v.pet), v.pet.stage, false);
     if (g) c.glyph(*g, l.beside.x, l.beside.y);
   } else if (g) {
     c.glyph(*g, l.leadGlyph.x, l.leadGlyph.y);
@@ -414,40 +408,40 @@ void drawEmpty(Canvas& c, const DeckLayout& l, const DeckView& v) {
 }
 
 void drawLead(Canvas& c, const DeckLayout& l, const DeckLead& lead) {
-  glyphCentred(c, stateGlyph<48>(lead.state), l.leadGlyph);
-  v2::textLeft(c, Font::LabelBold, l.name, lead.name);
+  glyphMid(c, stateGlyph<48>(lead.state), l.leadGlyph);
+  textLeft(c, Font::LabelBold, l.name, lead.name);
   int indent = 0;
   const Glyph* k = lead.onPc ? &ag::monitor24 : (lead.kind != DECK_NO_KIND ? &kindGlyph<24>(lead.kind) : nullptr);
   if (k) {
     c.glyph(*k, l.title[0].x, l.title[0].y + (l.title[0].h - k->size) / 2);
-    indent = k->size + v2::GAP;
+    indent = k->size + GAP;
   }
   // With a detail the title keeps one line and the detail has two; else the title has two.
   const bool detail = lead.detail[0] != '\0';
-  v2::textLines(c, Font::Label, l.title, detail ? 1 : 2, indent, lead.title);
-  if (detail) v2::textLines(c, Font::Fine, l.detail, 2, 0, lead.detail);
+  textLines(c, Font::Label, l.title, detail ? 1 : 2, indent, lead.title);
+  if (detail) textLines(c, Font::Fine, l.detail, 2, 0, lead.detail);
 }
 
 void drawDock(Canvas& c, const DeckLayout& l, const DeckView& v) {
   for (int w = 0; w < 2; ++w) {
-    v2::textLeft(c, Font::Fine, l.usageLabel[w], v.windowLabel[w]);
+    textLeft(c, Font::Fine, l.usageLabel[w], v.windowLabel[w]);
     // A gauge without its figure: never received and not trusted are an empty track.
-    v2::GaugeLayout g;
+    GaugeLayout g;
     g.gauge = l.usageTrack[w];
     g.track = l.usageTrack[w];
-    v2::GaugeView gv;
+    GaugeView gv;
     const DockGauge& u = v.usage[w];
     if (u.state == DockState::Resets || u.state == DockState::RunsOut) {
       gv.fill = u.fill;
       gv.pace = u.pace;
       if (u.state == DockState::RunsOut) gv.tail = 1000;
     }
-    v2::drawGauge(c, g, gv);
+    drawGauge(c, g, gv);
   }
-  glyphCentred(c, ag::legend32, l.legend);
+  glyphMid(c, ag::legend32, l.legend);
   if (l.pinShown) {
-    glyphCentred(c, ag::pin32, l.pin);
-    if (v.desk == DeskPin::On) c.fill(v2::underline(l.pin, ag::pin32.size));
+    glyphMid(c, ag::pin32, l.pin);
+    if (v.desk == DeskPin::On) c.fill(underline(l.pin, ag::pin32.size));
   }
 }
 
@@ -456,30 +450,30 @@ void drawDock(Canvas& c, const DeckLayout& l, const DeckView& v) {
 bool deckShowsPet(const DeckView& v) { return v.blot && !v.hasLead && v.link != DeckLink::Lost; }
 
 void drawDeck(Canvas& c, const DeckLayout& l, const DeckView& v) {
-  v2::HeadView head;
+  HeadView head;
   head.back = &ag::back24;
   head.glyph = linkGlyph(v);
   head.name = v.link == DeckLink::Live || v.link == DeckLink::Lost ? v.host : nullptr;
   head.battery = v.battery;
-  v2::drawHead(c, l.head, head);
-  if (v.link == DeckLink::Lost) v2::drawLostBand(c, l.band);
+  drawHead(c, l.head, head);
+  if (v.link == DeckLink::Lost) drawLostBand(c, l.band);
 
   if (!v.hasLead || (v.link != DeckLink::Live && v.link != DeckLink::Lost)) {
     drawEmpty(c, l, v);
   } else {
     if (l.leadShown) drawLead(c, l, v.lead);
-    if (l.leadShown && l.rowCount > 0) v2::drawRule(c, l.rule);
+    if (l.leadShown && l.rowCount > 0) drawRule(c, l.rule);
     const bool desk = v.desk == DeskPin::On;
     for (int i = 0; i < l.rowCount; ++i) {
       const DeckRow& r = v.rows[i];
-      v2::RowView rv;
+      RowView rv;
       rv.glyph = &stateGlyph<32>(r.state);
       rv.name = r.name;
       rv.line = r.line;
       if (desk) rv.nameFont = Font::ReadBold;
-      v2::drawRow(c, l.rows[i], rv);
+      drawRow(c, l.rows[i], rv);
     }
-    v2::drawPageDots(c, l.foot, v.page, v.pages);
+    drawPageDots(c, l.foot, v.page, v.pages);
   }
   drawDock(c, l, v);
 }

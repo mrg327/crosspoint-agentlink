@@ -286,7 +286,7 @@ TEST(Colophon, ThePetSleepsInTheDialWithHisDayUnderHim) {
       if (op.kind == RecordCanvas::Kind::Text && age.overlaps(op.box)) {
         EXPECT_TRUE(l.dial.encloses(op.box)) << name;
         EXPECT_EQ(op.box.y, age.y) << name;
-        EXPECT_EQ(op.font, Font::Code) << name;
+        EXPECT_EQ(op.font, Font::Fine) << name;
         EXPECT_EQ(op.text, "day " + std::to_string(sc->age)) << name;
         said = true;
       }

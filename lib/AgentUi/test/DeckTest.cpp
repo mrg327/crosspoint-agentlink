@@ -67,10 +67,10 @@ int count(const RecordCanvas& c, const agentglyph::Glyph& g) {
 
 TEST(Deck, ZonesAddUp) {
   const Box area = scenes::X4PRO_AREA;
-  EXPECT_EQ(DECK_LEAD_Y + v2::LEAD_H + v2::UNIT, DECK_RULE_Y);
-  EXPECT_EQ(DECK_ROWS_Y + DECK_ROWS_FIRST * v2::ROW_H, DECK_FOOT_Y);
-  EXPECT_EQ(DECK_LEAD_Y + DECK_ROWS_LATER * v2::ROW_H, 640);  // a later page's rows end above the foot
-  EXPECT_LE(DECK_FOOT_Y + v2::FOOT_H, area.h - v2::DOCK_H);
+  EXPECT_EQ(DECK_LEAD_Y + agentui::LEAD_H + agentui::UNIT, DECK_RULE_Y);
+  EXPECT_EQ(DECK_ROWS_Y + DECK_ROWS_FIRST * agentui::ROW_H, DECK_FOOT_Y);
+  EXPECT_EQ(DECK_LEAD_Y + DECK_ROWS_LATER * agentui::ROW_H, 640);  // a later page's rows end above the foot
+  EXPECT_LE(DECK_FOOT_Y + agentui::FOOT_H, area.h - agentui::DOCK_H);
   DeckView v;
   DeckLayout l;
   layoutDeck(area, v, l);
@@ -130,8 +130,8 @@ TEST(Deck, TwelveAgentsTakeTwoPages) {
 
 // C7: the lead is a row grown tall and keeps its box for any number of agents, in every state.
 TEST(Deck, TheLeadsBoxIsEqualInEveryScene) {
-  const Box col = v2::column(scenes::X4PRO_AREA);
-  const Box want{col.x, scenes::X4PRO_AREA.y + DECK_LEAD_Y, col.w, v2::LEAD_H};
+  const Box col = agentui::column(scenes::X4PRO_AREA);
+  const Box want{col.x, scenes::X4PRO_AREA.y + DECK_LEAD_Y, col.w, agentui::LEAD_H};
   for (const std::string& name : scenes::deckSceneNames()) {
     if (!deckScene(name)) continue;
     const auto sc = scenes::makeDeckScene(name);
@@ -140,7 +140,7 @@ TEST(Deck, TheLeadsBoxIsEqualInEveryScene) {
     DeckLayout l;
     scenes::drawDeckScene(*sc, c, &v, &l);
     EXPECT_TRUE(l.lead.x == want.x && l.lead.y == want.y && l.lead.w == want.w && l.lead.h == want.h) << name;
-    EXPECT_TRUE(l.leadGlyph.x == col.x && l.leadGlyph.y == want.y + v2::UNIT) << name;
+    EXPECT_TRUE(l.leadGlyph.x == col.x && l.leadGlyph.y == want.y + agentui::UNIT) << name;
     for (int i = 0; i < 2; ++i) EXPECT_TRUE(l.lead.encloses(l.title[i]) && l.lead.encloses(l.detail[i])) << name;
     EXPECT_TRUE(l.lead.encloses(l.pet)) << name;
   }
@@ -182,7 +182,7 @@ TEST(Deck, BoxesInsideAndTappableBoxesLargeAndApart) {
         for (int i = 0; i < l.rowCount; ++i) {
           EXPECT_TRUE(area.encloses(l.rows[i].row)) << what;
           EXPECT_FALSE(l.rows[i].row.overlaps(l.foot)) << what;
-          EXPECT_EQ(l.rows[i].row.h, desk == DeskPin::On ? v2::ROW1_H : v2::ROW_H) << what;
+          EXPECT_EQ(l.rows[i].row.h, desk == DeskPin::On ? agentui::ROW1_H : agentui::ROW_H) << what;
           if (page == 0) {
             EXPECT_FALSE(l.rows[i].row.overlaps(l.lead)) << what;
           }
@@ -238,10 +238,10 @@ TEST(Deck, NoFiguresAgesOrFrames) {
         EXPECT_TRUE(l.head.battery.encloses(op.box)) << name;
       }
       if (op.kind == Kind::RoundFrame) {
-        EXPECT_TRUE(l.foot.encloses(op.box) && op.box.w == v2::DOT) << name;
+        EXPECT_TRUE(l.foot.encloses(op.box) && op.box.w == agentui::DOT) << name;
       }
       // Rules: only the one between the lead and the rows, when both are drawn.
-      if (op.kind == Kind::Fill && op.box.h == v2::W_LINE && op.box.w == l.rule.w && op.box.x == l.rule.x) {
+      if (op.kind == Kind::Fill && op.box.h == agentui::W_LINE && op.box.w == l.rule.w && op.box.x == l.rule.x) {
         EXPECT_EQ(op.box.y, l.rule.y) << name;
         EXPECT_TRUE(l.leadShown && l.rowCount > 0) << name;
       }
@@ -582,13 +582,14 @@ TEST(Deck, DeskModeIsOneLineRowsAndThePinUnderlined) {
   EXPECT_EQ(hitDeck(l, l.pin.x + l.pin.w / 2, l.pin.y + l.pin.h / 2), DeckHit::Pin);
   bool underline = false;
   for (const auto& op : c.ops()) {
-    underline |= op.kind == Kind::Fill && op.box.h == v2::W_HEAVY && op.box.w == v2::GLYPH_M && l.pin.encloses(op.box);
+    underline |=
+        op.kind == Kind::Fill && op.box.h == agentui::W_HEAVY && op.box.w == agentui::GLYPH_M && l.pin.encloses(op.box);
   }
   EXPECT_TRUE(underline);
   EXPECT_EQ(count(c, agentglyph::pin32), 1);
   ASSERT_EQ(l.rowCount, 5);
   for (int i = 0; i < l.rowCount; ++i) {
-    EXPECT_EQ(l.rows[i].row.h, v2::ROW1_H);
+    EXPECT_EQ(l.rows[i].row.h, agentui::ROW1_H);
     for (const auto& op : c.ops()) {
       if (op.kind != Kind::Text || !l.rows[i].row.encloses(op.box)) continue;
       EXPECT_EQ(op.font, Font::ReadBold) << op.text;
@@ -602,12 +603,12 @@ TEST(Deck, DeskModeIsOneLineRowsAndThePinUnderlined) {
   DeckLayout ol;
   layoutDeck(scenes::X4PRO_AREA, ov, ol);
   EXPECT_TRUE(ol.lead.y == l.lead.y && ol.lead.h == l.lead.h);
-  EXPECT_EQ(ol.rows[0].row.h, v2::ROW_H);
+  EXPECT_EQ(ol.rows[0].row.h, agentui::ROW_H);
   RecordCanvas oc;
   drawDeck(oc, ol, ov);
   EXPECT_EQ(count(oc, agentglyph::pin32), 1);
   for (const auto& op : oc.ops()) {
-    EXPECT_FALSE(op.kind == Kind::Fill && op.box.h == v2::W_HEAVY && ol.pin.encloses(op.box));
+    EXPECT_FALSE(op.kind == Kind::Fill && op.box.h == agentui::W_HEAVY && ol.pin.encloses(op.box));
   }
   // The pin's state is cosmetic, not urgent: the activity repaints it on the tap itself.
   EXPECT_EQ(urgentHash(v), urgentHash(ov));
@@ -702,7 +703,7 @@ TEST(Dock, NeverReceivedIsAnEmptyDock) {
       EXPECT_TRUE(op.text == "5h" || op.text == "wk") << op.text;
     }
     if (op.kind == Kind::Fill) {
-      EXPECT_EQ(op.box.h, v2::W_LINE);  // the track alone: no fill, no tick
+      EXPECT_EQ(op.box.h, agentui::W_LINE);  // the track alone: no fill, no tick
       ++tracks;
     }
     EXPECT_NE(op.kind, Kind::Hatch);

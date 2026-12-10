@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK) && defined(CROSSPOINT_AGENTLINK_BLE)
 #include "AgentPairActivity.h"
 
+#include <AgentUi/Tokens.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
@@ -16,17 +17,19 @@
 using agentscreens::Box;
 
 namespace {
-constexpr int DIGIT = 80;      // glyph cell
-constexpr int ADVANCE = 60;    // the digits are 12 of 24 units wide: cells overlap their margins
-constexpr int GROUP_GAP = 24;  // "123 456"
-constexpr int RUNE = 96;
-constexpr int RUNE_GAP = 40;
-constexpr int NAME_GAP = 28;
+// Kit II's sizes (REFINE.md 6.11): the 48 px Bluetooth glyph, the passkey in 48 px digits, the PC's
+// name in Label.
+constexpr int DIGIT = agentui::GLYPH_L;       // glyph cell
+constexpr int ADVANCE = 36;                   // the digits are 12 of 24 units wide: cells overlap their margins
+constexpr int GROUP_GAP = agentui::GAP_ZONE;  // "123 456"
+constexpr int RUNE = agentui::GLYPH_L;
+constexpr int RUNE_GAP = 2 * agentui::GAP_ZONE;
+constexpr int NAME_GAP = agentui::GAP_ZONE;
 
 const agentglyph::Glyph* const DIGITS[10] = {
-    &agentglyph::digit0_80, &agentglyph::digit1_80, &agentglyph::digit2_80, &agentglyph::digit3_80,
-    &agentglyph::digit4_80, &agentglyph::digit5_80, &agentglyph::digit6_80, &agentglyph::digit7_80,
-    &agentglyph::digit8_80, &agentglyph::digit9_80,
+    &agentglyph::digit0_48, &agentglyph::digit1_48, &agentglyph::digit2_48, &agentglyph::digit3_48,
+    &agentglyph::digit4_48, &agentglyph::digit5_48, &agentglyph::digit6_48, &agentglyph::digit7_48,
+    &agentglyph::digit8_48, &agentglyph::digit9_48,
 };
 }  // namespace
 
@@ -91,14 +94,14 @@ void AgentPairActivity::loop() {
 
 void AgentPairActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  backBox = agentscreens::drawHeader(renderer, "", &agentglyph::bt28);
+  backBox = agentscreens::drawHeader(renderer, "", &agentglyph::bt24);
   const Box area = agentscreens::screenArea(renderer);
   const int top = area.y + agentscreens::HEADER_H;
   // The PC's name, whole or cut in the middle, under the digits (only once a PC has linked).
   const int nameH = host[0] ? NAME_GAP + renderer.getLineHeight(UI_12_FONT_ID) : 0;
   const int blockH = RUNE + RUNE_GAP + DIGIT + nameH;
   const int y = top + (area.y + area.h - top - blockH) / 2;
-  agentscreens::drawGlyph(renderer, agentglyph::bt96, area.x + (area.w - RUNE) / 2, y);
+  agentscreens::drawGlyph(renderer, agentglyph::bt48, area.x + (area.w - RUNE) / 2, y);
 
   char digits[8];
   snprintf(digits, sizeof(digits), "%06u", static_cast<unsigned>(passkey % 1000000u));

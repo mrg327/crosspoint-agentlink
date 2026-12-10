@@ -13,7 +13,7 @@ using agentui::Font;
 namespace {
 
 const char* fontName(const Font f) {
-  static const char* const names[] = {"Title", "Body", "BodyBold", "Label", "LabelBold", "Code", "CodeBold", "Tiny"};
+  static const char* const names[] = {"Read", "ReadBold", "Label", "LabelBold", "Fine", "FineBold"};
   return names[static_cast<int>(f)];
 }
 

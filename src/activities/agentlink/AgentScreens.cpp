@@ -3,6 +3,7 @@
 
 #include <AgentLink/Repaint.h>
 #include <AgentUi/Deck.h>
+#include <AgentUi/Parts.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "AgentCanvas.h"
 #include "MappedInputManager.h"
 #include "fontIds.h"
 
@@ -108,32 +110,21 @@ void drawGlyph(const GfxRenderer& renderer, const agentglyph::Glyph& g, const in
   }
 }
 
-Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph::Glyph* right) {
+Box drawHeader(const GfxRenderer& renderer, const char* title, const agentglyph::Glyph* glyph) {
+  // Kit II's head (REFINE.md 3.6): back, the screen's 24 px glyph, a Label name, the battery.
   const Box area = screenArea(renderer);
-  const Box back{area.x + 4, area.y, 56, HEADER_H};
-  drawGlyph(renderer, agentglyph::back28, back.x + (back.w - 28) / 2, area.y + (HEADER_H - 28) / 2);
-  int titleRight = area.x + area.w - 16;
-  if (right) {
-    titleRight -= right->size + 12;
-    drawGlyph(renderer, *right, area.x + area.w - 16 - right->size, area.y + (HEADER_H - right->size) / 2);
-  }
-  // Battery: an outline with a nub, filled in quarters (so it changes rarely).
-  {
-    constexpr int bw = 26, bh = 14;
-    const int bx = titleRight - bw - 4;
-    const int by = area.y + (HEADER_H - bh) / 2;
-    renderer.drawRect(bx, by, bw, bh, 2, true);
-    renderer.fillRect(bx + bw, by + 4, 3, bh - 8, true);
-    const int quarters = (std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25;
-    if (quarters > 0) renderer.fillRect(bx + 4, by + 4, (bw - 8) * quarters / 4, bh - 8, true);
-    titleRight = bx - 12;
-  }
-  const int titleX = back.x + back.w + 4;
-  const int lineH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-  const std::string t = renderer.truncatedText(NOTOSANS_18_FONT_ID, title, titleRight - titleX, EpdFontFamily::BOLD);
-  renderer.drawText(NOTOSANS_18_FONT_ID, titleX, area.y + (HEADER_H - lineH) / 2, t.c_str(), true, EpdFontFamily::BOLD);
-  renderer.fillRect(area.x, area.y + HEADER_H - 2, area.w, 2, true);
-  return back;
+  agentui::HeadSpec spec;
+  spec.glyph = glyph != nullptr;
+  agentui::HeadLayout layout;
+  agentui::layoutHead(agentui::Box{area.x, area.y, area.w, area.h}, spec, layout);
+  agentui::HeadView view;
+  view.back = &agentglyph::back24;
+  view.glyph = glyph;
+  view.name = title;
+  view.battery = static_cast<int8_t>((std::min<int>(powerManager.getBatteryPercentage(), 100) + 12) / 25);
+  GfxCanvas canvas(renderer);
+  agentui::drawHead(canvas, layout, view);
+  return Box{layout.back.x, layout.back.y, layout.back.w, layout.back.h};
 }
 
 bool wentBack(const MappedInputManager& input, const Box& backBox) {

@@ -54,6 +54,22 @@ size_t firstLine(const char* t) {
 
 // ---- The excerpt
 
+TurnChips turnChipsOf(const agentlink::TurnFigures& t) {
+  TurnChips c;
+  c.has = t.has;
+  c.tp = t.tp;
+  c.fc = t.fc;
+  c.la = t.la;
+  c.lr = t.lr;
+  c.dur = t.dur;
+  return c;
+}
+
+uint8_t exitCodeOf(const Session& s) {
+  if (s.exit == agentlink::EXIT_NONE || s.exit < 0) return NO_EXIT;
+  return static_cast<uint8_t>(s.exit > 254 ? 254 : s.exit);
+}
+
 void setFocusExcerpt(FocusExcerpt& out, const ReviewKind kind, const char* text, size_t len, bool cut) {
   if (!text) len = 0;
   if (len > FOCUS_TEXT_MAX) {
@@ -193,10 +209,10 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
   if (out.excerpt.len == 0) out.content = FocusContent::None;
 }
 
-void focusNowFrom(const Session& s, const bool waiting, const bool asks, const uint32_t nowUnix, const uint8_t privacy,
-                  FocusView& out, const agentlink::Graph* graph) {
+void focusNowFrom(const Session& s, const bool waiting, const uint32_t nowUnix, const uint8_t privacy, FocusView& out,
+                  const agentlink::Graph* graph) {
   const bool meta = privacy == AL_PRIVACY_META;
-  out.look = sessionLook(agentlink::shownState(s), waiting, asks);
+  out.state = sessionState(agentlink::shownState(s), waiting);
   out.agent = s.agent;
   out.job = s.agent == AL_AGENT_SHELL;
   out.working = s.state == AL_SESS_STATE_WORK || s.state == AL_SESS_STATE_START;
@@ -219,6 +235,8 @@ void focusNowFrom(const Session& s, const bool waiting, const bool asks, const u
   // A job: its time against its estimate while it runs, its exit status and length once it ended.
   out.jobRunning = out.job && out.working;
   out.exitCode = exitCodeOf(s);
+  // A job that exited non-zero failed, whatever state the session reports: one fact, one glyph.
+  if (out.job && !out.jobRunning && out.exitCode != NO_EXIT && out.exitCode != 0) out.state = State::Error;
   out.jobFill = -1;
   if (out.jobRunning) {
     out.jobS = (nowUnix > s.t0 && s.t0 > 0) ? nowUnix - s.t0 : 0;
@@ -451,17 +469,17 @@ int sheetOrder(const FocusAct act) {
 int layoutFoot(const Box& area, const FocusView& v, FocusLayout& out, int* rowActs, int& rowCount) {
   bool deny = false;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) deny = deny || v.acts[i].act == FocusAct::Deny;
-  int sheetActs[v2::SHEET_ROWS];
-  bool tall[v2::SHEET_ROWS] = {};
+  int sheetActs[SHEET_ROWS];
+  bool tall[SHEET_ROWS] = {};
   int rows = 0;
   for (int order = 0; order < FOCUS_SHEET_ORDER; ++order) {
-    for (int i = 0; i < v.actCount && i < FOCUS_ACTS && rows < v2::SHEET_ROWS; ++i) {
+    for (int i = 0; i < v.actCount && i < FOCUS_ACTS && rows < SHEET_ROWS; ++i) {
       if (placeOf(v, v.acts[i], deny) != Place::Sheet || sheetOrder(v.acts[i].act) != order) continue;
       tall[rows] = v.acts[i].act == FocusAct::Always;
       sheetActs[rows++] = i;
     }
   }
-  v2::layoutSheet(area, rows, tall, out.sheet);
+  layoutSheet(area, rows, tall, out.sheet);
   for (int k = 0; k < rows; ++k) out.sheetAct[k] = static_cast<int8_t>(sheetActs[k]);
   rowCount = 0;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
@@ -482,7 +500,7 @@ void placeFoot(const FocusView& v, const int rows, FocusLayout& out) {
     for (int k = 0; k < rows; ++k) out.acts[out.sheetAct[k]] = out.sheet.rows[k];
     return;
   }
-  for (int s = 0; s < v2::BAR_SLOTS; ++s) {
+  for (int s = 0; s < BAR_SLOTS; ++s) {
     if (out.barAct[s] >= 0) out.acts[out.barAct[s]] = out.bar.slots[s];
   }
 }
@@ -495,10 +513,10 @@ void layoutRequest(const Box& area, const FocusView& v, FocusLayout& out) {
   // The title row: the kind in the glyph column, the title, the waiting requests' tag at the right
   // and a form's question tag before it.
   Box title = out.titleRow;
-  title.cutLeft(v2::INDENT_GLYPH);
+  title.cutLeft(INDENT_GLYPH);
   if (v.waitCount > 1 && !v.lost) {
     out.pill = title.cutRight(FOCUS_TAG_W);
-    title.cutRight(v2::GAP);
+    title.cutRight(GAP);
   }
   if (v.variant == FocusVariant::Form) out.qpill = title.cutRight(FOCUS_QTAG_W);
 
@@ -509,14 +527,14 @@ void layoutRequest(const Box& area, const FocusView& v, FocusLayout& out) {
   } else {
     for (int k = options - 1; k >= 0; --k) {
       out.acts[optionActs[k]] = block.cutBottom(FOCUS_OPTION_H);
-      block.cutBottom(k > 0 ? v2::GAP : v2::GAP_ZONE);
+      block.cutBottom(k > 0 ? GAP : GAP_ZONE);
     }
     if (v.variant == FocusVariant::Question || v.variant == FocusVariant::Form) {
-      const int maxQ = FOCUS_QUESTION_LINES * v2::PITCH_READ;
+      const int maxQ = FOCUS_QUESTION_LINES * PITCH_READ;
       out.question = block.cutTop(block.h < maxQ ? block.h : maxQ);
     } else {
       out.content = block;
-      out.lineH = v.content == FocusContent::Plan ? v2::PITCH_READ : v2::PITCH_FINE;
+      out.lineH = v.content == FocusContent::Plan ? PITCH_READ : PITCH_FINE;
       out.boxLines = block.h > 0 ? block.h / out.lineH : 0;
       out.text = Box{block.x, block.y, block.w, out.boxLines * out.lineH};
     }
@@ -537,27 +555,27 @@ void layoutNow(const Box& area, const FocusView& v, FocusLayout& out) {
     if (v.acts[i].act == FocusAct::Message) message = i;
     if (v.acts[i].act == FocusAct::Unqueue) unqueue = i;
   }
-  const Box col = v2::column(area);
-  out.state = Box{col.x, out.head.head.bottom() + v2::UNIT, col.w, v2::ROW_H};
-  const int top = out.state.bottom() + v2::UNIT;
-  out.block = Box{col.x, top, col.w, out.notice.y - v2::UNIT - top};
+  const Box col = column(area);
+  out.state = Box{col.x, out.head.head.bottom() + UNIT, col.w, ROW_H};
+  const int top = out.state.bottom() + UNIT;
+  out.block = Box{col.x, top, col.w, out.notice.y - UNIT - top};
   Box b = out.block;
   if (v.job) {
-    out.job = b.cutTop(v2::ROW1_H);
-    b.cutTop(v2::GAP_ZONE);
+    out.job = b.cutTop(ROW1_H);
+    b.cutTop(GAP_ZONE);
   }
   if (v.qd[0]) {
-    out.queued = b.cutBottom(v2::ROW1_H);
-    b.cutBottom(v2::GAP_ZONE);
+    out.queued = b.cutBottom(ROW1_H);
+    b.cutBottom(GAP_ZONE);
     if (unqueue >= 0) {
-      out.acts[unqueue] = Box{out.queued.right() - v2::TOUCH_MIN, out.queued.y, v2::TOUCH_MIN, v2::ROW1_H};
+      out.acts[unqueue] = Box{out.queued.right() - TOUCH_MIN, out.queued.y, TOUCH_MIN, ROW1_H};
     }
   }
   for (int k = nr - 1; k >= 0; --k) {
     out.acts[replies[k]] = b.cutBottom(FOCUS_OPTION_H);
-    b.cutBottom(k > 0 ? v2::GAP : v2::GAP_ZONE);
+    b.cutBottom(k > 0 ? GAP : GAP_ZONE);
   }
-  out.lineH = v2::PITCH_READ;
+  out.lineH = PITCH_READ;
   out.boxLines = b.h > 0 ? b.h / out.lineH : 0;
   out.content = Box{b.x, b.y, b.w, out.boxLines * out.lineH};
   out.text = out.content;
@@ -568,14 +586,14 @@ void layoutNow(const Box& area, const FocusView& v, FocusLayout& out) {
 
 // Details (6.7): four lines of tags under the head, a rule, the map, the foot line at the bottom.
 void layoutTrail(const Box& area, FocusLayout& out) {
-  const Box col = v2::column(area);
-  const int top = out.head.head.bottom() + v2::UNIT;
-  for (int k = 0; k < FOCUS_TAG_LINES; ++k) out.tagLines[k] = Box{col.x, top + k * v2::FOOT_H, col.w, v2::FOOT_H};
-  const int ruleY = out.tagLines[FOCUS_TAG_LINES - 1].bottom() + v2::UNIT;
-  out.rule = v2::ruleAt(area, ruleY);
-  out.trailFoot = Box{col.x, area.bottom() - v2::FOOT_H, col.w, v2::FOOT_H};
-  const int mapY = ruleY + v2::GAP_ZONE;
-  const int fit = (out.trailFoot.y - v2::GAP_ZONE - mapY) / FOCUS_CELL_H;
+  const Box col = column(area);
+  const int top = out.head.head.bottom() + UNIT;
+  for (int k = 0; k < FOCUS_TAG_LINES; ++k) out.tagLines[k] = Box{col.x, top + k * FOOT_H, col.w, FOOT_H};
+  const int ruleY = out.tagLines[FOCUS_TAG_LINES - 1].bottom() + UNIT;
+  out.rule = ruleAt(area, ruleY);
+  out.trailFoot = Box{col.x, area.bottom() - FOOT_H, col.w, FOOT_H};
+  const int mapY = ruleY + GAP_ZONE;
+  const int fit = (out.trailFoot.y - GAP_ZONE - mapY) / FOCUS_CELL_H;
   const int need = (FOCUS_NODES + FOCUS_TRAIL_COLS - 1) / FOCUS_TRAIL_COLS;
   const int cols = col.w / FOCUS_CELL_W < FOCUS_TRAIL_COLS ? col.w / FOCUS_CELL_W : FOCUS_TRAIL_COLS;
   out.grid = Box{col.x, mapY, cols * FOCUS_CELL_W, (fit < need ? fit : need) * FOCUS_CELL_H};
@@ -585,14 +603,14 @@ void layoutTrail(const Box& area, FocusLayout& out) {
 
 void focusTitle(const FocusLayout& l, Box* glyph, Box* title) {
   Box row = l.titleRow;
-  *glyph = row.cutLeft(v2::GLYPH_COL);
-  row.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
+  *glyph = row.cutLeft(GLYPH_COL);
+  row.cutLeft(INDENT_GLYPH - GLYPH_COL);
   const Box& tag = !l.qpill.empty() ? l.qpill : l.pill;
-  if (!tag.empty()) row.w = tag.x - v2::GAP - row.x;
+  if (!tag.empty()) row.w = tag.x - GAP - row.x;
   *title = row;
 }
 
-Box focusEar(const FocusLayout& l) { return l.content.empty() ? Box{} : v2::dogEar(l.content); }
+Box focusEar(const FocusLayout& l) { return l.content.empty() ? Box{} : dogEar(l.content); }
 
 void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
   out = FocusLayout{};
@@ -609,24 +627,24 @@ void layoutFocus(const Box& area, const FocusView& v, FocusLayout& out) {
     }
   }
   const bool expired = shown == FocusLeaf::Now && v.onPc && v.pcWhy == AL_CLEAR_WHY_EXPIRED;
-  v2::HeadSpec head;
+  HeadSpec head;
   head.glyph = false;
   head.timer = request || expired;
   head.pages = out.pageCount;
-  v2::HeadLayout hl;
-  v2::layoutHead(area, head, hl);
+  HeadLayout hl;
+  layoutHead(area, head, hl);
   out.head = FocusHead{hl.head, hl.back, hl.timer, hl.dots};
   out.leaf = Box{area.x, out.head.head.bottom(), area.w, area.bottom() - out.head.head.bottom()};
 
   // The Request page's zones, the same for every request (REFINE.md 6.5); the notice line and the bar
   // are the Now page's too.
-  const Box col = v2::column(area);
-  out.titleRow = Box{col.x, out.head.head.bottom() + v2::UNIT, col.w, v2::ROW1_H};
-  out.note = Box{col.x, out.titleRow.bottom(), col.w, v2::FOOT_H};
-  out.notice = v2::noticeLine(area);
-  v2::layoutBar(area, out.bar);
-  const int blockY = out.note.bottom() + v2::UNIT;
-  out.block = Box{col.x, blockY, col.w, out.notice.y - v2::UNIT - blockY};
+  const Box col = column(area);
+  out.titleRow = Box{col.x, out.head.head.bottom() + UNIT, col.w, ROW1_H};
+  out.note = Box{col.x, out.titleRow.bottom(), col.w, FOOT_H};
+  out.notice = noticeLine(area);
+  layoutBar(area, out.bar);
+  const int blockY = out.note.bottom() + UNIT;
+  out.block = Box{col.x, blockY, col.w, out.notice.y - UNIT - blockY};
 
   if (v.handed) {
     return;  // the PC and its words fill the page; nothing to act on
@@ -651,13 +669,13 @@ Box trailCell(const FocusLayout& l, const int i) {
 Box trailGlyphBox(const Box& cell, const bool sub) {
   // The agent's line runs through the upper glyph; a sub-agent's call hangs under it. The 16 px state
   // mark takes the cell's right.
-  return Box{cell.x + v2::GAP / 2, cell.y + (sub ? v2::GLYPH_M : v2::GAP - 2), v2::GLYPH_S, v2::GLYPH_S};
+  return Box{cell.x + GAP / 2, cell.y + (sub ? GLYPH_M : GAP - 2), GLYPH_S, GLYPH_S};
 }
 
 Box focusRuleBox(const Box& row) {
   // Under the row's Label, from the glyph indent to its right edge.
-  const int x = row.x + v2::INDENT_GLYPH;
-  return Box{x, row.y + v2::UNIT + v2::PITCH_LABEL, row.right() - v2::GAP_ZONE - x, FOCUS_RULE_LINES * v2::PITCH_FINE};
+  const int x = row.x + INDENT_GLYPH;
+  return Box{x, row.y + UNIT + PITCH_LABEL, row.right() - GAP_ZONE - x, FOCUS_RULE_LINES * PITCH_FINE};
 }
 
 bool focusMore(const FocusLayout& l, const FocusView& v) {
@@ -669,10 +687,6 @@ bool focusMore(const FocusLayout& l, const FocusView& v) {
 // ---- Draw
 
 namespace {
-
-void glyphIn(Canvas& c, const ag::Glyph& g, const Box& b, const bool ink = true) {
-  c.glyph(g, b.x + (b.w - g.size) / 2, b.y + (b.h - g.size) / 2, ink);
-}
 
 // Prose wrapped into `box` in `font`, at most `maxLines` on `pitch` (0: the font's line height); the
 // last line takes the rest, cut.
@@ -721,14 +735,14 @@ const ag::Glyph* holdMark(const uint32_t holdMs) {
 // request ran out on the reader), the page dots, the battery; the lost band under it.
 void drawShell(Canvas& c, const FocusLayout& l, const FocusView& v) {
   // The head again, from the boxes kept: the same spec gives the same boxes.
-  v2::HeadSpec spec;
+  HeadSpec spec;
   spec.glyph = false;
   spec.timer = !l.head.timer.empty();
   spec.pages = l.pageCount;
-  v2::HeadLayout hl;
+  HeadLayout hl;
   const Box& h = l.head.head;  // the column's width: the area is a margin wider each side
-  v2::layoutHead(Box{h.x - v2::MARGIN, h.y, h.w + 2 * v2::MARGIN, h.h}, spec, hl);
-  v2::HeadView head;
+  layoutHead(Box{h.x - MARGIN, h.y, h.w + 2 * MARGIN, h.h}, spec, hl);
+  HeadView head;
   head.back = &ag::back24;
   head.name = v.name[0] ? v.name : nullptr;
   head.battery = v.battery;
@@ -741,15 +755,14 @@ void drawShell(Canvas& c, const FocusLayout& l, const FocusView& v) {
     head.timerGlyph = &ag::hourglass24;
     head.timer = left;
   }
-  v2::drawHead(c, hl, head);
+  drawHead(c, hl, head);
   if (!request && !l.head.timer.empty() && !v.leftS) {
     // The window ran out: the struck hourglass where the time left was (the hourglass is time left).
-    const Box g{l.head.timer.right() - v2::GLYPH_S, l.head.timer.y + (l.head.timer.h - v2::GLYPH_S) / 2, v2::GLYPH_S,
-                v2::GLYPH_S};
-    glyphIn(c, ag::hourglass24, g);
+    const Box g{l.head.timer.right() - GLYPH_S, l.head.timer.y + (l.head.timer.h - GLYPH_S) / 2, GLYPH_S, GLYPH_S};
+    glyphMid(c, ag::hourglass24, g);
     drawSmallCross(c, g.right() - 4, g.y - 2);
   }
-  if (v.lost) v2::drawLostBand(c, v2::lostBand(hl));
+  if (v.lost) drawLostBand(c, lostBand(hl));
 }
 
 // The text in the open: the review body's first lines as Review draws them, or the request's text.
@@ -764,8 +777,8 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
       // The path and "+12 -3" on the first line.
       char fig[20];
       formatDiff(fig, sizeof(fig), v.addN, v.delN);
-      const int fw = v2::textRight(c, Font::FineBold, Box{l.text.x, y, l.text.w, l.lineH}, fig);
-      const Box path{l.text.x, l.text.y, l.text.w - fw - v2::GAP, l.text.h};
+      const int fw = textRight(c, Font::FineBold, Box{l.text.x, y, l.text.w, l.lineH}, fig);
+      const Box path{l.text.x, l.text.y, l.text.w - fw - GAP, l.text.h};
       drawReviewLine(c, path, l.lineH, ex.text, ex.dropped, s, y);
       continue;
     }
@@ -774,8 +787,8 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (focusMore(l, v)) {
     // There is more: the dog-ear, on paper cleared under it.
     const Box ear = focusEar(l);
-    c.fill(ear.inset(-v2::GAP / 2), false);
-    v2::drawDogEar(c, ear);
+    c.fill(ear.inset(-GAP / 2), false);
+    drawDogEar(c, ear);
   }
 }
 
@@ -783,8 +796,8 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
 void drawSummary(Canvas& c, const FocusLayout& l, const FocusView& v) {
   Box b = l.question;
   for (uint8_t q = 0; q < v.qCount && q < agentlink::MAX_QUESTIONS; ++q) {
-    if (b.h < v2::PITCH_LABEL * 2) break;
-    v2::textLeft(c, Font::LabelBold, b.cutTop(v2::PITCH_LABEL), v.qHeads[q]);
+    if (b.h < PITCH_LABEL * 2) break;
+    textLeft(c, Font::LabelBold, b.cutTop(PITCH_LABEL), v.qHeads[q]);
     char picked[120] = {};
     size_t n = 0;
     for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
@@ -793,11 +806,11 @@ void drawSummary(Canvas& c, const FocusLayout& l, const FocusView& v) {
       n += snprintf(picked + n, sizeof(picked) - n, "%s%s", n ? ", " : "", a.label);
       if (n >= sizeof(picked) - 1) break;
     }
-    Box row = b.cutTop(v2::PITCH_LABEL);
-    glyphIn(c, n ? ag::check24 : ag::cross24, row.cutLeft(v2::GLYPH_COL));
-    row.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
-    if (n) v2::textLeft(c, Font::Label, row, picked);
-    b.cutTop(v2::GAP_ZONE);
+    Box row = b.cutTop(PITCH_LABEL);
+    glyphMid(c, n ? ag::check24 : ag::cross24, row.cutLeft(GLYPH_COL));
+    row.cutLeft(INDENT_GLYPH - GLYPH_COL);
+    if (n) textLeft(c, Font::Label, row, picked);
+    b.cutTop(GAP_ZONE);
   }
 }
 
@@ -811,9 +824,9 @@ void drawQuestion(Canvas& c, const FocusLayout& l, const FocusView& v) {
   constexpr int CAP = 16;
   LineSpan spans[CAP];
   const WrapResult r = wrapText(c, Font::Read, v.question, strlen(v.question), l.question.w, Wrap::Prose, spans, CAP);
-  const bool read = static_cast<int>(r.count) <= l.question.h / v2::PITCH_READ;
+  const bool read = static_cast<int>(r.count) <= l.question.h / PITCH_READ;
   const Font f = read ? Font::Read : Font::Label;
-  const int pitch = read ? v2::PITCH_READ : v2::PITCH_LABEL;
+  const int pitch = read ? PITCH_READ : PITCH_LABEL;
   drawWrapped(c, f, l.question, v.question, l.question.h / pitch, true, pitch);
 }
 
@@ -821,16 +834,16 @@ void drawQuestion(Canvas& c, const FocusLayout& l, const FocusView& v) {
 // cell, else that the standing rule is too long to be saved here.
 void drawNoticeLine(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (v.refused >= 0) {
-    v2::drawNotice(c, l.notice, &ag::warn24, v.reason);
+    drawNotice(c, l.notice, &ag::warn24, v.reason);
     return;
   }
   bool sheetHint = false;
   for (int k = 0; k < l.sheet.count; ++k) sheetHint = sheetHint || l.sheetAct[k] == v.holdHint;
   if (v.holdHint >= 0 && !sheetHint) {
-    v2::drawNotice(c, l.notice, &ag::hold24, v.holdText);
+    drawNotice(c, l.notice, &ag::hold24, v.holdText);
     return;
   }
-  if (v.ruleLocked && v.ruleLong) v2::drawNotice(c, l.notice, &ag::monitor24, v.ruleLong);
+  if (v.ruleLocked && v.ruleLong) drawNotice(c, l.notice, &ag::monitor24, v.ruleLong);
 }
 
 // The option rows in the content block: a request's options and picks, the Now page's replies.
@@ -839,25 +852,25 @@ void drawOptions(Canvas& c, const FocusLayout& l, const FocusView& v) {
     const FocusActView& a = v.acts[i];
     const bool row = a.act == FocusAct::Option || a.act == FocusAct::Toggle || a.act == FocusAct::Reply;
     if (!row || l.acts[i].empty()) continue;
-    v2::OptionView o;
+    OptionView o;
     o.text = a.label;
     o.picked = a.picked;
     o.check = &ag::check24;
     o.hold = v.lost ? nullptr : holdMark(focusActHoldMs(v, i));
     o.held = v.armed == i && !v.lost;
-    v2::drawOption(c, l.acts[i], o);
-    if (v.selected == i && !v.lost) c.fill(Box{l.acts[i].x + v2::GAP_ZONE, l.acts[i].bottom() - 12, 32, v2::W_HEAVY});
+    drawOption(c, l.acts[i], o);
+    if (v.selected == i && !v.lost) c.fill(Box{l.acts[i].x + GAP_ZONE, l.acts[i].bottom() - 12, 32, W_HEAVY});
   }
 }
 
 // The bar: the answers' 48 px glyphs; Type and Stop with their whole word beside the glyph.
 void drawBarCells(Canvas& c, const FocusLayout& l, const FocusView& v) {
-  v2::BarView bar;
-  for (int s = 0; s < v2::BAR_SLOTS; ++s) {
+  BarView bar;
+  for (int s = 0; s < BAR_SLOTS; ++s) {
     const int i = l.barAct[s];
     if (i < 0 || l.acts[i].empty()) continue;
     const FocusActView& a = v.acts[i];
-    v2::CellView& cell = bar.cells[s];
+    CellView& cell = bar.cells[s];
     switch (a.act) {
       case FocusAct::Deny:
         cell.glyph = &ag::cross48;
@@ -886,7 +899,7 @@ void drawBarCells(Canvas& c, const FocusLayout& l, const FocusView& v) {
     cell.chosen = v.selected == i;
     bar.present[s] = true;
   }
-  v2::drawBar(c, l.bar, bar);
+  drawBar(c, l.bar, bar);
 }
 
 // The rule whole, on up to two Fine lines under the Always row's Label.
@@ -895,12 +908,12 @@ WrapResult wrapRule(const Canvas& c, const Box& box, const char* rule, LineSpan*
 }
 
 void drawSheetPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
-  v2::SheetRow rows[v2::SHEET_ROWS];
+  SheetRow rows[SHEET_ROWS];
   int always = -1;
   for (int k = 0; k < l.sheet.count; ++k) {
     const int i = l.sheetAct[k];
     const FocusActView& a = v.acts[i];
-    v2::SheetRow& r = rows[k];
+    SheetRow& r = rows[k];
     r.text = a.label;
     r.held = v.armed == i;
     r.hint = v.holdHint == i;
@@ -940,7 +953,7 @@ void drawSheetPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
         break;
     }
   }
-  v2::drawSheet(c, l.sheet, rows, v.sheetRow);
+  drawSheet(c, l.sheet, rows, v.sheetRow);
   if (always < 0) return;
   const Box tb = focusRuleBox(l.sheet.rows[always]);
   LineSpan spans[FOCUS_RULE_LINES + 1];
@@ -948,7 +961,7 @@ void drawSheetPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
   const int n = static_cast<int>(r.count) < FOCUS_RULE_LINES ? static_cast<int>(r.count) : FOCUS_RULE_LINES;
   const bool ink = !rows[always].held;
   for (int i = 0; i < n; ++i) {
-    const int y = tb.y + i * v2::PITCH_FINE + (v2::PITCH_FINE - c.lineHeight(Font::Fine)) / 2;
+    const int y = tb.y + i * PITCH_FINE + (PITCH_FINE - c.lineHeight(Font::Fine)) / 2;
     c.text(Font::Fine, tb.x + spans[i].indent, y, v.rule + spans[i].off, spans[i].len, ink);
   }
 }
@@ -969,23 +982,22 @@ void drawRequest(Canvas& c, const FocusLayout& l, const FocusView& v) {
   // The title row: what is asked, the daemon's title, the tags.
   Box glyph, title;
   focusTitle(l, &glyph, &title);
-  glyphIn(c, titleGlyph(v), glyph);
-  v2::textLeft(c, Font::LabelBold, title, v.title);
+  glyphMid(c, titleGlyph(v), glyph);
+  textLeft(c, Font::LabelBold, title, v.title);
   if (!l.pill.empty()) {
     char fig[12];
     snprintf(fig, sizeof(fig), "%u/%u", static_cast<unsigned>(v.waitIndex), static_cast<unsigned>(v.waitCount));
-    v2::drawTag(c, l.pill, nullptr, fig);
+    drawTag(c, l.pill, nullptr, fig);
   }
   if (!l.qpill.empty() && focusSummary(v)) {
-    v2::drawTag(c, l.qpill, &ag::check24, nullptr);  // every question seen
+    drawTag(c, l.qpill, &ag::check24, nullptr);  // every question seen
   } else if (!l.qpill.empty()) {
     char fig[12];
     snprintf(fig, sizeof(fig), "%u/%u", static_cast<unsigned>(v.qIndex + 1), static_cast<unsigned>(v.qCount));
-    v2::drawTag(c, l.qpill, &ag::question24, fig);
+    drawTag(c, l.qpill, &ag::question24, fig);
   }
   if (v.note[0]) {
-    v2::textLeft(c, Font::Fine, Box{l.note.x + v2::INDENT_GLYPH, l.note.y, l.note.w - v2::INDENT_GLYPH, l.note.h},
-                 v.note);
+    textLeft(c, Font::Fine, Box{l.note.x + INDENT_GLYPH, l.note.y, l.note.w - INDENT_GLYPH, l.note.h}, v.note);
   }
   drawQuestion(c, l, v);
   drawContent(c, l, v);
@@ -997,16 +1009,16 @@ void drawRequest(Canvas& c, const FocusLayout& l, const FocusView& v) {
 
 // Read over the whole lines of `box` on PITCH_READ, never cut; true when the text goes on past them.
 bool drawProse(Canvas& c, const Box& box, const char* text) {
-  const int lines = box.h / v2::PITCH_READ;
+  const int lines = box.h / PITCH_READ;
   if (!text || !*text || lines <= 0) return false;
   constexpr int CAP = 16;
   LineSpan spans[CAP];
   const size_t len = strlen(text);
   const WrapResult r = wrapText(c, Font::Read, text, len, box.w, Wrap::Prose, spans, CAP);
   const int n = static_cast<int>(r.count) < lines ? static_cast<int>(r.count) : lines;
-  const int dy = (v2::PITCH_READ - c.lineHeight(Font::Read)) / 2;
+  const int dy = (PITCH_READ - c.lineHeight(Font::Read)) / 2;
   for (int i = 0; i < n; ++i) {
-    c.text(Font::Read, box.x + spans[i].indent, box.y + i * v2::PITCH_READ + dy, text + spans[i].off, spans[i].len);
+    c.text(Font::Read, box.x + spans[i].indent, box.y + i * PITCH_READ + dy, text + spans[i].off, spans[i].len);
   }
   return static_cast<int>(r.count) > lines || r.truncated;
 }
@@ -1015,20 +1027,20 @@ bool drawProse(Canvas& c, const Box& box, const char* text) {
 // Label lines, its age as a tag at the right.
 void drawState(Canvas& c, const FocusLayout& l, const FocusView& v) {
   Box s = l.state;
-  glyphIn(c, stateGlyph<48>(stateOf(v.look)), s.cutLeft(v2::GLYPH_COL));
-  s.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
+  glyphMid(c, stateGlyph<48>(v.state), s.cutLeft(GLYPH_COL));
+  s.cutLeft(INDENT_GLYPH - GLYPH_COL);
   const Box age = s.cutRight(FOCUS_AGE_W);
-  if (v.age[0]) v2::drawTag(c, age, &ag::clock24, v.age);
-  s.cutRight(v2::GAP);
+  if (v.age[0]) drawTag(c, age, &ag::clock24, v.age);
+  s.cutRight(GAP);
   const char* what = v.onPc ? v.pcWord : (v.working || v.job ? v.summary : nullptr);
   if (!what || !*what || s.w <= 0) return;
   LineSpan spans[FOCUS_STATE_LINES + 1];
   const WrapResult r = wrapText(c, Font::Label, what, strlen(what), s.w, Wrap::Prose, spans, FOCUS_STATE_LINES + 1);
   const int n = r.count > 1 ? FOCUS_STATE_LINES : 1;
   Box lines[FOCUS_STATE_LINES];
-  const int top = s.y + (s.h - n * v2::PITCH_LABEL) / 2;
-  for (int k = 0; k < n; ++k) lines[k] = Box{s.x, top + k * v2::PITCH_LABEL, s.w, v2::PITCH_LABEL};
-  v2::textLines(c, Font::Label, lines, n, 0, what);
+  const int top = s.y + (s.h - n * PITCH_LABEL) / 2;
+  for (int k = 0; k < n; ++k) lines[k] = Box{s.x, top + k * PITCH_LABEL, s.w, PITCH_LABEL};
+  textLines(c, Font::Label, lines, n, 0, what);
 }
 
 // A job's row: while it runs its time against its estimate as a gauge (or its time alone); once it
@@ -1037,38 +1049,38 @@ void drawJob(Canvas& c, const Box& row, const FocusView& v) {
   char fig[12] = {};
   if (v.jobS > 0) formatDuration(fig, sizeof(fig), v.jobS);
   if (v.jobRunning && v.jobFill >= 0) {
-    v2::GaugeLayout g;
-    v2::layoutGauge(Box{row.x, row.y + (row.h - v2::GAUGE_H) / 2, row.w, v2::GAUGE_H}, g);
-    v2::GaugeView gv;
+    GaugeLayout g;
+    layoutGauge(Box{row.x, row.y + (row.h - GAUGE_H) / 2, row.w, GAUGE_H}, g);
+    GaugeView gv;
     gv.fill = v.jobFill;
     gv.figure = fig;
-    v2::drawGauge(c, g, gv);
+    drawGauge(c, g, gv);
     return;
   }
   Box r = row;
   if (!v.jobRunning && v.exitCode != NO_EXIT) {
-    glyphIn(c, v.exitCode == 0 ? ag::check32 : ag::cross32, r.cutLeft(v2::GLYPH_COL));
-    r.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
+    glyphMid(c, v.exitCode == 0 ? ag::check32 : ag::cross32, r.cutLeft(GLYPH_COL));
+    r.cutLeft(INDENT_GLYPH - GLYPH_COL);
     if (v.exitCode != 0) {
       char code[8];
       snprintf(code, sizeof(code), "%u", static_cast<unsigned>(v.exitCode));
-      v2::textLeft(c, Font::Label, r, code);
+      textLeft(c, Font::Label, r, code);
     }
   }
-  if (fig[0]) v2::drawTag(c, Box{row.right() - v2::TAG_W, row.y, v2::TAG_W, row.h}, &ag::clock24, fig);
+  if (fig[0]) drawTag(c, Box{row.right() - TAG_W, row.y, TAG_W, row.h}, &ag::clock24, fig);
 }
 
 // The queued row at the content block's foot: the queue, the owner's words, the cross that drops it.
 void drawQueued(Canvas& c, const FocusLayout& l, const FocusView& v) {
   Box q = l.queued;
-  glyphIn(c, ag::queue32, q.cutLeft(v2::GLYPH_COL));
-  q.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
-  const Box cross = q.cutRight(v2::TOUCH_MIN);
-  q.cutRight(v2::GAP);
-  v2::textLeft(c, Font::Label, q, v.qd);
-  glyphIn(c, ag::cross24, cross);
+  glyphMid(c, ag::queue32, q.cutLeft(GLYPH_COL));
+  q.cutLeft(INDENT_GLYPH - GLYPH_COL);
+  const Box cross = q.cutRight(TOUCH_MIN);
+  q.cutRight(GAP);
+  textLeft(c, Font::Label, q, v.qd);
+  glyphMid(c, ag::cross24, cross);
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
-    if (v.acts[i].act == FocusAct::Unqueue && v.selected == i && !v.lost) c.fill(v2::underline(cross, v2::GLYPH_S));
+    if (v.acts[i].act == FocusAct::Unqueue && v.selected == i && !v.lost) c.fill(underline(cross, GLYPH_S));
   }
 }
 
@@ -1084,16 +1096,16 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (!v.failedTurn && message && (ask || v.previewCut)) more = true;
   if (more && !l.content.empty()) {
     const Box ear = focusEar(l);
-    c.fill(ear.inset(-v2::GAP / 2), false);
-    v2::drawDogEar(c, ear);
+    c.fill(ear.inset(-GAP / 2), false);
+    drawDogEar(c, ear);
   }
   if (!v.failedTurn && !ask && v.cardInert) {
     // A message whose words are withheld (privacy meta): its mark alone.
-    glyphIn(c, ag::bubble32, Box{l.content.x, l.content.y, v2::GLYPH_COL, v2::PITCH_READ});
+    glyphMid(c, ag::bubble32, Box{l.content.x, l.content.y, GLYPH_COL, PITCH_READ});
   }
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
     if (v.acts[i].act == FocusAct::Message && v.selected == i && !v.lost && !l.acts[i].empty()) {
-      c.fill(Box{l.content.x, l.content.bottom() - v2::W_HEAVY, v2::GLYPH_M, v2::W_HEAVY});
+      c.fill(Box{l.content.x, l.content.bottom() - W_HEAVY, GLYPH_M, W_HEAVY});
     }
   }
   drawOptions(c, l, v);
@@ -1106,24 +1118,8 @@ void drawNow(Canvas& c, const FocusLayout& l, const FocusView& v) {
 // A tag at the left of a line: its glyph in the glyph column, its word at the glyph indent, `room`
 // wide at most.
 void leadTag(Canvas& c, const Box& line, const ag::Glyph& g, const char* word, const int room) {
-  glyphIn(c, g, Box{line.x, line.y, v2::GLYPH_COL, line.h});
-  v2::textLeft(c, Font::Fine, Box{line.x + v2::INDENT_GLYPH, line.y, room, line.h}, word);
-}
-
-const ag::Glyph* modeGlyph24(const uint8_t pm) {
-  switch (pm) {
-    case AL_PERM_MODE_PLAN:
-      return &ag::plan24;
-    case AL_PERM_MODE_ACCEPT_EDITS:
-      return &ag::accept24;
-    case AL_PERM_MODE_AUTO:
-    case AL_PERM_MODE_DONT_ASK:
-      return &ag::bolt24;
-    case AL_PERM_MODE_BYPASS:
-      return &ag::warn24;
-    default:
-      return nullptr;
-  }
+  glyphMid(c, g, Box{line.x, line.y, GLYPH_COL, line.h});
+  textLeft(c, Font::Fine, Box{line.x + INDENT_GLYPH, line.y, room, line.h}, word);
 }
 
 // The four lines of tags: the model and its mode; the branch and its pull request; the context; the
@@ -1132,36 +1128,35 @@ void drawTagLines(Canvas& c, const FocusLayout& l, const FocusView& v) {
   const Box& model = l.tagLines[0];
   if (v.model[0]) {
     leadTag(c, model, v.agent == AL_AGENT_CLAUDE ? ag::spark24 : ag::bot24, v.model,
-            model.w - v2::INDENT_GLYPH - v2::GLYPH_COL);
+            model.w - INDENT_GLYPH - GLYPH_COL);
   }
-  if (const ag::Glyph* mode = modeGlyph24(v.pm)) v2::drawTag(c, model, mode, nullptr);
+  if (const ag::Glyph* mode = modeGlyph(v.pm)) drawTag(c, model, mode, nullptr);
 
   const Box& branch = l.tagLines[1];
-  constexpr int PR_W = 2 * v2::TAG_W;
-  if (v.branch[0]) leadTag(c, branch, ag::git24, v.branch, branch.w - v2::INDENT_GLYPH - PR_W - v2::GAP);
+  constexpr int PR_W = 2 * TAG_W;
+  if (v.branch[0]) leadTag(c, branch, ag::git24, v.branch, branch.w - INDENT_GLYPH - PR_W - GAP);
   if (v.pr) {
     char n[12];
     snprintf(n, sizeof(n), "%u", static_cast<unsigned>(v.pr));
-    const int w = v2::drawTag(c, Box{branch.right() - PR_W, branch.y, PR_W, branch.h}, &ag::pr24, n);
+    const int w = drawTag(c, Box{branch.right() - PR_W, branch.y, PR_W, branch.h}, &ag::pr24, n);
     // Its review: approved, or changes asked for.
     const ag::Glyph* review = v.prs == AL_PR_STATE_APPROVED  ? &ag::check24
                               : v.prs == AL_PR_STATE_CHANGES ? &ag::warn24
                                                              : nullptr;
-    if (review)
-      glyphIn(c, *review, Box{branch.right() - w - v2::GAP_ZONE - v2::GLYPH_S, branch.y, v2::GLYPH_S, branch.h});
+    if (review) glyphMid(c, *review, Box{branch.right() - w - GAP_ZONE - GLYPH_S, branch.y, GLYPH_S, branch.h});
   }
 
   const Box& ctx = l.tagLines[2];
   if (v.ctx != CTX_NONE) {
-    glyphIn(c, ag::gauges24, Box{ctx.x, ctx.y, v2::GLYPH_COL, ctx.h});
+    glyphMid(c, ag::gauges24, Box{ctx.x, ctx.y, GLYPH_COL, ctx.h});
     char fig[8];
     snprintf(fig, sizeof(fig), "%u%%", static_cast<unsigned>(v.ctx));
-    v2::GaugeLayout g;
-    v2::layoutGauge(Box{ctx.x + v2::INDENT_GLYPH, ctx.y, ctx.w - v2::INDENT_GLYPH, ctx.h}, g);
-    v2::GaugeView gv;
+    GaugeLayout g;
+    layoutGauge(Box{ctx.x + INDENT_GLYPH, ctx.y, ctx.w - INDENT_GLYPH, ctx.h}, g);
+    GaugeView gv;
     gv.fill = static_cast<int16_t>(v.ctx * 10);
     gv.figure = fig;
-    v2::drawGauge(c, g, gv);
+    drawGauge(c, g, gv);
   }
 
   // The turn: each figure a glyph and its word, left to right from the glyph column.
@@ -1171,18 +1166,18 @@ void drawTagLines(Canvas& c, const FocusLayout& l, const FocusView& v) {
   bool first = true;
   const auto tag = [&](const ag::Glyph& g, const char* word) {
     if (first) {
-      leadTag(c, turn, g, word, turn.w - v2::INDENT_GLYPH);
-      x = turn.x + v2::INDENT_GLYPH + (word ? c.textWidth(Font::Fine, word, strlen(word)) : 0);
+      leadTag(c, turn, g, word, turn.w - INDENT_GLYPH);
+      x = turn.x + INDENT_GLYPH + (word ? c.textWidth(Font::Fine, word, strlen(word)) : 0);
       first = false;
       return;
     }
-    x += v2::GAP_ZONE + v2::GAP;
+    x += GAP_ZONE + GAP;
     const int ww = word ? c.textWidth(Font::Fine, word, strlen(word)) : 0;
-    if (x + g.size + (ww ? v2::GAP + ww : 0) > turn.right()) return;  // whole or not at all
+    if (x + g.size + (ww ? GAP + ww : 0) > turn.right()) return;  // whole or not at all
     c.glyph(g, x, turn.y + (turn.h - g.size) / 2);
     x += g.size;
     if (ww) {
-      x += v2::GAP;
+      x += GAP;
       c.text(Font::Fine, x, turn.y + (turn.h - c.lineHeight(Font::Fine)) / 2, word, strlen(word));
       x += ww;
     }
@@ -1197,10 +1192,7 @@ void drawTagLines(Canvas& c, const FocusLayout& l, const FocusView& v) {
     tag(ag::files24, fig);
   }
   if ((t.has & (agentlink::TURN_LA | agentlink::TURN_LR)) && (t.la || t.lr)) {
-    char add[8], del[8];
-    formatCount(add, sizeof(add), t.la);
-    formatCount(del, sizeof(del), t.lr);
-    snprintf(fig, sizeof(fig), "+%s -%s", add, del);
+    formatDiff(fig, sizeof(fig), t.la, t.lr);
     tag(ag::diff24, fig);
   }
   if ((t.has & agentlink::TURN_TP) && t.tp) tag(ag::tests24, nullptr);
@@ -1213,7 +1205,7 @@ void drawTagLines(Canvas& c, const FocusLayout& l, const FocusView& v) {
 void drawMap(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (!v.graphIn || v.nodeCount == 0) {
     // Not in yet: the hourglass; an empty turn: the trail's own mark.
-    glyphIn(c, v.graphIn ? ag::trail32 : ag::hourglass24, l.grid);
+    glyphMid(c, v.graphIn ? ag::trail32 : ag::hourglass24, l.grid);
     return;
   }
   int shown = 0;
@@ -1224,33 +1216,31 @@ void drawMap(Canvas& c, const FocusLayout& l, const FocusView& v) {
     const TrailMark m = trailMark(v.nodes[i]);
     const Box main = trailGlyphBox(cell, false);
     const Box g = trailGlyphBox(cell, m.sub);
-    const int lineY = main.y + (v2::GLYPH_S - v2::W_LINE) / 2;
-    const int mid = main.x + v2::GLYPH_S / 2;
+    const int lineY = main.y + (GLYPH_S - W_LINE) / 2;
+    const int mid = main.x + GLYPH_S / 2;
     const int x0 = i == 0 ? mid : cell.x;
     const int x1 = i == shown - 1 ? mid : cell.right();
     if (m.sub) {
-      c.fill(Box{x0, lineY, x1 - x0, v2::W_LINE});
-      c.fill(Box{mid - v2::W_LINE / 2, lineY + v2::W_LINE, v2::W_LINE, g.y - v2::W_LINE - lineY - v2::W_LINE});
+      c.fill(Box{x0, lineY, x1 - x0, W_LINE});
+      c.fill(Box{mid - W_LINE / 2, lineY + W_LINE, W_LINE, g.y - W_LINE - lineY - W_LINE});
       // The next call of this lane in the cell beside it: the lane goes on.
       if (i + 1 < shown && (i + 1) % cols != 0) {
         const TrailMark next = trailMark(v.nodes[i + 1]);
         if (next.sub && next.lane == m.lane) {
           const Box ng = trailGlyphBox(trailCell(l, i + 1), true);
-          c.fill(Box{g.right() + v2::W_LINE, g.y + (v2::GLYPH_S - v2::W_LINE) / 2, ng.x - g.right() - 2 * v2::W_LINE,
-                     v2::W_LINE});
+          c.fill(Box{g.right() + W_LINE, g.y + (GLYPH_S - W_LINE) / 2, ng.x - g.right() - 2 * W_LINE, W_LINE});
         }
       }
     } else {
-      if (main.x - v2::W_LINE > x0) c.fill(Box{x0, lineY, main.x - v2::W_LINE - x0, v2::W_LINE});
-      if (x1 > main.right() + v2::W_LINE)
-        c.fill(Box{main.right() + v2::W_LINE, lineY, x1 - main.right() - v2::W_LINE, v2::W_LINE});
+      if (main.x - W_LINE > x0) c.fill(Box{x0, lineY, main.x - W_LINE - x0, W_LINE});
+      if (x1 > main.right() + W_LINE) c.fill(Box{main.right() + W_LINE, lineY, x1 - main.right() - W_LINE, W_LINE});
     }
     c.glyph(*m.glyph, g.x, g.y);
     if (m.running || m.failed) {
       const ag::Glyph& s = m.running ? ag::work16 : ag::error16;
-      c.glyph(s, cell.right() - s.size, g.y - v2::GAP / 2 - 2);
+      c.glyph(s, cell.right() - s.size, g.y - GAP / 2 - 2);
     }
-    if (i == v.trailSel) c.fill(v2::underline(g, v2::GLYPH_S));
+    if (i == v.trailSel) c.fill(underline(g, GLYPH_S));
   }
 }
 
@@ -1260,24 +1250,24 @@ void drawTrailFoot(Canvas& c, const FocusLayout& l, const FocusView& v) {
   if (v.trailSel < 0 || v.trailSel >= v.nodeCount) return;
   const TrailMark m = trailMark(v.nodes[v.trailSel]);
   Box f = l.trailFoot;
-  glyphIn(c, *m.glyph, f.cutLeft(v2::GLYPH_COL));
-  f.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
-  glyphIn(c, ag::monitor24, f.cutRight(v2::GLYPH_S));
-  f.cutRight(v2::GAP_ZONE);
-  const int marks = 2 * v2::GLYPH_S + v2::GAP + v2::GAP_ZONE;
-  const int w = v2::textLeft(c, Font::Fine, Box{f.x, f.y, f.w - marks, f.h}, v.trailWord);
-  if (w) f.cutLeft(w + v2::GAP_ZONE);
-  glyphIn(c, m.running ? ag::work24 : (m.failed ? ag::error24 : ag::done24), f.cutLeft(v2::GLYPH_S));
+  glyphMid(c, *m.glyph, f.cutLeft(GLYPH_COL));
+  f.cutLeft(INDENT_GLYPH - GLYPH_COL);
+  glyphMid(c, ag::monitor24, f.cutRight(GLYPH_S));
+  f.cutRight(GAP_ZONE);
+  const int marks = 2 * GLYPH_S + GAP + GAP_ZONE;
+  const int w = textLeft(c, Font::Fine, Box{f.x, f.y, f.w - marks, f.h}, v.trailWord);
+  if (w) f.cutLeft(w + GAP_ZONE);
+  glyphMid(c, m.running ? ag::work24 : (m.failed ? ag::error24 : ag::done24), f.cutLeft(GLYPH_S));
   if (m.sub) {
-    f.cutLeft(v2::GAP);
+    f.cutLeft(GAP);
     const ag::Glyph* lane = m.lane < FOCUS_LANES ? laneKindGlyph(v.la[m.lane]) : nullptr;
-    glyphIn(c, lane ? *lane : ag::agent24, f.cutLeft(v2::GLYPH_S));
+    glyphMid(c, lane ? *lane : ag::agent24, f.cutLeft(GLYPH_S));
   }
 }
 
 void drawDetails(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawTagLines(c, l, v);
-  v2::drawRule(c, l.rule);
+  drawRule(c, l.rule);
   drawMap(c, l, v);
   drawTrailFoot(c, l, v);
 }
@@ -1305,8 +1295,8 @@ void drawFocus(Canvas& c, const FocusLayout& l, const FocusView& v) {
   drawShell(c, l, v);
   if (v.handed) {
     // Open on PC went through: the PC with its check, and where to answer now on the notice line.
-    glyphIn(c, ag::monitor_ok48, l.block);
-    v2::drawNotice(c, l.notice, nullptr, v.pcWord);
+    glyphMid(c, ag::monitor_ok48, l.block);
+    drawNotice(c, l.notice, nullptr, v.pcWord);
     return;
   }
   if (v.leaf == FocusLeaf::Request && v.hasRequest) {
@@ -1391,9 +1381,8 @@ uint32_t urgentHash(const FocusView& v) {
   const bool now = !request && v.leaf != FocusLeaf::Trail;
   // The Now leaf's state matters when it turns to something that needs a look. The Trail never
   // repaints by itself.
-  const bool notable =
-      v.look == Look::NeedsYou || v.look == Look::Asks || v.look == Look::Done || v.look == Look::Failed;
-  h.byte(now && notable ? static_cast<uint8_t>(v.look) : 0xFF);
+  const bool notable = v.state == State::Wait || v.state == State::Done || v.state == State::Error;
+  h.byte(now && notable ? static_cast<uint8_t>(v.state) : 0xFF);
   // The request's content and the last message's card each show on one leaf only: a change to the
   // other leaf's content repaints nothing.
   if (request) {
@@ -1432,7 +1421,7 @@ uint32_t urgentHash(const FocusView& v) {
 uint32_t allHash(const FocusView& v) {
   agentlink::Fnv h;
   h.add(urgentHash(v));
-  h.byte(static_cast<uint8_t>(v.look));
+  h.byte(static_cast<uint8_t>(v.state));
   h.byte(static_cast<uint8_t>(v.battery));
   h.byte(static_cast<uint8_t>(v.selected));
   h.byte(static_cast<uint8_t>(v.sheetRow));

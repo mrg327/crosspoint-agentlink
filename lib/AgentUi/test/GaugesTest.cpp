@@ -28,12 +28,12 @@ TEST(Gauges, ZonesAddUp) {
   GaugesLayout l;
   layoutGauges(area, v, l);
   EXPECT_EQ(l.gauges[0].gauge.y - area.y, 64);
-  EXPECT_EQ(l.tags[0].bottom() + v2::GAP_ZONE - area.y, GAUGES_WINDOW_Y[1]);
-  EXPECT_EQ(l.tags[1].bottom() + v2::GAP_ZONE - area.y, GAUGES_RULE_Y);
+  EXPECT_EQ(l.tags[0].bottom() + agentui::GAP_ZONE - area.y, GAUGES_WINDOW_Y[1]);
+  EXPECT_EQ(l.tags[1].bottom() + agentui::GAP_ZONE - area.y, GAUGES_RULE_Y);
   EXPECT_EQ(l.rule.y - area.y, GAUGES_RULE_Y);
   for (int w = 0; w < 2; ++w) {
-    EXPECT_EQ(l.gauges[w].figure.w, v2::FIGURE_W);
-    EXPECT_EQ(l.gauges[w].figure.right(), v2::column(area).right());
+    EXPECT_EQ(l.gauges[w].figure.w, agentui::FIGURE_W);
+    EXPECT_EQ(l.gauges[w].figure.right(), agentui::column(area).right());
     EXPECT_EQ(l.tags[w].x, l.gauges[w].track.x);
   }
 }
@@ -65,7 +65,7 @@ TEST(Gauges, WindowsAndAgentsFullestFirst) {
   EXPECT_EQ(l.agentCount, 5);
   for (int i = 0; i < l.agentCount; ++i) {
     EXPECT_TRUE(scenes::X4PRO_AREA.encloses(l.agents[i]));
-    EXPECT_EQ(l.agents[i].h, v2::ROW1_H);
+    EXPECT_EQ(l.agents[i].h, agentui::ROW1_H);
     EXPECT_GT(l.agents[i].y, l.rule.y);
     // Two marks a row: the name and the figure.
     EXPECT_EQ(textsIn(c, l.agents[i]).size(), 2u);
@@ -107,8 +107,8 @@ TEST(Gauges, AHundredPercentFits) {
   for (const auto& op : c.ops()) {
     if (op.kind != Kind::Text || op.text != "100%") continue;
     ++seen;
-    EXPECT_LE(op.box.w, v2::FIGURE_W);
-    EXPECT_EQ(op.box.right(), v2::column(scenes::X4PRO_AREA).right());
+    EXPECT_LE(op.box.w, agentui::FIGURE_W);
+    EXPECT_EQ(op.box.right(), agentui::column(scenes::X4PRO_AREA).right());
   }
   EXPECT_EQ(seen, 2);
   EXPECT_TRUE(c.inside(scenes::X4PRO_AREA));
@@ -141,7 +141,7 @@ TEST(Gauges, UnknownIsAnEmptyTrackWithoutAFigure) {
   for (int w = 0; w < 2; ++w) {
     for (const auto& op : c.ops()) {
       if (!l.gauges[w].gauge.encloses(op.box)) continue;
-      EXPECT_TRUE(op.kind == Kind::Fill && op.box.h == v2::W_LINE) << "window " << w;  // the track alone
+      EXPECT_TRUE(op.kind == Kind::Fill && op.box.h == agentui::W_LINE) << "window " << w;  // the track alone
     }
     EXPECT_TRUE(textsIn(c, l.tags[w]).empty());
   }

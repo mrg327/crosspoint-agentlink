@@ -140,8 +140,8 @@ struct LegendLine {
 };
 
 struct LegendLayout {
-  v2::HeadLayout head;  // back, the Legend's glyph, the page dots, the battery
-  Box list;             // everything under the head: the page's content
+  HeadLayout head;  // back, the Legend's glyph, the page dots, the battery
+  Box list;         // everything under the head: the page's content
   uint8_t page = 0;
   uint8_t pages = 1;
   LegendLine lines[LEGEND_ROWS] = {};
