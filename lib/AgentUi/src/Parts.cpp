@@ -15,17 +15,6 @@ void glyphCentred(Canvas& canvas, const Glyph& g, const Box& box, const bool ink
   canvas.glyph(g, box.x + (box.w - g.size) / 2, box.y + (box.h - g.size) / 2, ink);
 }
 
-// One line of `text` at the left of `box`, vertically centred, cut at the end to its width. Returns
-// the width drawn.
-int textLeft(Canvas& canvas, const Font font, const Box& box, const char* text, const bool ink = true) {
-  if (!text || !*text || box.w <= 0) return 0;
-  char buf[96];
-  const size_t n = fitText(canvas, font, text, strlen(text), box.w, Cut::End, buf, sizeof(buf));
-  if (n == 0) return 0;
-  canvas.text(font, box.x, box.y + (box.h - canvas.lineHeight(font)) / 2, buf, n, ink);
-  return canvas.textWidth(font, buf, n);
-}
-
 // The hold mark or a check at the right end of `box`, in its top ROW_H; returns the x left of it.
 int markRight(Canvas& canvas, const Box& box, const Glyph* g, const int right, const bool ink = true) {
   if (!g) return right;
@@ -37,6 +26,38 @@ int markRight(Canvas& canvas, const Box& box, const Glyph* g, const int right, c
 }  // namespace
 
 Box column(const Box& area) { return Box{area.x + MARGIN, area.y, area.w - 2 * MARGIN, area.h}; }
+
+// ---- Text in boxes
+
+int textLeft(Canvas& canvas, const Font font, const Box& box, const char* text, const bool ink) {
+  if (!text || !*text || box.w <= 0) return 0;
+  char buf[96];
+  const size_t n = fitText(canvas, font, text, strlen(text), box.w, Cut::End, buf, sizeof(buf));
+  if (n == 0) return 0;
+  canvas.text(font, box.x, box.y + (box.h - canvas.lineHeight(font)) / 2, buf, n, ink);
+  return canvas.textWidth(font, buf, n);
+}
+
+void textLines(Canvas& canvas, const Font font, const Box* lines, const int count, const int indent, const char* text) {
+  constexpr int CAP = 4;
+  if (!text || !*text || count <= 0 || count >= CAP) return;
+  const int width = lines[0].w - indent;
+  if (width <= 0) return;
+  LineSpan spans[CAP];
+  const size_t len = strlen(text);
+  const WrapResult r = wrapText(canvas, font, text, len, width, Wrap::Prose, spans, count + 1);
+  const int n = static_cast<int>(r.count) < count ? static_cast<int>(r.count) : count;
+  const bool more = static_cast<int>(r.count) > count || r.truncated;
+  for (int i = 0; i < n; ++i) {
+    const LineSpan& s = spans[i];
+    const Box line{lines[i].x + (i == 0 ? indent : 0), lines[i].y, width, lines[i].h};
+    if (i == n - 1 && more) {
+      textLeft(canvas, font, line, text + s.off);
+    } else if (s.len > 0) {
+      canvas.text(font, line.x, line.y + (line.h - canvas.lineHeight(font)) / 2, text + s.off, s.len);
+    }
+  }
+}
 
 // ---- Head
 
@@ -163,7 +184,7 @@ Box underline(const Box& glyphBox, const int glyphSize) {
 
 void drawRow(Canvas& canvas, const RowLayout& layout, const RowView& view) {
   if (view.glyph) glyphCentred(canvas, *view.glyph, layout.glyph);
-  textLeft(canvas, Font::LabelBold, layout.name, view.name);
+  textLeft(canvas, view.nameFont, layout.name, view.name);
   if (!layout.line.empty()) textLeft(canvas, Font::Fine, layout.line, view.line);
   if (!layout.tag.empty() && (view.tagGlyph || view.tag)) drawTag(canvas, layout.tag, view.tagGlyph, view.tag);
   if (view.chosen) canvas.fill(underline(layout.glyph, view.glyph ? view.glyph->size : GLYPH_M));

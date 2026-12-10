@@ -23,6 +23,13 @@ using agentglyph::Glyph;
 // The column: the area less MARGIN on each side, full height.
 Box column(const Box& area);
 
+// ---- Text in boxes. One line of `text` at the left of `box`, vertically centred, cut at the end to
+// its width; returns the width drawn. `text` over the one-line boxes `lines` (`count` of them), the
+// first starting `indent` further right, every line wrapped at the first line's width; the last line
+// is cut with an ellipsis when more follows.
+int textLeft(Canvas& canvas, Font font, const Box& box, const char* text, bool ink = true);
+void textLines(Canvas& canvas, Font font, const Box* lines, int count, int indent, const char* text);
+
 // ---- Head: 56 px across the column. Left: back (a chevron in a 64 x 56 box), one glyph in the
 // glyph column, a Label name. Right, from the right edge: the battery, page dots, a timer, up to two
 // marks in 56 px boxes. The slim form (32 px, a book's running head): a 24 px glyph, the name in
@@ -105,6 +112,7 @@ void layoutRow(const Box& box, int h, bool tag, RowLayout& out);
 struct RowView {
   const Glyph* glyph = nullptr;
   const char* name = nullptr;
+  Font nameFont = Font::LabelBold;  // ReadBold in a one-line row of Desk mode
   const char* line = nullptr;
   const Glyph* tagGlyph = nullptr;
   const char* tag = nullptr;
