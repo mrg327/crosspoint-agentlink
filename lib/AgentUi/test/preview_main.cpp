@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
       fprintf(stderr, "cannot write %s\n", path.c_str());
       return 1;
     }
-    canvas.writeJson(f, scenes::SCREEN_W, scenes::SCREEN_H);
+    canvas.writeJson(f, scenes::SCREEN_W, scene.height);
     fclose(f);
     printf("%s (%zu calls)\n", path.c_str(), canvas.ops().size());
   }

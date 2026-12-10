@@ -30,7 +30,7 @@ get_filename_component(AGENTLINK_ROOT "${AGENTUI_ROOT}/../AgentLink" ABSOLUTE)
 add_library(agentui STATIC ${AGENTUI_ROOT}/src/Text.cpp ${AGENTUI_ROOT}/src/Format.cpp ${AGENTUI_ROOT}/src/Kinds.cpp
                            ${AGENTUI_ROOT}/src/Kit.cpp ${AGENTUI_ROOT}/src/Legend.cpp ${AGENTUI_ROOT}/src/Deck.cpp
                            ${AGENTUI_ROOT}/src/Gauges.cpp ${AGENTUI_ROOT}/src/Review.cpp ${AGENTUI_ROOT}/src/Focus.cpp
-                           ${AGENTUI_ROOT}/src/Pulse.cpp ${AGENTUI_ROOT}/src/Colophon.cpp ${AGENTUI_ROOT}/src/Home.cpp
+                           ${AGENTUI_ROOT}/src/Pulse.cpp ${AGENTUI_ROOT}/src/Colophon.cpp ${AGENTUI_ROOT}/src/Home.cpp ${AGENTUI_ROOT}/src/Parts.cpp
                            ${AGENTLINK_ROOT}/src/Model.cpp)
 target_include_directories(agentui PUBLIC ${AGENTUI_ROOT}/include ${AGENTUI_ROOT}/include/AgentUi
                                           ${AGENTLINK_ROOT}/include)
@@ -46,7 +46,7 @@ target_compile_options(agentui_host PRIVATE -Wall -Wextra)
 
 add_executable(AgentUiTest BoxTest.cpp TextTest.cpp FormatTest.cpp KindsTest.cpp KitTest.cpp LegendTest.cpp DeckTest.cpp
                            GaugesTest.cpp ReviewTest.cpp FocusTest.cpp FocusNowTest.cpp PulseTest.cpp ColophonTest.cpp
-                           HomeTest.cpp)
+                           HomeTest.cpp PartsTest.cpp)
 target_link_libraries(AgentUiTest PRIVATE agentui_host GTest::gtest_main)
 target_compile_options(AgentUiTest PRIVATE -Wall -Wextra)
 gtest_discover_tests(AgentUiTest)
