@@ -8,8 +8,9 @@
 
 // Gauges (docs/agentlink/overhaul/REFINE.md 6.4): the one place for figures. The two plan usage
 // windows (figure, pace tick, the time to the reset or to running out) and every agent's context
-// fill, fullest first. Opened from the Deck's usage cell. One paint on open; it never repaints by
-// itself. Back, the back mark, the left-edge swipe or Confirm leave.
+// fill, fullest first. Opened from the Deck's usage cell. One paint on open; by itself it repaints
+// only when the link is lost (the lost band over the last values) or comes back. Back, the back
+// mark, the left-edge swipe or Confirm leave.
 class AgentGaugesActivity final : public Activity {
  public:
   AgentGaugesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -21,6 +22,10 @@ class AgentGaugesActivity final : public Activity {
   bool preventAutoSleep() override { return agentscreens::requestWaiting(); }
 
  private:
+  // Builds the view from the link (or marks it lost), lays it out and asks for a paint.
+  void show();
+
+  bool shownLive = false;
   agentui::GaugesView view;
   agentui::GaugesLayout layout;
 };
