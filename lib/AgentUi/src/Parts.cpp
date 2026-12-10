@@ -184,8 +184,12 @@ Box underline(const Box& glyphBox, const int glyphSize) {
 
 void drawRow(Canvas& canvas, const RowLayout& layout, const RowView& view) {
   if (view.glyph) glyphCentred(canvas, *view.glyph, layout.glyph);
-  textLeft(canvas, view.nameFont, layout.name, view.name);
-  if (!layout.line.empty()) textLeft(canvas, Font::Fine, layout.line, view.line);
+  // A name with no line under it is centred in the row, level with the glyph.
+  const bool hasLine = !layout.line.empty() && view.line && *view.line;
+  const Box name =
+      hasLine || layout.line.empty() ? layout.name : Box{layout.name.x, layout.row.y, layout.name.w, layout.row.h};
+  textLeft(canvas, view.nameFont, name, view.name);
+  if (hasLine) textLeft(canvas, Font::Fine, layout.line, view.line);
   if (!layout.tag.empty() && (view.tagGlyph || view.tag)) drawTag(canvas, layout.tag, view.tagGlyph, view.tag);
   if (view.chosen) canvas.fill(underline(layout.glyph, view.glyph ? view.glyph->size : GLYPH_M));
 }
