@@ -281,7 +281,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | R3 Home at a glance: the first screen on Kit II (head, pips, gauge, dock, pet), the house-line glyphs at Home's sizes | 118 052 (+0) | 5 599 286 (+5 960) |
 | R4 Deck, Desk mode and Gauges on Kit II: the lead and rows, the usage cell, one gauge part; the first pass's hero, spines and dock gone | 118 052 (+0) | 5 591 922 (-7 364) |
 | R5 Focus's shell, Request page and sheet: one head with page dots, the zones of §6.5, a bar of three cells, the sheet, 32 px kind glyphs | 118 052 (+0) | 5 594 854 (+2 932) |
-| R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | @RAM@ | @FLASH@ |
+| R6 Focus's Now page and Details: the zones of §6.6, one content block, Type, More and Stop, the sheet's toggles; Details' tag lines and map of 24 px glyphs; the ribbon, cards and five buttons gone | 118 052 (+0) | 5 589 170 (-5 684) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1155,8 +1155,8 @@ message as plain text, the question with its replies, a failed turn's error, a j
 status; a queued message on its last row), the notice line and a bar of Type, More and Stop. More's
 sheet holds Open on the PC, Notify when done, Snooze 30 min and, after a job, Run again. Details
 holds the model and mode, the branch and pull request, the context and the turn's figures, then the
-map and a foot line that names the call tapped. It builds and passes its host tests. Flash @FLASH_B@ B,
-static RAM @RAM_B@ B. Watch `ALINK focus repaint: leaf now rid 0 acts <n>` (one line a paint) and
+map and a foot line that names the call tapped. It builds and passes its host tests. Flash 5 589 170 B,
+static RAM 118 052 B. Watch `ALINK focus repaint: leaf now rid 0 acts <n>` (one line a paint) and
 `ALINK cmd <n> sent: kind <n>`. Tap points are fractions of the panel: Type `0.223 0.951`, More `0.5 0.951`, Stop
 `0.777 0.951`.
 
