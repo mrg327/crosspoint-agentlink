@@ -29,7 +29,7 @@ focus-notice	4	4	4	2.20
 focus-now-done-ask	7	7	6	3.31
 focus-now-error	6	5	4	2.74
 focus-now-failed	6	5	4	2.66
-focus-now-job-ended	6	6	2	1.49
+focus-now-job-ended	6	6	2	1.69
 focus-now-job	7	7	4	2.85
 focus-now-meta	5	5	4	1.69
 focus-now-onpc	6	6	4	2.34
@@ -71,7 +71,6 @@ home-quiet	7	8	2	4.73
 home-request	9	15	2	5.56
 home-unpaired	8	8	2	5.08
 home-working	10	10	2	6.04
-kit	11	34	34	21.88
 kit2	26	44	17	8.65
 legend-1	19	19	5	7.86
 legend-2	20	21	5	8.22
