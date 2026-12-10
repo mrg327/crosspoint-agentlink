@@ -6,6 +6,8 @@ The overnight overhaul of the AgentLink screens ([PLAN.md](PLAN.md)). Built and 
 
 ## 0. The second pass (exp/folio-2)
 
+The short sheet for the second pass is [MORNING-2.md](MORNING-2.md).
+
 The owner found the first pass busy. The second pass ([REFINE.md](REFINE.md)) rebuilt every Folio
 screen on one system: the 8 px grid, three type sizes (Read, Label, Fine), a 2 px line and its 4 px
 double, one 6 px radius, frames only on what you press, the house-line glyphs at 24, 32 and 48 px,
