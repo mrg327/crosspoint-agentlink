@@ -271,6 +271,13 @@ and the Colophon, the default): `CMD:ALINK FUN 0|1|2`, a third row on the Legend
 | the audit fixes (AUDIT.md) | 117 964 (+24) | 5 573 094 (+5 356) |
 | Home (HOME.md) | 117 964 (+0) | 5 585 354 (+12 260) |
 
+The second pass ([REFINE.md](REFINE.md)), one row a stream:
+
+| | Static RAM (B) | Flash (B) |
+| --- | --- | --- |
+| before R1 (`024c0d6d`, after the bench merge) | 118 044 | 5 591 898 |
+| R1 Foundation and sheets: Kit II and the v2 tokens, linked into no screen | 118 044 (+0) | 5 591 898 (+0) |
+
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
 
@@ -957,6 +964,25 @@ without the error text. Watch `ALINK focus repaint` and `ALINK ui` lines.
     repaints once (within 3 s), not at the next unrelated paint.
 
 Without a device: `ctest --test-dir build/aui -R "UserTest|Countdown|HoldHint|Format"`.
+
+### H13. Nothing moved
+
+R1 of the second pass ([REFINE.md](REFINE.md) §8) adds Kit II (`lib/AgentUi/include/AgentUi/Parts.h`),
+the `agentui::v2` tokens and the font names `Read` and `Fine`, and links none of it into a screen:
+the build is the same size as before it (5 591 898 B of flash, 118 044 B of static RAM). It builds
+and passes its host tests; on the panel nothing should differ.
+
+1. Flash the build. Note the two size lines of `pio run -e agentlink-x4pro`: they should read
+   `RAM: ... used 118044 bytes` and `Flash: ... used 5591898 bytes`.
+2. Open Home, the Deck, Focus on a request, Review and a book with a banner. Each looks as in the
+   pictures of commit `ad8123fe` (`git show ad8123fe:docs/agentlink/overhaul/preview/home-request.png`,
+   `deck-request.png`, `focus-request-diff.png`, `review-diff-1.png`, `pulse-request.png`), and paints
+   as many times as before: one paint for each open, the same `ALINK ... repaint` lines.
+3. Nothing new in the log, no new timer: a reader left on Home with the PC idle makes no paint.
+
+Without a device: `ctest --test-dir build/aui -R "Calm|Parts"` (19 tests). The pictures of every
+scene other than `kit2` are unchanged byte for byte; `python3 lib/AgentUi/tools/explore.py pairs
+home-request` draws one beside its `ad8123fe` picture.
 
 ## 7. If something looks wrong
 
