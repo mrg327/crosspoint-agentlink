@@ -1,8 +1,6 @@
 #include "AgentUi/Legend.h"
 
-#include <cstring>
-
-#include "AgentUi/Text.h"
+#include "AgentUi/Kit.h"
 #include "AgentUi/Tokens.h"
 
 namespace agentui {
@@ -11,92 +9,115 @@ namespace {
 
 using G = LegendGroup;
 using W = LegendWord;
+using D = LegendDrawn;
 namespace ag = agentglyph;
 
 constexpr LegendItem ITEMS[] = {
-    {&ag::wait36, W::NeedsYou, G::States},
-    {&ag::question36, W::Asks, G::States},
-    {&ag::work36, W::Working, G::States},
-    {&ag::done36, W::Done, G::States},
-    {&ag::error36, W::Failed, G::States},
-    {&ag::idle36, W::Idle, G::States},
+    {&ag::wait24, W::NeedsYou, G::States, D::Glyph},
+    {&ag::work24, W::Working, G::States, D::Glyph},
+    {&ag::done24, W::Done, G::States, D::Glyph},
+    {&ag::error24, W::Failed, G::States, D::Glyph},
+    {&ag::idle24, W::Idle, G::States, D::Glyph},
 
-    {&ag::run36, W::Run, G::Calls},
-    {&ag::edit36, W::Edit, G::Calls},
-    {&ag::read36, W::Read, G::Calls},
-    {&ag::search36, W::Search, G::Calls},
-    {&ag::web36, W::Web, G::Calls},
-    {&ag::agent36, W::SubAgent, G::Calls},
-    {&ag::plan36, W::Plan, G::Calls},
-    {&ag::git36, W::Git, G::Calls},
-    {&ag::tests36, W::Tests, G::Calls},
-    {&ag::mcp36, W::Mcp, G::Calls},
-    {&ag::other36, W::Other, G::Calls},
+    {&ag::run24, W::Run, G::Kinds, D::Glyph},
+    {&ag::edit24, W::Edit, G::Kinds, D::Glyph},
+    {&ag::read24, W::Read, G::Kinds, D::Glyph},
+    {&ag::search24, W::Search, G::Kinds, D::Glyph},
+    {&ag::web24, W::Web, G::Kinds, D::Glyph},
+    {&ag::agent24, W::SubAgent, G::Kinds, D::Glyph},
+    {&ag::question24, W::Question, G::Kinds, D::Glyph},
+    {&ag::plan24, W::Plan, G::Kinds, D::Glyph},
+    {&ag::git24, W::Git, G::Kinds, D::Glyph},
+    {&ag::tests24, W::Tests, G::Kinds, D::Glyph},
+    {&ag::mcp24, W::Mcp, G::Kinds, D::Glyph},
+    {&ag::other24, W::Other, G::Kinds, D::Glyph},
 
-    {&ag::check36, W::Allow, G::Actions},
-    {&ag::cross36, W::Deny, G::Actions},
-    {&ag::always36, W::Always, G::Actions},
-    {&ag::monitor36, W::OnPc, G::Actions},
-    {&ag::eye36, W::Review, G::Actions},
-    {&ag::keyboard36, W::Type, G::Actions},
-    {&ag::send36, W::Send, G::Actions},
-    {&ag::stop36, W::Stop, G::Actions},
-    {&ag::bell36, W::Notify, G::Actions},
-    {&ag::bell_on36, W::NotifyOn, G::Actions},
-    {&ag::snooze36, W::Snooze, G::Actions},
-    {&ag::rerun36, W::RunAgain, G::Actions},
-    {&ag::queue36, W::Queued, G::Actions},
-    {&ag::library36, W::Library, G::Actions},
-    {&ag::transfer36, W::Transfer, G::Actions},
+    {&ag::check24, W::Allow, G::Acts, D::Glyph},
+    {&ag::cross24, W::Deny, G::Acts, D::Glyph},
+    {&ag::always24, W::Always, G::Acts, D::Glyph},
+    {&ag::more24, W::More, G::Acts, D::Glyph},
+    {&ag::monitor24, W::OnPc, G::Acts, D::Glyph},
+    {&ag::eye24, W::ReadAll, G::Acts, D::Glyph},
+    {&ag::keyboard24, W::Type, G::Acts, D::Glyph},
+    {&ag::send24, W::Send, G::Acts, D::Glyph},
+    {&ag::stop24, W::Stop, G::Acts, D::Glyph},
+    {&ag::bell24, W::Notify, G::Acts, D::Glyph},
+    {&ag::bell_on24, W::NotifyOn, G::Acts, D::Glyph},
+    {&ag::snooze24, W::Snooze, G::Acts, D::Glyph},
+    {&ag::rerun24, W::RunAgain, G::Acts, D::Glyph},
+    {&ag::queue24, W::Queued, G::Acts, D::Glyph},
+    {&ag::back24, W::Back, G::Acts, D::Glyph},
+    {&ag::gauges24, W::Usage, G::Acts, D::Glyph},
+    {&ag::legend24, W::Legend, G::Acts, D::Glyph},
+    {&ag::pin24, W::Desk, G::Acts, D::Glyph},
+    {&ag::library24, W::Library, G::Acts, D::Glyph},
+    {&ag::transfer24, W::Transfer, G::Acts, D::Glyph},
+    {&ag::gear24, W::Settings, G::Acts, D::Glyph},
+    {&ag::puzzle24, W::Plugins, G::Acts, D::Glyph},
+    {&ag::book24, W::Book, G::Acts, D::Glyph},
 
-    {&ag::back36, W::Back, G::Marks},
-    {&ag::plug36, W::Usb, G::Marks},
-    {&ag::bt36, W::Bluetooth, G::Marks},
-    {&ag::monitor_off36, W::PcLost, G::Marks},
-    {&ag::pin36, W::Desk, G::Marks},
-    {&ag::legend36, W::Legend, G::Marks},
-    {&ag::spark36, W::Claude, G::Marks},
-    {&ag::bot36, W::OtherAgent, G::Marks},
-    {&ag::pr36, W::PullRequest, G::Marks},
-    {&ag::files36, W::Files, G::Marks},
-    {&ag::clock36, W::Clock, G::Marks},
-    {&ag::hourglass36, W::TimeLeft, G::Marks},
-    {&ag::warn36, W::Warning, G::Marks},
-    {&ag::folder36, W::Project, G::Marks},
-    {&ag::bubble36, W::Message, G::Marks},
-    {&ag::diff36, W::Diff, G::Marks},
-    {&ag::accept36, W::AcceptEdits, G::Marks},
-    {&ag::bolt36, W::Auto, G::Marks},
-    {&ag::trail36, W::Trail, G::Marks},
-    {&ag::gear36, W::Settings, G::Marks},
-    {&ag::puzzle36, W::Plugins, G::Marks},
-    {&ag::hourglass36, W::Expired, G::Marks},
-    {&ag::hold36, W::HoldHint, G::Marks},
-    {nullptr, W::Usage5h, G::Marks},
-    {nullptr, W::UsageWeek, G::Marks},
-    {nullptr, W::Pace, G::Marks},
+    {&ag::plug24, W::Usb, G::Marks, D::Glyph},
+    {&ag::bt24, W::Bluetooth, G::Marks, D::Glyph},
+    {&ag::bt_off24, W::BluetoothOff, G::Marks, D::Glyph},
+    {&ag::monitor_off24, W::PcAbsent, G::Marks, D::Glyph},
+    {&ag::monitor_ok24, W::AnsweredOnPc, G::Marks, D::Glyph},
+    {&ag::spark24, W::Claude, G::Marks, D::Glyph},
+    {&ag::bot24, W::OtherAgent, G::Marks, D::Glyph},
+    {&ag::folder24, W::Project, G::Marks, D::Glyph},
+    {&ag::pr24, W::PullRequest, G::Marks, D::Glyph},
+    {&ag::files24, W::Files, G::Marks, D::Glyph},
+    {&ag::diff24, W::Diff, G::Marks, D::Glyph},
+    {&ag::clock24, W::Clock, G::Marks, D::Glyph},
+    {&ag::hourglass24, W::TimeLeft, G::Marks, D::Glyph},
+    {&ag::warn24, W::Warning, G::Marks, D::Glyph},
+    {&ag::bubble24, W::Message, G::Marks, D::Glyph},
+    {&ag::accept24, W::AcceptEdits, G::Marks, D::Glyph},
+    {&ag::bolt24, W::Auto, G::Marks, D::Glyph},
+    {&ag::trail24, W::Trail, G::Marks, D::Glyph},
+    {&ag::glow24, W::Glow, G::Marks, D::Glyph},
+
+    {&ag::pet24, W::Pet, G::Drawn, D::Glyph},
+    {nullptr, W::Pips, G::Drawn, D::Pips},
+    {nullptr, W::DogEar, G::Drawn, D::DogEar},
+    {&ag::hold24, W::Hold, G::Drawn, D::Glyph},
+    {&ag::hold_long24, W::HoldLong, G::Drawn, D::Glyph},
+    {&ag::hourglass24, W::Expired, G::Drawn, D::Expired},
+    {nullptr, W::LostBand, G::Drawn, D::LostBand},
+    {nullptr, W::Gauge, G::Drawn, D::Gauge},
+    {nullptr, W::Pace, G::Drawn, D::Pace},
 };
 constexpr size_t ITEM_COUNT = sizeof(ITEMS) / sizeof(ITEMS[0]);
 static_assert(ITEM_COUNT == LEGEND_WORDS, "one Legend item per word");
 
-// Walks the items in rows: a group starts a new row. Calls `visit(item, row, col, groupStart)`.
+// The settings take their caption and as many lines of the pitch as their rows cover.
+constexpr int SETTINGS_LINES = 1 + (LEGEND_SETTINGS * v2::ROW1_H + v2::PITCH_LABEL - 1) / v2::PITCH_LABEL;
+
+// Walks the lines in their pages: a caption where a group starts, then its items. A caption never ends
+// a page (it moves to the next with its first item). Calls `visit(page, line, item, group)` with item
+// -1 for a caption, and returns the pages, the settings' included: they share the last page when they
+// fit under its lines, else take a page of their own. `settingsAt` gets their page and first line.
 template <typename F>
-int walk(F&& visit) {
-  int row = 0;
-  int col = 0;
+int walk(F&& visit, int* settingsPage = nullptr, int* settingsLine = nullptr) {
+  int page = 0;
+  int line = 0;
+  const auto next = [&](const int need) {
+    if (line + need > LEGEND_ROWS) {
+      ++page;
+      line = 0;
+    }
+  };
   for (size_t i = 0; i < ITEM_COUNT; ++i) {
-    const bool groupStart = i > 0 && ITEMS[i].group != ITEMS[i - 1].group;
-    if (groupStart && col > 0) {
-      ++row;
-      col = 0;
+    if (i == 0 || ITEMS[i].group != ITEMS[i - 1].group) {
+      next(2);
+      visit(page, line++, -1, ITEMS[i].group);
     }
-    visit(i, row, col, groupStart && col == 0);
-    if (++col == LEGEND_COLS) {
-      ++row;
-      col = 0;
-    }
+    next(1);
+    visit(page, line++, static_cast<int>(i), ITEMS[i].group);
   }
-  return row + (col > 0 ? 1 : 0);
+  next(SETTINGS_LINES);
+  if (settingsPage) *settingsPage = page;
+  if (settingsLine) *settingsLine = line;
+  return page + 1;
 }
 
 }  // namespace
@@ -106,66 +127,42 @@ const LegendItem* legendItems(size_t& count) {
   return ITEMS;
 }
 
-int legendRows(const Box& area) {
-  const int h = area.h - RAIL_H - LEGEND_DOTS_H;
-  int rows = h / LEGEND_ROW_H;
-  if (rows > LEGEND_MAX_ROWS) rows = LEGEND_MAX_ROWS;
-  return rows < 1 ? 1 : rows;
-}
-
-namespace {
-
-// Grid rows the settings take on the last page.
-constexpr int SETTINGS_ROWS = (LEGEND_SETTINGS * LEGEND_SETTING_H + GAP + LEGEND_ROW_H - 1) / LEGEND_ROW_H;
-
-int gridRows() {
-  return walk([](size_t, int, int, bool) {});
-}
-
-// The settings share the last page of glyphs when they fit under it, else take a page of their own.
-bool settingsOwnPage(const Box& area) {
-  const int rows = legendRows(area);
-  const int left = gridRows() % rows;
-  return left == 0 || left + SETTINGS_ROWS > rows;
-}
-
-}  // namespace
-
-int legendPages(const Box& area) {
-  const int rows = legendRows(area);
-  return (gridRows() + rows - 1) / rows + (settingsOwnPage(area) ? 1 : 0);
+int legendPages(const Box&) {
+  return walk([](int, int, int, G) {});
 }
 
 void layoutLegend(const Box& area, const int page, LegendLayout& out) {
   out = LegendLayout{};
-  layoutRail(area, 0, out.rail);
-  Box rest = area;
-  rest.cutTop(RAIL_H);
-  out.dots = rest.cutBottom(LEGEND_DOTS_H);
-  const int rows = legendRows(area);
-  out.grid = Box{rest.x, rest.y, rest.w, rows * LEGEND_ROW_H};
-  out.pages = static_cast<uint8_t>(legendPages(area));
+  int setPage = 0;
+  int setLine = 0;
+  out.pages = static_cast<uint8_t>(walk([](int, int, int, G) {}, &setPage, &setLine));
   const int p = page < 0 ? 0 : (page >= out.pages ? out.pages - 1 : page);
   out.page = static_cast<uint8_t>(p);
-  const int firstRow = p * rows;
-  walk([&](const size_t i, const int row, const int col, const bool groupStart) {
-    if (row < firstRow || row >= firstRow + rows) return;
-    const int r = row - firstRow;
-    const int x0 = out.grid.x + out.grid.w * col / LEGEND_COLS;
-    const int x1 = out.grid.x + out.grid.w * (col + 1) / LEGEND_COLS;
-    out.cells[out.cellCount++] =
-        LegendCell{Box{x0, out.grid.y + r * LEGEND_ROW_H, x1 - x0, LEGEND_ROW_H}, static_cast<uint8_t>(i)};
-    if (groupStart && r > 0) out.rules[out.ruleCount++] = static_cast<int16_t>(out.grid.y + r * LEGEND_ROW_H);
+  v2::HeadSpec spec;
+  spec.pages = out.pages;
+  v2::layoutHead(area, spec, out.head);
+  const Box col = v2::column(area);
+  const int top = out.head.head.bottom() + v2::UNIT;
+  out.list = Box{col.x, top, col.w, area.bottom() - top};
+  const auto lineBox = [&](const int line) { return Box{col.x, top + line * v2::PITCH_LABEL, col.w, v2::PITCH_LABEL}; };
+  walk([&](const int pg, const int line, const int item, const G group) {
+    if (pg != p || out.lineCount >= LEGEND_ROWS) return;
+    out.lines[out.lineCount++] = LegendLine{lineBox(line), static_cast<int8_t>(item), group};
   });
-  if (p != out.pages - 1) return;
-  // The last page: the settings rows under what the grid holds, after a rule.
-  const int used = p * rows >= gridRows() ? 0 : gridRows() - p * rows;
-  int y = out.grid.y + used * LEGEND_ROW_H + (used > 0 ? GAP : 0);
+  if (p != setPage) return;
   out.hasSettings = true;
+  if (out.lineCount < LEGEND_ROWS) out.lines[out.lineCount++] = LegendLine{lineBox(setLine), -1, G::Settings};
+  int y = lineBox(setLine + 1).y;
   for (Box& row : out.settings) {
-    row = Box{out.grid.x + PAD, y, out.grid.w - 2 * PAD, LEGEND_SETTING_H};
-    y += LEGEND_SETTING_H;
+    row = Box{col.x, y, col.w, v2::ROW1_H};
+    y += v2::ROW1_H;
   }
+}
+
+Box legendValue(const Box& row, const int setting, const int value) {
+  const int values = LEGEND_SETTING_VALUES[setting];
+  const int x = row.right() - (values - value) * LEGEND_VALUE_W;
+  return Box{x, row.y, LEGEND_VALUE_W, row.h};
 }
 
 int hitLegendSetting(const LegendLayout& layout, const int x, const int y) {
@@ -178,98 +175,120 @@ int hitLegendSetting(const LegendLayout& layout, const int x, const int y) {
 
 namespace {
 
-// One value of a setting: up to two glyphs side by side, inverted when it is the current one.
-void drawSegment(Canvas& c, const Box& seg, const agentglyph::Glyph* a, const agentglyph::Glyph* b, const bool on) {
-  if (on) c.roundFill(seg.inset(W_HAIR), R_BTN);
-  const int w = a->size + (b ? b->size + 4 : 0);
-  int x = seg.x + (seg.w - w) / 2;
-  c.glyph(*a, x, seg.y + (seg.h - a->size) / 2, !on);
-  if (b) c.glyph(*b, x + a->size + 4, seg.y + (seg.h - b->size) / 2, !on);
+void glyphIn(Canvas& c, const ag::Glyph& g, const Box& b) {
+  c.glyph(g, b.x + (b.w - g.size) / 2, b.y + (b.h - g.size) / 2);
+}
+
+// A row's symbol in the glyph column, as the screens draw it.
+void drawSymbol(Canvas& c, const LegendItem& item, const Box& col) {
+  const int mid = col.y + col.h / 2;
+  switch (item.drawn) {
+    case D::Glyph:
+      glyphIn(c, *item.glyph, col);
+      return;
+    case D::Expired: {
+      glyphIn(c, *item.glyph, col);
+      const int gx = col.x + (col.w - item.glyph->size) / 2;
+      drawSmallCross(c, gx + item.glyph->size - 4, col.y + (col.h - item.glyph->size) / 2 - 2);
+      return;
+    }
+    case D::Pips: {
+      const ag::Glyph* pips[] = {&ag::wait16, &ag::work16};
+      const int w = v2::pipsWidth(2);
+      v2::drawPips(c, Box{col.x + (col.w - w) / 2, col.y, w, col.h}, pips, 2);
+      return;
+    }
+    case D::DogEar:
+      v2::drawDogEar(c, Box{col.x + (col.w - v2::GLYPH_S) / 2, mid - v2::GLYPH_S / 2, v2::GLYPH_S, v2::GLYPH_S});
+      return;
+    case D::LostBand:
+      v2::drawLostBand(c, Box{col.x, mid - v2::UNIT / 2, col.w, v2::UNIT});
+      return;
+    case D::Gauge:
+    case D::Pace: {
+      // The gauge's track across the column, its fill and hatched tail, or a fill with the pace tick.
+      c.fill(Box{col.x, mid - v2::W_LINE / 2, col.w, v2::W_LINE});
+      const int fill = col.w / 2;
+      c.fill(Box{col.x, mid - v2::GAUGE_FILL_H / 2, fill, v2::GAUGE_FILL_H});
+      if (item.drawn == D::Gauge) {
+        c.hatch(Box{col.x + fill, mid - v2::GAUGE_FILL_H / 2, col.w / 4, v2::GAUGE_FILL_H}, v2::UNIT);
+      } else {
+        c.fill(Box{col.x + col.w * 3 / 4, mid - v2::GAUGE_TICK_H / 2, v2::W_LINE, v2::GAUGE_TICK_H});
+      }
+      return;
+    }
+  }
+}
+
+// One value of a setting: its glyph, or two side by side; the chosen one underlined.
+void drawValue(Canvas& c, const Box& box, const ag::Glyph& a, const ag::Glyph* b, const bool chosen) {
+  const int w = a.size + (b ? v2::GAP + b->size : 0);
+  const int x = box.x + (box.w - w) / 2;
+  const int y = box.y + (box.h - a.size) / 2;
+  c.glyph(a, x, y);
+  if (b) c.glyph(*b, x + a.size + v2::GAP, y);
+  if (chosen) c.fill(v2::underline(box, a.size));
 }
 
 void drawSettings(Canvas& c, const LegendLayout& layout, const LegendView& view) {
-  namespace ag = agentglyph;
-  c.fill(Box{layout.settings[0].x, layout.settings[0].y - GAP / 2 - W_HAIR / 2, layout.settings[0].w, W_HAIR});
   for (int i = 0; i < LEGEND_SETTINGS; ++i) {
-    Box row = layout.settings[i].inset(0, GAP / 2);
-    const uint8_t values = LEGEND_SETTING_VALUES[i];
-    Box segs = row.cutRight(values * LEGEND_SEG_W);
-    c.roundFrame(segs, R_BTN, W_HAIR);
-    for (uint8_t v = 0; v < values; ++v) {
-      const Box seg = segs.cutLeft(LEGEND_SEG_W);
-      const bool on = view.settings[i] == v;
-      if (i == static_cast<int>(LegendSetting::Pips) || i == static_cast<int>(LegendSetting::Home)) {
-        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::check20, nullptr, on);
-      } else if (i == static_cast<int>(LegendSetting::Glow)) {
-        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::wait28, v == 2 ? &ag::done28 : nullptr, on);
+    const Box& row = layout.settings[i];
+    const Box mark{row.x, row.y, v2::GLYPH_COL, row.h};
+    const auto setting = static_cast<LegendSetting>(i);
+    if (setting == LegendSetting::Pips) {
+      const ag::Glyph* pips[] = {&ag::wait16, &ag::work16};
+      const int w = v2::pipsWidth(2);
+      v2::drawPips(c, Box{mark.x + (mark.w - w) / 2, mark.y, w, mark.h}, pips, 2);
+    } else {
+      glyphIn(c,
+              setting == LegendSetting::Glow  ? ag::glow24
+              : setting == LegendSetting::Fun ? ag::pet24
+                                              : ag::home24,
+              mark);
+    }
+    const int values = LEGEND_SETTING_VALUES[i];
+    const int wordX = row.x + v2::INDENT_GLYPH;
+    v2::textLeft(c, Font::Label, Box{wordX, row.y, row.right() - values * LEGEND_VALUE_W - v2::GAP - wordX, row.h},
+                 view.settingWords[i]);
+    for (int v = 0; v < values; ++v) {
+      const Box box = legendValue(row, i, v);
+      const bool chosen = view.settings[i] == v;
+      if (v == 0) {
+        drawValue(c, box, ag::cross24, nullptr, chosen);
+      } else if (setting == LegendSetting::Glow) {
+        drawValue(c, box, ag::wait24, v == 2 ? &ag::done24 : nullptr, chosen);
+      } else if (setting == LegendSetting::Fun) {
+        drawValue(c, box, ag::pet24, v == 2 ? &ag::dial24 : nullptr, chosen);
       } else {
-        drawSegment(c, seg, v == 0 ? &ag::cross20 : &ag::pet28, v == 2 ? &ag::dial28 : nullptr, on);
+        drawValue(c, box, ag::check24, nullptr, chosen);
       }
     }
-    // The setting's mark and its word.
-    const int cy = row.y + row.h / 2;
-    if (i == static_cast<int>(LegendSetting::Pips)) {
-      const Pip sample[] = {Pip::NeedsYou, Pip::Working, Pip::Finished};
-      drawPips(c, Box{row.x, cy - PIP / 2, pipsWidth(3), PIP}, sample, 3);
-    } else {
-      const ag::Glyph& mark = i == static_cast<int>(LegendSetting::Glow)   ? ag::glow28
-                              : i == static_cast<int>(LegendSetting::Home) ? ag::home28
-                                                                           : ag::pet28;
-      c.glyph(mark, row.x + (pipsWidth(3) - 28) / 2, cy - 14);
-    }
-    const char* word = view.settingWords[i];
-    if (!word || !*word) continue;
-    const int tx = row.x + pipsWidth(3) + PAD;
-    char buf[48];
-    const size_t n =
-        fitText(c, Font::Label, word, strlen(word), row.w - (tx - row.x) - GAP, Cut::End, buf, sizeof(buf));
-    c.text(Font::Label, tx, cy - LINE_H[static_cast<int>(Font::Label)] / 2, buf, n);
   }
 }
 
 }  // namespace
 
 void drawLegend(Canvas& canvas, const LegendLayout& layout, const LegendView& view) {
-  RailView rail;
-  rail.titleGlyph = &agentglyph::legend28;
-  rail.battery = view.battery;
-  drawRail(canvas, layout.rail, rail);
-  for (int i = 0; i < layout.ruleCount; ++i) {
-    canvas.fill(Box{layout.grid.x + PAD, layout.rules[i] - W_HAIR / 2, layout.grid.w - 2 * PAD, W_HAIR});
-  }
-  for (int i = 0; i < layout.cellCount; ++i) {
-    const LegendCell& cell = layout.cells[i];
-    const LegendItem& item = ITEMS[cell.item];
-    const Box& b = cell.box;
-    if (item.glyph) {
-      canvas.glyph(*item.glyph, b.x + (b.w - item.glyph->size) / 2, b.y + 12);
-      if (item.word == W::Expired) drawSmallCross(canvas, b.x + b.w / 2 + 10, b.y + 10);
-    } else {
-      // As the dock draws them: the window's label beside a short bar; the pace tick on a bar alone.
-      const Box mark{b.x + PAD, b.y + 12, b.w - 2 * PAD, 36};
-      Box bar = mark;
-      if (item.word != W::Pace) {
-        const char* label = view.windowLabel[item.word == W::Usage5h ? 0 : 1];
-        if (label && *label) {
-          const int lw = canvas.textWidth(Font::LabelBold, label, strlen(label));
-          canvas.text(Font::LabelBold, bar.x, bar.y + (bar.h - LINE_H[static_cast<int>(Font::LabelBold)]) / 2, label,
-                      strlen(label));
-          bar.cutLeft(lw + GAP);
-        }
-      }
-      const BarSpec spec{static_cast<int16_t>(item.word == W::Pace ? 400 : 600),
-                         static_cast<int16_t>(item.word == W::Pace ? 700 : -1), -1};
-      drawBar(canvas, Box{bar.x, bar.y + (bar.h - BAR_BOX_H) / 2, bar.w, BAR_BOX_H}, spec);
+  v2::HeadView head;
+  head.back = &ag::back24;
+  head.glyph = &ag::legend24;
+  head.page = layout.page;
+  head.pages = layout.pages;
+  head.battery = view.battery;
+  v2::drawHead(canvas, layout.head, head);
+  for (int i = 0; i < layout.lineCount; ++i) {
+    const LegendLine& line = layout.lines[i];
+    Box b = line.box;
+    if (line.item < 0) {
+      v2::textLeft(canvas, Font::Fine, b, view.groups[static_cast<size_t>(line.group)]);
+      continue;
     }
-    const char* word = view.words[static_cast<size_t>(item.word)];
-    if (!word || !*word) continue;
-    char buf[48];
-    const size_t n = fitText(canvas, Font::Label, word, strlen(word), b.w - 8, Cut::End, buf, sizeof(buf));
-    const int w = canvas.textWidth(Font::Label, buf, n);
-    canvas.text(Font::Label, b.x + (b.w - w) / 2, b.y + 12 + 36 + 6, buf, n);
+    const LegendItem& item = ITEMS[line.item];
+    drawSymbol(canvas, item, b.cutLeft(v2::GLYPH_COL));
+    b.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
+    v2::textLeft(canvas, Font::Label, b, view.words[static_cast<size_t>(item.word)]);
   }
   if (layout.hasSettings) drawSettings(canvas, layout, view);
-  drawPageDots(canvas, layout.dots, layout.page, layout.pages);
 }
 
 }  // namespace agentui

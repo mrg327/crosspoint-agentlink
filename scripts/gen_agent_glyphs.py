@@ -494,13 +494,11 @@ FOLIO = (
     + [(n, 28) for n in RAIL]
     + [(n, 20) for n in SMALL]
     + [("next", 28), ("diff", 28)]  # next: the banner; diff: Review's rail
-    + [("glow", 28)]  # the Legend's settings row
-    + [("pet", 28), ("dial", 28)]  # the Legend's row for Blot (a composed mask until R7) and the Colophon
     + [(n, 36) for n in RAIL + SMALL + ["check", "cross", "always", "folder"]]
     + [("hold", 20), ("hold_long", 20), ("hold", 36), ("hold_long", 36)]  # the hold mark (audit P1-8)
     + [("monitor", 20), ("plug", 20)]  # a refusal "on the PC", a locked rule; the dock without usage
     + [(n, 36) for n in ("library", "gear", "transfer", "puzzle")]  # Home's dock (HOME.md)
-    + [("bt_off", 28), ("home", 28), ("read", 96)]  # Bluetooth off; the Legend's Home row; no book yet
+    + [("bt_off", 28), ("read", 96)]  # Bluetooth off; no book yet
     + [("spark", 32)]  # the classic Home's Agents line, at its menu's icon size
 )
 
@@ -517,6 +515,7 @@ SECOND = (
     + [(n, 48) for n in FOCAL]
     + [(n, px) for n in STATES for px in (16, 28, 36, 44, 52)]
     + [("hold", 24), ("hold_long", 24)]  # beside a 24 px notice and in a cell
+    + [("pet", 24), ("dial", 24)]  # the Legend's rows and its Fun setting: Blot whole and the Colophon's dial
 )
 # The pet's parts: three bodies, six faces.
 PETS = [(f"pet_body{s}_", PET) for s in PET_BODY] + [(f"pet_{m}", FACE) for m in PET_FACE]

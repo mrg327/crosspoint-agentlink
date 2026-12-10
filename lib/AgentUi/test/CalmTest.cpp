@@ -166,6 +166,17 @@ void reviewZones(const std::string& scene, CalmZones& out) {
 
 constexpr int REVIEW_BUDGET = 12;
 
+// The Legend: its lines and settings rows are the page's content; beside them, the head.
+void legendZones(const std::string& scene, CalmZones& out) {
+  agentui::LegendLayout l;
+  agentui::layoutLegend(scenes::X4PRO_AREA, std::stoi(scene.substr(scene.find('-') + 1)) - 1, l);
+  out.heads.push_back(l.head.head);
+  out.content.push_back(l.list);
+  out.zones = {l.head.head, l.list};
+}
+
+constexpr int LEGEND_BUDGET = 8;
+
 constexpr int NOW_BUDGET = 20;
 constexpr int TRAIL_BUDGET = 22;
 
@@ -254,6 +265,11 @@ const Converted CONVERTED[] = {
     {"review-refused", "review", REVIEW_BUDGET, false, reviewZones},
     {"review-lost", "review", REVIEW_BUDGET, false, reviewZones},
     {"review-hint", "review", REVIEW_BUDGET, false, reviewZones},
+    {"legend-1", "legend", LEGEND_BUDGET, false, legendZones},
+    {"legend-2", "legend", LEGEND_BUDGET, false, legendZones},
+    {"legend-3", "legend", LEGEND_BUDGET, false, legendZones},
+    {"legend-4", "legend", LEGEND_BUDGET, false, legendZones},
+    {"legend-5", "legend", LEGEND_BUDGET, false, legendZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -355,8 +371,8 @@ Stats measure(const RecordCanvas& canvas, const Box& area, const CalmZones& z) {
       fault(s.style, "type", op, ("\"" + op.text + "\" outside Read, Label and Fine").c_str());
     }
     // C5: a hatch is the lost band (UNIT high across the column under a head) or a gauge's tail
-    // (GAUGE_FILL_H high, centred on a track that spans it).
-    if (op.kind == Kind::Hatch) {
+    // (GAUGE_FILL_H high, centred on a track that spans it); in the content, the Legend's sample of one.
+    if (op.kind == Kind::Hatch && !within(z.content, op.box)) {
       bool band = op.box.h == v2::UNIT && op.box.x == col.x && op.box.w == col.w;
       if (band) {
         bool underHead = false;
@@ -463,6 +479,12 @@ TEST(Calm, EveryDeckAndGaugesSceneIsConverted) {
 
 TEST(Calm, EveryReviewSceneIsConverted) {
   for (const std::string& name : scenes::reviewSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+}
+
+TEST(Calm, EveryLegendPageIsConverted) {
+  for (int p = 1; p <= agentui::legendPages(scenes::X4PRO_AREA); ++p) {
+    EXPECT_TRUE(convertedOf("legend-" + std::to_string(p))) << p;
+  }
 }
 
 TEST(Calm, ConvertedScenesExist) {

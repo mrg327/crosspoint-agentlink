@@ -23,18 +23,78 @@ namespace ag = agentglyph;
 namespace scenes {
 
 const char* const LEGEND_EN[agentui::LEGEND_WORDS] = {
-    "Needs you",    "Asks",          "Working", "Done",         "Failed",
-    "Idle",         "Run",           "Edit",    "Read",         "Search",
-    "Web",          "Sub-agent",     "Plan",    "Git",          "Tests",
-    "MCP",          "Other",         "Allow",   "Deny",         "Always",
-    "Open on PC",   "Review",        "Type",    "Send",         "Stop",
-    "Notify",       "Notify on",     "Snooze",  "Run again",    "Queued",
-    "Library",      "File Transfer", "Back",    "USB",          "Bluetooth",
-    "PC lost",      "Desk",          "Legend",  "Claude Code",  "Other agent",
-    "Pull request", "Files",         "Clock",   "Time left",    "Warning",
-    "Project",      "Message",       "Diff",    "Accept edits", "Auto",
-    "Trail",        "Settings",      "Plugins", "Expired",      "Hold to confirm",
-    "5-hour use",   "Week's use",    "Pace",
+    "Needs you: a request waits",
+    "Working on a turn",
+    "Done: the turn finished",
+    "Failed: the turn hit an error",
+    "Idle: no turn running",
+    "A shell command",
+    "An edit to a file",
+    "Reading a file",
+    "A search of the code",
+    "A page from the web",
+    "A sub-agent at work",
+    "A question for you",
+    "A plan to approve",
+    "Git, or the branch",
+    "Running the tests",
+    "A tool server (MCP)",
+    "Any other call",
+    "Allow: hold until it fills",
+    "Deny, or none picked",
+    "Always allow: a standing rule",
+    "More: the other answers",
+    "Open or answer on the PC",
+    "Read it all",
+    "Type a reply",
+    "Send the answers",
+    "Stop the turn: hold",
+    "Notify when done",
+    "Will notify when done",
+    "Snooze 30 min",
+    "Run the job again",
+    "Queued for the next turn",
+    "Back",
+    "Usage of the plan's windows",
+    "This legend",
+    "Desk mode: the list stays up",
+    "Library",
+    "File Transfer",
+    "Settings",
+    "Plugins",
+    "The book you read",
+    "Linked by USB",
+    "Linked by Bluetooth",
+    "Bluetooth is off",
+    "The PC is not there",
+    "Answered on the PC",
+    "Claude Code",
+    "Another agent",
+    "The project's folder",
+    "A pull request",
+    "Files changed",
+    "Lines added and removed",
+    "Time the turn took",
+    "Time left to answer",
+    "Not accepted, and why",
+    "The agent's last message",
+    "Edits made without asking",
+    "Auto mode: it asks nothing",
+    "Details: the turn's calls",
+    "Glow: the frontlight wakes",
+    "Blot: the agents' mood",
+    "A mark an agent, over a book",
+    "More to read: tap the text",
+    "Hold: the mark fills in 1 s",
+    "Hold longer: 1.5 s",
+    "Expired: answer on the PC",
+    "The link to the PC is lost",
+    "Used, and where it heads",
+    "Where an even pace would be",
+};
+
+const char* const LEGEND_GROUPS_EN[agentui::LEGEND_GROUPS] = {
+    "States", "Kinds of call", "Acts", "Marks", "Drawn", "Settings",
 };
 
 namespace {
@@ -501,11 +561,9 @@ void drawLegendPage(RecordCanvas& canvas, const Box& area, const int page) {
   agentui::LegendLayout layout;
   agentui::layoutLegend(area, page, layout);
   agentui::LegendView view;
-  view.page = layout.page;
   view.battery = 3;
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = LEGEND_EN[i];
-  view.windowLabel[0] = "5h";
-  view.windowLabel[1] = "wk";
+  for (size_t i = 0; i < agentui::LEGEND_GROUPS; ++i) view.groups[i] = LEGEND_GROUPS_EN[i];
   // The settings as they come: marks on, the glow for requests.
   view.settings[0] = 1;
   view.settings[1] = 1;

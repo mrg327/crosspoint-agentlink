@@ -19,6 +19,7 @@ constexpr int SCREEN_H = 800;
 
 // The Legend's English words, as lib/I18n/translations/english.yaml has them.
 extern const char* const LEGEND_EN[agentui::LEGEND_WORDS];
+extern const char* const LEGEND_GROUPS_EN[agentui::LEGEND_GROUPS];
 
 // One component the kit scene drew: its box and the calls it made.
 struct KitPart {

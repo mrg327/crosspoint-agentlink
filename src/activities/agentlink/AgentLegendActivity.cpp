@@ -17,69 +17,40 @@ namespace {
 
 using W = agentui::LegendWord;
 
-// The Legend's words, in the order of agentui::LegendWord.
+// The Legend's phrases, in the order of agentui::LegendWord, and its captions, in the order of
+// agentui::LegendGroup.
 constexpr StrId WORDS[] = {
-    StrId::STR_AGENTS_NEEDS_YOU,
-    StrId::STR_AGENTS_ASKS,
-    StrId::STR_AGENTS_WORKING,
-    StrId::STR_AGENTS_DONE,
-    StrId::STR_AGENTS_FAILED,
-    StrId::STR_AGENTS_IDLE,
-    StrId::STR_AGENTS_RUN,
-    StrId::STR_AGENTS_EDIT,
-    StrId::STR_AGENTS_READ,
-    StrId::STR_SEARCH,
-    StrId::STR_AGENTS_WEB,
-    StrId::STR_AGENTS_SUB_AGENT,
-    StrId::STR_AGENTS_PLAN,
-    StrId::STR_AGENTS_GIT,
-    StrId::STR_AGENTS_TESTS,
-    StrId::STR_AGENTS_MCP,
-    StrId::STR_AGENTS_OTHER,
-    StrId::STR_AGENTS_APPROVE,
-    StrId::STR_AGENTS_DENY,
-    StrId::STR_AGENTS_ALWAYS,
-    StrId::STR_AGENTS_OPEN_ON_PC,
-    StrId::STR_AGENTS_REVIEW,
-    StrId::STR_AGENTS_TYPE,
-    StrId::STR_AGENTS_SEND_SHORT,
-    StrId::STR_AGENTS_STOP,
-    StrId::STR_AGENTS_NOTIFY,
-    StrId::STR_AGENTS_NOTIFY_ON,
-    StrId::STR_AGENTS_SNOOZE,
-    StrId::STR_AGENTS_RUN_AGAIN,
-    StrId::STR_AGENTS_QUEUED,
-    StrId::STR_LIBRARY,
-    StrId::STR_FILE_TRANSFER,
-    StrId::STR_AGENTS_BACK,
-    StrId::STR_AGENTS_USB,
-    StrId::STR_BLUETOOTH,
-    StrId::STR_AGENTS_PC_LOST,
-    StrId::STR_AGENTS_DESK,
-    StrId::STR_AGENTS_LEGEND,
-    StrId::STR_AGENTS_CLAUDE,
-    StrId::STR_AGENTS_OTHER_AGENT,
-    StrId::STR_AGENTS_PULL_REQUEST,
-    StrId::STR_AGENTS_FILES,
-    StrId::STR_CLOCK,
-    StrId::STR_AGENTS_TIME_LEFT,
-    StrId::STR_AGENTS_WARNING,
-    StrId::STR_AGENTS_PROJECT,
-    StrId::STR_AGENTS_MESSAGE,
-    StrId::STR_AGENTS_DIFF,
-    StrId::STR_AGENTS_ACCEPT_EDITS,
-    StrId::STR_AGENTS_AUTO,
-    StrId::STR_AGENTS_TRAIL,
-    StrId::STR_SETTINGS_TITLE,
-    StrId::STR_PLUGINS,
-    StrId::STR_AGENTS_EXPIRED,
-    StrId::STR_AGENTS_HOLD_HINT,
-    StrId::STR_AGENTS_USAGE_5H,
-    StrId::STR_AGENTS_USAGE_WEEK,
-    StrId::STR_AGENTS_PACE,
+    StrId::STR_LEGEND_NEEDS_YOU,    StrId::STR_LEGEND_WORKING,      StrId::STR_LEGEND_DONE,
+    StrId::STR_LEGEND_FAILED,       StrId::STR_LEGEND_IDLE,         StrId::STR_LEGEND_RUN,
+    StrId::STR_LEGEND_EDIT,         StrId::STR_LEGEND_READ,         StrId::STR_LEGEND_SEARCH,
+    StrId::STR_LEGEND_WEB,          StrId::STR_LEGEND_SUB_AGENT,    StrId::STR_LEGEND_QUESTION,
+    StrId::STR_LEGEND_PLAN,         StrId::STR_LEGEND_GIT,          StrId::STR_LEGEND_TESTS,
+    StrId::STR_LEGEND_MCP,          StrId::STR_LEGEND_OTHER,        StrId::STR_LEGEND_ALLOW,
+    StrId::STR_LEGEND_DENY,         StrId::STR_LEGEND_ALWAYS,       StrId::STR_LEGEND_MORE,
+    StrId::STR_LEGEND_ON_PC,        StrId::STR_AGENTS_REVIEW,       StrId::STR_LEGEND_TYPE,
+    StrId::STR_LEGEND_SEND,         StrId::STR_LEGEND_STOP,         StrId::STR_AGENTS_NOTIFY,
+    StrId::STR_LEGEND_NOTIFY_ON,    StrId::STR_AGENTS_SNOOZE,       StrId::STR_LEGEND_RUN_AGAIN,
+    StrId::STR_LEGEND_QUEUED,       StrId::STR_AGENTS_BACK,         StrId::STR_LEGEND_USAGE,
+    StrId::STR_LEGEND_LEGEND,       StrId::STR_LEGEND_DESK,         StrId::STR_LIBRARY,
+    StrId::STR_FILE_TRANSFER,       StrId::STR_SETTINGS_TITLE,      StrId::STR_PLUGINS,
+    StrId::STR_LEGEND_BOOK,         StrId::STR_LEGEND_USB,          StrId::STR_LEGEND_BLUETOOTH,
+    StrId::STR_AGENTS_BT_OFF,       StrId::STR_LEGEND_PC_ABSENT,    StrId::STR_AGENTS_ANSWERED_PC,
+    StrId::STR_AGENTS_CLAUDE,       StrId::STR_LEGEND_OTHER_AGENT,  StrId::STR_LEGEND_PROJECT,
+    StrId::STR_LEGEND_PULL_REQUEST, StrId::STR_LEGEND_FILES,        StrId::STR_LEGEND_DIFF,
+    StrId::STR_LEGEND_CLOCK,        StrId::STR_LEGEND_TIME_LEFT,    StrId::STR_LEGEND_WARNING,
+    StrId::STR_LEGEND_MESSAGE,      StrId::STR_LEGEND_ACCEPT_EDITS, StrId::STR_LEGEND_AUTO,
+    StrId::STR_LEGEND_TRAIL,        StrId::STR_LEGEND_GLOW,         StrId::STR_LEGEND_PET,
+    StrId::STR_LEGEND_PIPS,         StrId::STR_LEGEND_DOG_EAR,      StrId::STR_LEGEND_HOLD,
+    StrId::STR_LEGEND_HOLD_LONG,    StrId::STR_LEGEND_EXPIRED,      StrId::STR_LEGEND_LOST,
+    StrId::STR_LEGEND_GAUGE,        StrId::STR_LEGEND_PACE,
 };
-static_assert(sizeof(WORDS) / sizeof(WORDS[0]) == agentui::LEGEND_WORDS, "one word per Legend item");
-static_assert(static_cast<size_t>(W::Pace) + 1 == agentui::LEGEND_WORDS, "the Legend's words end with Pace");
+static_assert(sizeof(WORDS) / sizeof(WORDS[0]) == agentui::LEGEND_WORDS, "one phrase per Legend item");
+static_assert(static_cast<size_t>(W::Pace) + 1 == agentui::LEGEND_WORDS, "the Legend's phrases end with Pace");
+constexpr StrId GROUPS[] = {
+    StrId::STR_LEGEND_STATES, StrId::STR_LEGEND_KINDS, StrId::STR_LEGEND_ACTS,
+    StrId::STR_LEGEND_MARKS,  StrId::STR_LEGEND_DRAWN, StrId::STR_SETTINGS_TITLE,
+};
+static_assert(sizeof(GROUPS) / sizeof(GROUPS[0]) == agentui::LEGEND_GROUPS, "one caption per Legend group");
 
 agentui::Box toUi(const agentscreens::Box& b) { return agentui::Box{b.x, b.y, b.w, b.h}; }
 agentscreens::Box fromUi(const agentui::Box& b) { return agentscreens::Box{b.x, b.y, b.w, b.h}; }
@@ -92,8 +63,7 @@ AgentLegendActivity::AgentLegendActivity(GfxRenderer& renderer, MappedInputManag
 void AgentLegendActivity::onEnter() {
   Activity::onEnter();
   for (size_t i = 0; i < agentui::LEGEND_WORDS; ++i) view.words[i] = I18n::getInstance().get(WORDS[i]);
-  view.windowLabel[0] = tr(STR_AGENTS_WINDOW_5H);
-  view.windowLabel[1] = tr(STR_AGENTS_WINDOW_WEEK);
+  for (size_t i = 0; i < agentui::LEGEND_GROUPS; ++i) view.groups[i] = I18n::getInstance().get(GROUPS[i]);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Pips)] = tr(STR_AGENTS_PIPS);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Glow)] = tr(STR_AGENTS_GLOW);
   view.settingWords[static_cast<int>(agentui::LegendSetting::Fun)] = tr(STR_AGENTS_BLOT);
@@ -105,7 +75,6 @@ void AgentLegendActivity::show(const int page) {
   {
     RenderLock lock(*this);
     agentui::layoutLegend(toUi(agentscreens::screenArea(renderer)), page, layout);
-    view.page = layout.page;
     view.settings[static_cast<int>(agentui::LegendSetting::Pips)] = agentlinksvc::pipsOn() ? 1 : 0;
     view.settings[static_cast<int>(agentui::LegendSetting::Glow)] = agentlinksvc::glowMode();
     view.settings[static_cast<int>(agentui::LegendSetting::Fun)] = agentlinksvc::funMode();
@@ -115,7 +84,7 @@ void AgentLegendActivity::show(const int page) {
 }
 
 void AgentLegendActivity::loop() {
-  if (agentscreens::wentBack(mappedInput, fromUi(layout.rail.back))) {
+  if (agentscreens::wentBack(mappedInput, fromUi(layout.head.back))) {
     finish();
     return;
   }
@@ -136,9 +105,14 @@ void AgentLegendActivity::loop() {
     if (next != layout.page) show(next);
     return;
   }
-  // The last page's settings: a tap moves a row to its next value (one repaint).
+  // A tap on the head's dots turns to the next page (from the last, the first). On the last page a tap
+  // on a settings row moves it to its next value (one repaint). The rows of symbols take no tap.
   int x = 0, y = 0;
   if (!mappedInput.hasTouch() || !mappedInput.wasScreenTapped(x, y)) return;
+  if (layout.head.dots.contains(x, y)) {
+    show((layout.page + 1) % layout.pages);
+    return;
+  }
   switch (agentui::hitLegendSetting(layout, x, y)) {
     case static_cast<int>(agentui::LegendSetting::Pips):
       agentlinksvc::setPips(!agentlinksvc::pipsOn());
