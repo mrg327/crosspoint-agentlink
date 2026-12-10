@@ -6,6 +6,8 @@
 
 It also writes calm.tsv beside the pictures: one line a scene with its text runs, glyphs and frames
 and its ink in percent of the picture (REFINE.md 2, C10: at most 10). CalmTest checks the other rules.
+For the book pages it prints what the running head adds over the page alone (pulse-page; REFINE.md
+7.4 asks under 0.5).
 
 Each JSON file holds the drawing calls of one scene. Text is drawn with the repo's own TTFs at the
 size the firmware rasterises them (points x 150 / 72 px), on the baseline the firmware's ascent
@@ -109,6 +111,7 @@ def main():
     if not files:
         sys.exit(f"no scenes in {src}: run build/aui/agentui_preview {src} first")
     rows = ["scene\ttexts\tglyphs\tframes\tink_percent"]
+    inks = {}
     for path in files:
         with open(path, encoding="utf-8") as f:
             scene = json.load(f)
@@ -118,7 +121,12 @@ def main():
         img.save(out, optimize=True)
         row, ink = calm_row(name, scene, img)
         rows.append(row)
+        inks[name] = ink
         print(out + (f"  (ink {ink:.1f}%, over 10%)" if ink > 10 else ""))
+    if "pulse-page" in inks:
+        for name in sorted(n for n in inks if n.startswith("pulse-") and n not in ("pulse-page", "pulse-overlay")):
+            more = inks[name] - inks["pulse-page"]
+            print(f"{name}: the head adds {more:.2f}% ink" + ("  (over 0.5)" if more >= 0.5 else ""))
     with open(os.path.join(dst, "calm.tsv"), "w", encoding="utf-8") as f:
         f.write("\n".join(rows) + "\n")
 
