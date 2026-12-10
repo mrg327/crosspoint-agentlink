@@ -355,6 +355,7 @@ void drawReview(Canvas& c, const ReviewLayout& l, const ReviewView& v) {
 
   // The path line: the kind's glyph; a diff's path (cut at its start) and its counts at the right.
   Box path = l.path;
+  if (v.lost) path.y += v2::UNIT / 2;  // clear of the lost band's hatch, which covers its top 8 px
   glyphIn(c, kindGlyph24(v), path.cutLeft(v2::GLYPH_COL));
   path.cutLeft(v2::INDENT_GLYPH - v2::GLYPH_COL);
   if (v.kind == ReviewKind::Diff && v.hasCounts) {
