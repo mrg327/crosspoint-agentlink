@@ -1,12 +1,14 @@
 # Folio: Home
 
-Home, shared by the agents and the book. Until now the agents were one line in Home's menu; the
-reader is as much an agent console as a book, and its first screen now says so. Built and
-host-tested only: **nothing has run on a panel yet**. The hardware test is
-[NOTES.md](NOTES.md) H11.
+Home is the reader's first screen, shared by the agents and the book. It is a glance (REFINE.md
+§6.1, C4): **does anything need me, and my book.** Everything else is one tap away. Built and
+host-tested only: **nothing has run on a panel yet**. The hardware test is [NOTES.md](NOTES.md) H15
+(H11 tested the first pass).
 
 Pictures are drawn on the host from the same code the reader runs
 (`lib/AgentUi/tools/preview.py`); the cover in them is a stand-in for the book's own bitmap.
+[pair-home-request](preview/pair-home-request.png) and [pair-home-quiet](preview/pair-home-quiet.png)
+show the first pass beside this one.
 
 | A request waits | Agents at work | Nothing running |
 | --- | --- | --- |
@@ -20,131 +22,140 @@ Pictures are drawn on the host from the same code the reader runs
 4. Stay honest with no PC, no agents, Bluetooth off, or no book.
 5. Cost the panel and the cell no more than the classic Home when nothing needs the owner.
 
-## 2. Options considered
+The first pass did all five with 38 marks and 11 frames; the owner found it busy. This pass does
+them with at most 28 marks, no frame, and nothing that folds.
 
-| | Option | For | Against |
-| --- | --- | --- | --- |
-| 1 | **Two cards and a dock.** Agents card above, book card below, one row of marks at the foot | Both halves visible at once; fixed places, so a tap lands where it did yesterday; reuses the Deck's hero | The hero is shorter than on the Deck (176 px of body, not 300) |
-| 2 | Two pages, Read and Agents, swiped | Each half gets the whole screen | One half is always hidden: a request waits unseen on the other page, or the book does. Each swipe is a refresh |
-| 3 | The Deck as Home, with the book as one spine | Agents fully in front | The reader stops being a reader first; no cover; library and settings one more step away |
-| 4 | One hero slot that holds whatever matters most (request, else book), the rest in a list | Strong focus | The layout moves under the finger when a request comes; a tap aimed at the book can land on Allow's neighbour. The audit's P0-3 was this fault |
-| 5 | Classic Home plus a status band | Smallest change | Still one line for the agents: what the owner asked to leave behind |
+## 2. The design
 
-**Chosen: 1.** It is the only one where neither half is ever hidden and nothing moves under a
-finger. The one layout change it has (the agents card folds to its head when there is no agent to
-show, and the room goes to recent books) happens only when the first agent appears or the last one
-leaves, not while a request is on screen.
+Zones of fixed size, y from the top of the screen area (466 x 788 on the X4 Pro), built from the
+second pass's tokens and parts (`Parts.h`) only. The column is the area less 16 px each side.
 
-## 3. The design
-
-480 x 800, drawn inside the panel's safe area (466 x 788). From the top:
-
-| Part | Height | Holds |
+| Zone | y | Holds |
 | --- | --- | --- |
-| Rail | 56 | Link mark and the PC's name, battery. No back mark: Home is where back ends |
-| Agents card | 348, or 116 folded | **Head** (108): Blot, four tallies (needs you, working, done, failed), a chevron, the 5 h and weekly usage as two small bars. **Hero** (56 + 176): the Deck's hero card for the agent that matters most, drawn by the Deck's own code |
-| Books card | 268, or 500 when the agents card is folded | Cover 150 x 226, title (up to 3 lines), author, progress bar and percent. Folded: up to 3 books read before, one row of 72 each |
-| Dock | 80 | Library, Files, Plugins or Catalog (as on the classic Home), Transfer, Settings. Marks only, 72 high |
+| Head | 0 to 56 | The link glyph at the left (Bluetooth or USB; struck when lost; none when there is no link, since the agents zone says why). The Legend glyph and the battery at the right. No host name, no back |
+| Lost band | 56 to 64 | Hatched, only while the link is lost |
+| Agents | 64 to 248 | Blot at 16, 72 with his state mark at his upper left. At indent 112: the lead agent's name in Read bold at y 72; its kind glyph and title on at most two Label lines from y 112; at y 192 the other agents as 16 px pips, six and then "+n" |
+| Rule | 256 | |
+| Book | 272 to 498 | The cover 150 x 226; at indent 160 the title in Read (two lines), the author in Label, and on the zone's last line one gauge with no figure |
+| Rule | 506 | |
+| Recent | 514 to 682 | Three books read before, one Label line of 56 px each |
+| Dock | 716 to 788 | Unframed 32 px glyphs in 72 px cells: library, files, plugins or catalog (as on the classic Home), transfer, settings |
 
-Gaps of 12 between parts. The agents card's frame is 6 px while its hero waits for the owner and
-4 px otherwise; Blot's "!" carries the rest, so the card has no corner tab.
+**The lead** is the agent the Deck leads with (the first live session in the model's order: a
+waiting one first). Its line is what it asks (the request's kind glyph and title, or a question's
+mark and text), else what its turn is about (a working agent's summary, a job's run glyph), else
+how it ended (the last message, the failure). An idle lead has a name and no line. With the privacy
+setting that hides agent text, the line is empty.
 
-Glyphs over words: the only words are the PC's name, the agent's own text (project, request,
-question) and the book's title and author. Tallies, usage, link, dock are marks and figures. Six
-new marks (library, gear, transfer, puzzle, Bluetooth off, home) are in the Legend.
+**Blot carries the state.** His mark is the 24 px state glyph of his mood, so the lead has no
+state glyph of its own (C3). With the fun off (`FUN 0`) his box shows the lead's 48 px state glyph
+instead, and nothing with no agent.
 
-Every tappable box is at least 60 px (7 mm) on its short side; the dock's marks are 72 px, the
-cards far larger. A host test holds this for every scene.
+**Gone from the first pass:** the host name, the tallies, the chevron, both usage bars (the Deck and
+Gauges have them), the hero's disc, countdown, note, command and age, both cards' frames, the
+dock's frames, the progress figure, the fold.
 
 ### Taps and keys
 
 | Where | Does |
 | --- | --- |
-| Hero | Opens Focus on that agent (while the link is live; else the Deck) |
-| Rest of the agents card | Opens the Deck |
-| Book | Opens the book. Empty shelf: the library |
-| A recent book | Opens it |
-| A dock mark | Opens its screen |
-| Top band of the rail | The control centre, as on every Home |
-| Swipe up from the foot | The Deck, as on the classic Home |
+| Blot (his column, the zone's height) and the pips' line | The Deck |
+| The lead's name and title | Focus on the lead while it waits or works on a live link; else the Deck |
+| The book zone | Opens the book. Empty shelf: the library |
+| A recent row with a book | Opens it. An empty row takes no tap |
+| A dock glyph | Opens its screen |
+| The Legend glyph | The Legend |
+| Top band of the head | The control centre, as on every Home |
+| Swipe up from the foot | The Deck |
 | Side key up / down | The Deck / the book |
-| Front keys (boards that have them) | Left, right: choose a dock mark (an outline, one fast refresh). Confirm: open it; with none chosen, the waiting request, else the book. Back: the book |
+| Front keys (boards that have them) | Left, right: choose a dock glyph (the 4 px underline under it, one fast refresh). Confirm: open it; with none chosen, the lead's request (Focus) when it waits, else the book. Back: the book |
 
 Nothing on Home answers a request. Allow, Deny and the holds stay in Focus and Review, one tap
-away, where the audit's guards are.
+away, where the audit's guards are. Every tap box is at least 56 px (`TOUCH_MIN`) on its short side;
+a host test holds it for every state. The recent rows are 56 px, the smallest.
 
-## 4. States
+## 3. States
+
+Each state keeps every zone's box (HomeTest compares them across all scenes). An empty state is
+Blot, one 48 px glyph and one Label line at indent 112.
 
 | State | Picture | What shows |
 | --- | --- | --- |
-| A request waits | [home-request](preview/home-request.png) | Heavy frame, Blot alert, the request in the hero |
-| A question waits, book has no cover | [home-question](preview/home-question.png) | The same; a drawn blank cover with the title |
-| Working | [home-working](preview/home-working.png) | The agent's current call |
+| A request waits | [home-request](preview/home-request.png) | Blot alert with the solid disc; the run glyph and the request's title; five pips |
+| A question waits, book has no cover | [home-question](preview/home-question.png) | The question mark and the question; a framed blank cover with the open book |
+| Working | [home-working](preview/home-working.png) | The turn's summary, no kind glyph (it would change with every call) |
 | Done | [home-done](preview/home-done.png) | The last message's first lines |
 | Failed | [home-failed](preview/home-failed.png) | The failure |
-| Linked, no agent | [home-quiet](preview/home-quiet.png) | Card folded, Blot asleep, recent books |
-| Never linked to a PC | [home-nopc](preview/home-nopc.png) | Folded; a PC mark and a plug. The card opens the Deck, which leads to pairing |
-| Bluetooth off, no cable | [home-btoff](preview/home-btoff.png) | Folded; the Bluetooth-off mark |
-| Link lost with agents shown | [home-lost](preview/home-lost.png) | The last state stays, the rail's foot is hatched, the hero opens the Deck |
-| No book yet | [home-nobook](preview/home-nobook.png) | An open-book mark; the card opens the library |
+| Twelve agents | [home-many](preview/home-many.png) | Six pips and "+5" |
+| Linked, no agent | [home-quiet](preview/home-quiet.png) | Blot asleep; the two lines and the pips empty |
+| Never paired | [home-unpaired](preview/home-unpaired.png) | The Bluetooth glyph, "Pair with a PC". The pet opens the Deck, which leads to pairing |
+| A PC is known, not there | [home-nopc](preview/home-nopc.png) | The struck monitor, "Waiting for the PC" |
+| Bluetooth off, no cable | [home-btoff](preview/home-btoff.png) | The struck Bluetooth glyph, "Bluetooth is off" |
+| Link lost with an agent shown | [home-lost](preview/home-lost.png) | The last content stays, the band under the head, the link glyph struck; the lead opens the Deck |
+| No book yet | [home-nobook](preview/home-nobook.png) | The open book in the glyph column, "No open book"; the zone opens the library |
 | First run: no PC, no book | [home-first](preview/home-first.png) | Both of the above |
-| The fun off (`FUN 0`) | [home-plain](preview/home-plain.png) | A plain mark where Blot was |
-| Front keys, five dock marks | [home-keys](preview/home-keys.png) | The chosen mark outlined |
-| No usage yet | [home-nousage](preview/home-nousage.png) | Empty tracks, as on the Deck's dock |
+| The fun off (`FUN 0`) | [home-plain](preview/home-plain.png) | The lead's 48 px state glyph in Blot's box |
+| Front keys, five dock glyphs | [home-keys](preview/home-keys.png) | The 4 px underline under the second |
 
-With the privacy setting that hides agent text, the hero shows marks and figures only (tested).
+"Never paired" and "not there" are told apart by `agentlinksvc::knowsPc()`: a PC linked since boot,
+or a bond in the BLE store (read while the stack is up). A build without BLE never says "Pair".
 
-## 5. Refresh budget
+Every `home-*` scene keeps the calm rules (`CalmTest`, budget 28 marks) and is under 10% ink
+([calm.tsv](preview/calm.tsv): 2.3% to 6.1%).
+
+## 4. Refresh budget
 
 Home never repaints on a timer. It rebuilds its view from the link's state when the link reports a
-change, hashes it, and lets the Deck's gate (`agentlink::RepaintGate`) decide. Its urgent set is
-**narrower** than the Deck's:
+change, hashes it, and lets the shared gate (`agentlink::RepaintGate`) decide.
 
-- the waiting requests (their ids and their count),
-- which agent is the hero, while it waits,
-- whether there is an agent to show at all (the fold),
-- the link lost under shown agents (after the shared 10 s debounce, at most once per 30 s).
-
-Everything else rides along with the next paint and causes none: other agents, states, ages,
-tallies, usage, Blot's face, the battery, the link coming or going while nothing is shown. The
-cosmetic timer is off. Urgent paints are at most one per 3 s. All paints go through
-`agentscreens::present`, so the shared cadence (a half refresh every few fast ones, and after a
-frame held over 10 minutes) applies as on the Deck.
+- **Urgent** (`urgentHash`): the link's state (live, lost, off, never paired, not there); the lead's
+  identity, state, request and title; the pips (one state an agent). At most one paint per 3 s.
+- **Cosmetic** (`allHash`): everything else, the book's progress, the battery and the dock's choice
+  among it. It rides along with the next paint and causes none (the cosmetic timer is off).
+- **Neither:** Blot's stage, waking and thanks. They ride the paint that comes.
 
 | State | Paints |
 | --- | --- |
 | Entering Home | 1 fast (half after a wake, or when the shared cadence or a long-held frame asks) |
-| Idle, linked or not, agents working or not | **0 per hour** |
-| A request appears, or clears | 1 fast each, at most 1 per 3 s; several changes inside 3 s fold into one |
-| The first agent appears, or the last leaves | 1 fast (the fold) |
-| An agent finishes, fails, starts, changes call | 0 |
-| Link lost, agents shown | 1 fast after 10 s, at most 1 per 30 s. Its return: nothing on its own; the next paint is a half |
-| Link lost or back, card folded | 0 |
-| Wake from sleep with agents live | 1 half, then up to 1 fast when the link's state arrives. Accepted; holding the first paint for the link was not built |
+| Idle, agents working, calls and ages moving | **0** |
+| An agent changes state, a request appears or clears, the lead changes | 1 fast, at most 1 per 3 s; changes inside 3 s fold into one |
+| A working lead's turn summary changes | 1 fast (it is the lead's title) |
+| Link lost (after the shared 10 s debounce) or back | 1 fast |
 | A cover seen for the first time | 1 extra (the "Loading" popup while the thumbnail is made), once per book |
-| A dock mark chosen by key | 1 fast per press |
-| A tap that opens nothing | 0 |
+| A dock glyph chosen by key | 1 fast per press |
+| A tap that opens nothing | 0, or 1 when something cosmetic moved |
 
-Worst case with requests coming all the time: 20 fast paints a minute, the same ceiling as the
-Deck. Black: the largest filled area is 16 px on its short side (a test holds it); the hatch for a
-lost link is a band, not the screen. Nothing dark is held.
+All paints go through `agentscreens::present`, so the shared cadence (a half refresh every 15
+paints, a clean one after a frame held 10 min) applies. Black: the largest fill is a gauge's 8 px
+bar (a test holds every fill to 16 px on its short side); Blot is a 96 px glyph, about half ink.
 
-Power: no timer, no fetch (the usage bars use what the link already has; no graph is asked for), no
-keep-awake, no hold of the pairing window. Home sleeps on the reader's usual timeout. Desk mode
-stays the Deck's.
+Power: no timer, no fetch, no keep-awake, no hold of the pairing window.
 
-## 6. Cost
+## 5. Cost
 
-| | Before (`b92b99dd`) | With Home |
+| | Before (R2, `ddf8a202`) | This pass (R3) |
 | --- | --- | --- |
-| Flash | 5 573 094 B (85.0%) | 5 585 354 B (85.2%), **+12 260 B** |
-| `firmware.bin` in the 6 553 600 B OTA slot | 5 578 464 B | 5 590 736 B: fits, 962 864 B (14.7%) free |
-| Static RAM | 117 964 B | 117 964 B (+0) |
+| Flash | 5 593 326 B | 5 599 286 B, **+5 960 B** (85.4% of the 6 553 600 B slot) |
+| Static RAM | 118 052 B | 118 052 B (+0) |
+
+The growth is Home being the first screen built on Kit II: the parts it links (the head, the pips,
+the gauge, the dock, the battery; about 2.8 KB that later streams share) and the house-line glyphs
+at its sizes that nothing linked before (the 48 px states and link glyphs, the 32 px dock, the 24 px
+kinds; about 4 KB). The first pass's sizes they stand beside go in R9.
 
 Heap while Home is open: the activity is under 6 KB (asserted), of which two views and a layout are
 under 4 KB (asserted). The classic Home's cover snapshot buffer (48 KB) is not taken: a paint reads
 the thumbnail from the card again, and paints are rare. The cover's height (226) is the classic
 theme's, so thumbnails already cached serve.
+
+## 6. The first pass, and why it changed
+
+The first pass had two cards and a dock: the agents' card (Blot, four tallies, two usage bars, the
+Deck's hero) folded to its head when no agent showed, and the room went to the books read before.
+It was honest and complete, but it asked the owner to track 38 marks, and its height moved. The
+second pass keeps its fixed places and its one-tap reach, and moves everything that is not the
+glance one level down (REFINE.md §2, C4): usage to the Deck's dock and Gauges, the request's body
+and countdown to Focus, counts to the pips.
 
 ## 7. Going back
 
@@ -158,13 +169,11 @@ theme's, so thumbnails already cached serve.
 
 | File | Holds |
 | --- | --- |
-| `lib/AgentUi/include/AgentUi/Home.h`, `src/Home.cpp` | View, layout, drawing, hit test, hashes. Pure; no device types |
-| `lib/AgentUi/include/AgentUi/Deck.h` | `buildHero`, `drawHero`: the Deck's hero, shared |
-| `lib/AgentUi/test/HomeTest.cpp`, `HomeScenes.*` | 13 tests; the 14 scenes behind the pictures (the scene-wide tests cover them too) |
+| `lib/AgentUi/include/AgentUi/Home.h`, `src/Home.cpp` | View, layout, drawing, hit test, hashes, from `Parts.h`. Pure; no device types |
+| `lib/AgentUi/test/HomeTest.cpp`, `HomeScenes.*` | 17 tests; the 15 scenes behind the pictures (`CalmTest` and the scene-wide tests cover them too) |
 | `src/activities/agentlink/AgentHomeActivity.*` | The screen: shelf, cover, gate, input |
 | `src/activities/ActivityManager.cpp` | `goHome` picks the Home |
-| `src/agentlink/AgentLinkService.*` | The setting, `HOME 0\|1`, `radioOff()` |
-| `scripts/gen_agent_glyphs.py` | The new marks |
+| `src/agentlink/AgentLinkService.*`, `AgentLinkBle.*` | The setting, `HOME 0\|1`, `radioOff()`, `knowsPc()` (`hasBond()`) |
 
 No protocol change; the daemon and core are as they were.
 
@@ -176,6 +185,11 @@ No protocol change; the daemon and core are as they were.
 - The folder mark means both "project" (Legend) and Files (dock).
 - The `agentlink` env (boards without PSRAM or touch) was not built; the key path is host-tested
   for its drawing only.
-- The cover is the book's own bitmap, dithered as on the classic Home; no restyle to match Folio.
-- Recent books show title, author and a small progress bar, no covers.
-- Only English has the new word ("Home", the Legend's row).
+- The cover is the book's own bitmap, dithered as on the classic Home, with the renderer's 1 px
+  outline; no restyle to match Folio.
+- Recent books show their title only: no author, no progress, no cover.
+- The front keys choose dock glyphs only, as before; the agents and the book are reached by
+  Confirm (the lead's request, else the book), the side keys and Back.
+- A working lead's title is its turn's summary, which is urgent: an agent that rewrites its summary
+  often repaints Home that often, at most once per 3 s.
+- Only English has the new words ("Home", the Legend's row, "Pair with a PC", "Bluetooth is off").

@@ -278,6 +278,7 @@ The second pass ([REFINE.md](REFINE.md)), one row a stream:
 | before R1 (`024c0d6d`, after the bench merge) | 118 044 | 5 591 898 |
 | R1 Foundation and sheets: Kit II and the v2 tokens, linked into no screen | 118 044 (+0) | 5 591 898 (+0) |
 | R2 The glyph set and Blot II: the house line from Lucide, the five states in ink, Blot's layers, age and touches | 118 052 (+8) | 5 593 326 (+1 428) |
+| R3 Home at a glance: the first screen on Kit II (head, pips, gauge, dock, pet), the house-line glyphs at Home's sizes | 118 052 (+0) | 5 599 286 (+5 960) |
 
 Folio before the fun: +104 B of static RAM and +67 976 B of flash on this machine (84.8% of the app
 slot), under the plan's limit of 5 636 534 B. With the fun: +248 B and +79 480 B (85.0%), still under it.
@@ -1018,6 +1019,45 @@ and passes its host tests. Flash 5 593 326 B, static RAM 118 052 B.
 Without a device: `ctest --test-dir build/aui -R "Pet|Kinds"` (15 tests).
 `python3 lib/AgentUi/tools/explore.py pairs home-request deck-request focus-request-command
 colophon-day` draws the first pass beside R2.
+
+### H15. Home at a glance
+
+R3 of the second pass ([REFINE.md](REFINE.md) §8) rebuilds Folio's Home ([HOME.md](HOME.md)) as a
+glance: zones of fixed size, Blot with his state mark, the lead agent's name and one line, the
+others as pips, the book, three titles and an unframed dock. No tallies, usage, countdown, frames or
+fold. It builds and passes its host tests. Flash 5 599 286 B, static RAM 118 052 B. Watch `ALINK ui home draw=<ms> mode=fast|half` (one line
+a paint) and `ALINK home repaint: urgent <hash> link <n> lead <sid> state <n> request <rid> pips <n>`
+(one a paint Home asked for itself; `link` 0 off, 1 never paired, 2 not there, 3 live, 4 lost;
+`state` 0 idle, 1 working, 2 done, 3 needs you, 4 failed). Tap points are fractions of the panel.
+
+1. **A request waits.** Home shows Blot with the solid disc at his upper left, one name, the run
+   glyph and the request's title on one or two lines, a pip for each other agent, the book (cover,
+   title, author, a gauge with no figure), three titles and four or five dock glyphs. No frame
+   anywhere but the cover's outline. Count the marks: at most 28 (the host count for this scene is
+   23).
+2. **Taps.** Tap Blot `0.148 0.161`: the Deck, 1 fast refresh (`ALINK ui deck`). Back. Tap the pips
+   `0.365 0.261`: the Deck. Back. Tap the name `0.448 0.126`: Focus on that request. Back.
+3. **Answer it** in Focus, then back: Home repaints once within 3 s (one `home repaint` line with
+   `request 0` or the next request's id) and Blot is happy on that paint (the thanks).
+4. **No agent.** End every agent: one paint; Blot sleeps, the name, the line and the pips are empty,
+   and the rule under the agents, the book, the titles and the dock have not moved by a pixel
+   (compare against a photo of step 1). Tap where the name was: the Deck.
+5. **The link.** With an agent shown, pull the cable (USB) or switch the PC's Bluetooth off: after
+   the shared 10 s debounce, 1 fast refresh, a hatched band 8 px high under the head and the link
+   glyph struck (Bluetooth struck, or the struck monitor on USB); the content stays, and the name
+   opens the Deck. Link back: 1 fast refresh, the band gone. With no agent shown the same paints
+   show the empty state instead: "Waiting for the PC" with the struck monitor when a PC is known
+   (`CMD:ALINK UNPAIR` and a reboot for "Pair with a PC" with the Bluetooth glyph), "Bluetooth is
+   off" with the radio's tile off and no cable.
+6. **Idle costs nothing.** Leave Home open for 10 min with agents working and no state changing:
+   **no** `ALINK ui home` line, whatever calls they make. Each state change (an agent finishing, a
+   request) is one paint, at most one per 3 s.
+7. **Keys** (a board with front keys): left and right move a 4 px underline along the dock, one
+   paint each; Confirm opens the glyph; with none chosen, Confirm opens the waiting request, else
+   the book.
+
+Without a device: `ctest --test-dir build/aui -R "Home|Calm"` (17 Home tests and the calm rules
+over every `home-*` scene).
 
 ## 7. If something looks wrong
 
