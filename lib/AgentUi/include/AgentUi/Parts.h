@@ -28,6 +28,9 @@ Box column(const Box& area);
 // first starting `indent` further right, every line wrapped at the first line's width; the last line
 // is cut with an ellipsis when more follows.
 int textLeft(Canvas& canvas, Font font, const Box& box, const char* text, bool ink = true);
+// One line of `text` ending at the right of `box`, vertically centred, whole (a figure is never cut);
+// returns its width.
+int textRight(Canvas& canvas, Font font, const Box& box, const char* text);
 void textLines(Canvas& canvas, Font font, const Box* lines, int count, int indent, const char* text);
 
 // ---- Head: 56 px across the column. Left: back (a chevron in a 64 x 56 box), one glyph in the

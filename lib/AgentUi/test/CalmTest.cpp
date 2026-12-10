@@ -14,6 +14,7 @@
 #include "FocusScenes.h"
 #include "HomeScenes.h"
 #include "RecordCanvas.h"
+#include "ReviewScenes.h"
 #include "Scenes.h"
 
 using agentui::Box;
@@ -152,6 +153,19 @@ void focusTrailZones(const std::string& scene, CalmZones& out) {
   out.zones.push_back(l.trailFoot);
 }
 
+// Review: the head, the path line, the lines (content), the foot line and the notice line, the bar.
+void reviewZones(const std::string& scene, CalmZones& out) {
+  const auto sc = scenes::makeReviewScene(scene);
+  RecordCanvas canvas;
+  agentui::ReviewLayout l;
+  scenes::drawReviewScene(*sc, canvas, &l);
+  out.heads.push_back(l.head.head);
+  out.content.push_back(l.text);
+  out.zones = {l.head.head, l.path, l.foot, l.notice, l.bar.bar};
+}
+
+constexpr int REVIEW_BUDGET = 12;
+
 constexpr int NOW_BUDGET = 20;
 constexpr int TRAIL_BUDGET = 22;
 
@@ -230,6 +244,16 @@ const Converted CONVERTED[] = {
     {"focus-trail-full", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
     {"focus-trail-empty", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
     {"focus-trail-picked", "focus-trail", TRAIL_BUDGET, false, focusTrailZones},
+    {"review-diff-1", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-diff-last", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-plan", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-text", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-message-last", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-cleared", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-loading", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-refused", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-lost", "review", REVIEW_BUDGET, false, reviewZones},
+    {"review-hint", "review", REVIEW_BUDGET, false, reviewZones},
 };
 
 const Converted* convertedOf(const std::string& name) {
@@ -435,6 +459,10 @@ TEST(Calm, EveryHomeSceneIsConverted) {
 
 TEST(Calm, EveryDeckAndGaugesSceneIsConverted) {
   for (const std::string& name : scenes::deckSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
+}
+
+TEST(Calm, EveryReviewSceneIsConverted) {
+  for (const std::string& name : scenes::reviewSceneNames()) EXPECT_TRUE(convertedOf(name)) << name;
 }
 
 TEST(Calm, ConvertedScenesExist) {

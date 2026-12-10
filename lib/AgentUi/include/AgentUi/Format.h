@@ -23,9 +23,14 @@ uint32_t countdownStep(uint32_t leftS);
 // rounded up to its 15 s step (15, 30, 45, then "1m"), so the figure is right for the whole step
 // it is painted for (countdownStep) and never up to 15 s stale.
 uint32_t countdownShown(uint32_t leftS);
+// The countdown as Focus's and Review's heads draw it: formatTimeLeft of countdownShown.
+size_t formatCountdown(char* out, size_t cap, uint32_t leftS);
 
 // A count: "999", "1.2k", "12k", "1.2M", "12M"; rounded down, so it never says more than there is.
 size_t formatCount(char* out, size_t cap, uint32_t n);
+
+// A diff's counts, "+19 -2", each as formatCount writes it. Focus's content and Review's path line.
+size_t formatDiff(char* out, size_t cap, uint32_t added, uint32_t removed);
 
 // A time of day on the 24-hour clock, "14:45", from unix seconds and the zone's offset in minutes.
 // "" for 0.

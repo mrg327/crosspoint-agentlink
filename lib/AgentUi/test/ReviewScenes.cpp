@@ -95,8 +95,8 @@ void request(ReviewScene& s, const char* name, const uint32_t leftS) {
 }  // namespace
 
 std::vector<std::string> reviewSceneNames() {
-  return {"review-diff-1",       "review-diff-last", "review-plan",    "review-text",
-          "review-message-last", "review-cleared",   "review-loading", "review-refused"};
+  return {"review-diff-1",  "review-diff-last", "review-plan",    "review-text", "review-message-last",
+          "review-cleared", "review-loading",   "review-refused", "review-lost", "review-hint"};
 }
 
 std::unique_ptr<ReviewScene> makeReviewScene(const std::string& name) {
@@ -104,6 +104,9 @@ std::unique_ptr<ReviewScene> makeReviewScene(const std::string& name) {
   s->name = name;
   s->view.battery = 3;
   s->view.state = ReviewState::Ready;
+  s->view.clearedText = "Answered on the PC";
+  s->view.keysWord = "Type";
+  s->view.pcWord = "On PC";
   const auto diff = [&](const uint32_t leftS) {
     request(*s, "webapp", leftS);
     s->view.kind = ReviewKind::Diff;
@@ -122,6 +125,15 @@ std::unique_ptr<ReviewScene> makeReviewScene(const std::string& name) {
     s->page = -1;
     s->view.refused = ReviewButton::Allow;
     put(s->view.reason, sizeof(s->view.reason), "hold too short");
+  } else if (name == "review-lost") {
+    diff(12);
+    s->page = -1;
+    s->view.lost = true;
+  } else if (name == "review-hint") {
+    diff(12);
+    s->page = -1;
+    s->view.holdHint = true;
+    s->view.holdText = "Hold to confirm";
   } else if (name == "review-cleared") {
     diff(0);
     s->page = -1;
@@ -158,7 +170,8 @@ void drawReviewScene(ReviewScene& scene, RecordCanvas& canvas, agentui::ReviewLa
   if (scene.view.state == ReviewState::Ready) {
     agentui::indexReview(canvas, layout.text.w, *scene.body);
     scene.view.body = scene.body.get();
-    scene.view.pages = static_cast<uint16_t>(agentui::reviewPages(scene.body->count, layout.perPage, layout.perLast));
+    scene.view.pages =
+        static_cast<uint16_t>(agentui::reviewPages(agentui::reviewLines(*scene.body), layout.perPage, layout.perLast));
   }
   scene.view.page = static_cast<uint16_t>(scene.page < 0 ? scene.view.pages - 1 : scene.page);
   agentui::drawReview(canvas, layout, scene.view);

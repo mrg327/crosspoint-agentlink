@@ -38,6 +38,14 @@ int textLeft(Canvas& canvas, const Font font, const Box& box, const char* text, 
   return canvas.textWidth(font, buf, n);
 }
 
+int textRight(Canvas& canvas, const Font font, const Box& box, const char* text) {
+  if (!text || !*text) return 0;
+  const size_t n = strlen(text);
+  const int w = canvas.textWidth(font, text, n);
+  canvas.text(font, box.right() - w, box.y + (box.h - canvas.lineHeight(font)) / 2, text, n);
+  return w;
+}
+
 void textLines(Canvas& canvas, const Font font, const Box* lines, const int count, const int indent, const char* text) {
   constexpr int CAP = 4;
   if (!text || !*text || count <= 0 || count >= CAP) return;

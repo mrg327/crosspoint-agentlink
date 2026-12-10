@@ -15,17 +15,18 @@
 // detail), or a session's last message (cmd detail without a rid).
 //
 // On enter it fetches the text once, whole (at most 4 KB), and waits up to FETCH_WAIT_MS for it, so a
-// quick link costs one paint; a slower one first paints the rail and an hourglass and repaints once
-// when the text is in. The text and its line index live in one block (ReviewText, over 4 KB, so it
-// is allocated in PSRAM), freed on exit; paging needs no link. Pages turn with the side keys, a
-// sideways swipe, or a tap on the right two thirds (next) or the left third (previous); a tap on the
-// rail's kind glyph goes to the last page.
+// quick link costs one paint; a slower one first paints the head and an hourglass on the foot line and
+// repaints once when the text is in. The text and its line index live in one block (ReviewText, over
+// 4 KB, so it is allocated in PSRAM), freed on exit; paging needs no link. Pages turn with the side
+// keys, a sideways swipe, or a tap on the right two thirds (next) or the left third (previous).
 //
-// The last page of a request holds Allow (hold 1 s) and Deny; an accepted answer closes the screen.
-// If the request clears while it is read (answered on the PC, or its window ran out) the buttons are
-// drawn off, the rail shows the PC mark and the text stays. The last page of a message holds the
-// keyboard (when the session takes typing) and on PC. It repaints by itself only for the text
-// arriving and the request clearing. The text is agent content: it is never logged.
+// The last page of a request holds Deny (the left cell) and Allow (hold 1 s, the right cell), in the
+// Focus bar's boxes; an accepted answer closes the screen. If the request clears while it is read
+// (answered on the PC, or its window ran out) the cells go, the foot line shows the monitor with a
+// check and the text stays. The last page of a message holds Type (when the session takes typing) and
+// On PC. No press lands for TOUCH_SETTLE_MS after a paint that changed the page or the cells. It
+// repaints by itself only for the text arriving, the request clearing and the countdown's step. The
+// text is agent content: it is never logged.
 class AgentMessageActivity final : public Activity {
  public:
   // Session `sid`'s last message (the done banner, the message card).

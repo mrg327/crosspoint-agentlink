@@ -737,7 +737,7 @@ void drawShell(Canvas& c, const FocusLayout& l, const FocusView& v) {
   char left[8] = {};
   const bool request = v.leaf == FocusLeaf::Request && v.hasRequest;
   if (request && v.leftS) {
-    formatTimeLeft(left, sizeof(left), countdownShown(v.leftS));
+    formatCountdown(left, sizeof(left), v.leftS);
     head.timerGlyph = &ag::hourglass24;
     head.timer = left;
   }
@@ -762,12 +762,9 @@ void drawContent(Canvas& c, const FocusLayout& l, const FocusView& v) {
     const int y = l.text.y + i * l.lineH;
     if (i == 0 && reviewLine(s) == RL_PATH && v.hasCounts) {
       // The path and "+12 -3" on the first line.
-      char add[8], del[8], fig[20];
-      formatCount(add, sizeof(add), v.addN);
-      formatCount(del, sizeof(del), v.delN);
-      snprintf(fig, sizeof(fig), "+%s -%s", add, del);
-      const int fw = c.textWidth(Font::FineBold, fig, strlen(fig));
-      c.text(Font::FineBold, l.text.right() - fw, y, fig, strlen(fig));
+      char fig[20];
+      formatDiff(fig, sizeof(fig), v.addN, v.delN);
+      const int fw = v2::textRight(c, Font::FineBold, Box{l.text.x, y, l.text.w, l.lineH}, fig);
       const Box path{l.text.x, l.text.y, l.text.w - fw - v2::GAP, l.text.h};
       drawReviewLine(c, path, l.lineH, ex.text, ex.dropped, s, y);
       continue;

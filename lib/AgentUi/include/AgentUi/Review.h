@@ -5,30 +5,34 @@
 
 #include "Box.h"
 #include "Canvas.h"
-#include "Kit.h"
+#include "Parts.h"
 #include "Text.h"
 #include "Tokens.h"
 
-// Review (PLAN 7.9): one text paged full screen. A diff to approve, a plan, a request's full text or
-// a long command, or an agent's last message. The text is indexed once into line spans (wrapped,
-// marked, indented), then paged without the link. Built in loop(), laid out from Tokens only, drawn
-// through a Canvas.
+// Review (PLAN 7.9, REFINE.md 6.8): one text paged full screen. A diff to approve, a plan, a request's
+// full text or a long command, or an agent's last message. The text is indexed once into line spans
+// (wrapped, marked, indented), then paged without the link. The page: the head in one font (back, the
+// agent's name, the countdown, the battery); a path line (the kind's glyph, a diff's path and its
+// counts); the lines; a foot line (the page dots, or a notice). A request's last page has the Focus
+// bar's two answer cells in the same boxes as the Request page (Deny left, Allow right, no More); a
+// message's last page has Type and On PC. Built in loop(), laid out from Tokens only, drawn through a
+// Canvas.
 namespace agentui {
 
 // What the text is, which decides how it is read and drawn.
 enum class ReviewKind : uint8_t {
-  Diff,     // a review body with line marks (core PROTOCOL.md, the review body): Code, a gutter
-  Plan,     // a review body that is prose: Body
-  Text,     // a request's full text: Body
-  Command,  // a request's full text that is a shell command: Code, no gutter
-  Message,  // an agent's last message: Body
+  Diff,     // a review body with line marks (core PROTOCOL.md, the review body): Fine, a gutter
+  Plan,     // a review body that is prose: Read
+  Text,     // a request's full text: Read
+  Command,  // a request's full text that is a shell command: Fine, no gutter
+  Message,  // an agent's last message: Read
 };
-// Drawn in Code (27 lines a page) rather than Body (16).
+// Drawn in Fine on its 24 px pitch (27 lines a page) rather than Read on 40 (16).
 constexpr bool reviewIsCode(const ReviewKind k) { return k == ReviewKind::Diff || k == ReviewKind::Command; }
 
 // A span's line kind, in LineSpan::kind once indexed; REVIEW_CONT marks a wrapped continuation.
 enum ReviewLine : uint8_t {
-  RL_PATH = 0,      // a diff's first line: CodeBold, cut at the start
+  RL_PATH = 0,      // a diff's first line: on Review's path line; in Focus's content, CodeBold cut at the start
   RL_HUNK = 1,      // "@" or "@ 41": a dashed hairline, the line number (the span) in Fine
   RL_CONTEXT = 2,   // " ": Code
   RL_ADDED = 3,     // "+": a solid bar in the gutter, CodeBold
@@ -50,10 +54,10 @@ constexpr int REVIEW_BAR_W = 4;        // the added / removed bar in it
 constexpr int REVIEW_INDENT_STEP = 5;  // px per leading space
 constexpr int REVIEW_INDENT_MAX = 80;
 constexpr int REVIEW_HANG = 10;         // a wrapped code line continues this much further in
-constexpr int REVIEW_CODE_LINES = 27;   // a page of Code
-constexpr int REVIEW_CODE_LAST = 22;    // the last page of a request, above its buttons
-constexpr int REVIEW_PROSE_LINES = 16;  // a page of Body
-constexpr int REVIEW_PROSE_LAST = 14;   // a last page with buttons
+constexpr int REVIEW_CODE_LINES = 27;   // a page of Fine on its 24 px pitch
+constexpr int REVIEW_CODE_LAST = 23;    // a last page with cells: the lines end above the notice line
+constexpr int REVIEW_PROSE_LINES = 16;  // a page of Read on its 40 px pitch
+constexpr int REVIEW_PROSE_LAST = 14;   // a last page with cells
 
 // The text and its line index in one block: on the reader it is allocated whole when Review opens
 // (over 4 KB, so it lands in PSRAM) and freed when it closes.
@@ -92,6 +96,10 @@ ReviewIndex indexReviewText(const Canvas& canvas, int width, ReviewKind kind, co
 void drawReviewLine(Canvas& canvas, const Box& box, int lineH, const char* source, uint16_t dropped,
                     const LineSpan& span, int y);
 
+// The lines Review pages: a diff's path is on the path line, so its pages start after it.
+int reviewFirst(const ReviewText& rt);
+int reviewLines(const ReviewText& rt);
+
 // Pages for `count` spans with `perPage` lines a page and `perLast` on the last (its buttons take
 // the rest). A text whose end fits a full page but not the last one gets a page of buttons alone.
 int reviewPages(int count, int perPage, int perLast);
@@ -99,14 +107,14 @@ int reviewPages(int count, int perPage, int perLast);
 // ---- The view.
 
 enum class ReviewState : uint8_t {
-  Loading,  // the text is not in yet: an hourglass
+  Loading,  // the text is not in yet: the hourglass on the foot line
   Ready,
-  Empty,  // nothing to show (privacy, or no text came): the kind's glyph alone
+  Empty,  // nothing to show (privacy, or no text came): the kind's glyph on the path line alone
 };
 enum class ReviewActions : uint8_t {
   None,
-  Answer,   // allow (hold) and deny
-  Message,  // the keyboard (when it can type) and on PC
+  Answer,   // Deny (a tap) and Allow (a hold)
+  Message,  // Type (when the keyboard can type) and On PC
 };
 enum class ReviewButton : uint8_t { None, Allow, Deny, Keys, OnPc };
 
@@ -114,23 +122,26 @@ struct ReviewView {
   ReviewKind kind = ReviewKind::Message;
   ReviewState state = ReviewState::Loading;
   ReviewActions actions = ReviewActions::None;
-  bool request = false;    // a request's review: the answer window in the rail
-  bool cleared = false;    // the request left the reader: buttons off, the PC mark, the text kept
-  bool lost = false;       // the link is down: buttons off, the struck PC
+  bool request = false;    // a request's review: the countdown in the head
+  bool cleared = false;    // the request left the reader: no cells, the monitor-check and `clearedText`
+  bool lost = false;       // the link is down: the lost band, no cells
   bool keys = false;       // Message: the keyboard can type into the session
   bool hasCounts = false;  // Diff: added and removed lines are known
-  bool holdHint = false;   // Allow was let go too early: its hold mark inverted, `holdText` instead of the dots
+  bool holdHint = false;   // Allow was let go too early: its hold mark inverted, `holdText` on the foot line
   uint8_t tool = 0;        // CallKind of a Text or Command request
   int8_t battery = -1;
-  ReviewButton armed = ReviewButton::None;    // a hold reached its time: drawn inverted
-  ReviewButton refused = ReviewButton::None;  // the daemon refused it: a dashed frame, and `reason`
+  ReviewButton armed = ReviewButton::None;    // a hold reached its time: the cell black
+  ReviewButton refused = ReviewButton::None;  // the daemon refused it: the warning and `reason` on the foot line
   uint32_t leftS = 0;                         // the answer window's seconds left as of this paint; 0 = none
   uint32_t addN = 0;
   uint32_t delN = 0;
   uint16_t page = 0;
   uint16_t pages = 1;
   char name[33] = {};
-  const char* holdText = nullptr;  // with holdHint, from tr(): what to do
+  const char* holdText = nullptr;     // with holdHint, from tr(): what to do
+  const char* clearedText = nullptr;  // from tr(): answered on the PC
+  const char* keysWord = nullptr;     // from tr(): Type's word
+  const char* pcWord = nullptr;       // from tr(): On PC's word
   char reason[48] = {};
   const ReviewText* body = nullptr;  // Ready: the indexed text (the caller's block)
 };
@@ -138,14 +149,14 @@ struct ReviewView {
 // ---- The layout. From Tokens only: the same on the panel and on the PC.
 
 struct ReviewLayout {
-  RailLayout rail;
-  Box kind;       // the kind's glyph in the rail (a tap: the last page)
-  Box counts;     // "+12 -3"
-  Box timer;      // the hourglass and the seconds, or the PC mark
-  Box body;       // everything under the rail
-  Box text;       // the lines of a page
-  Box action[2];  // Allow and Deny (Deny at the left), or the keyboard and on PC (on PC at the right)
-  Box dots;
+  v2::HeadLayout head;  // back, the name, the countdown (a request), the battery
+  Box path;             // the path line: the kind's glyph, a diff's path, its counts
+  Box body;             // everything under the head: the page turns here
+  Box text;             // the lines of a page
+  Box foot;             // the foot line of a page without cells: the dots or a notice
+  Box notice;           // the foot line of a last page with cells: the notice line above the bar
+  v2::BarLayout bar;    // the Focus bar's boxes; its middle slot is never used here
+  Box action[2];        // Allow and Deny (Deny in the left cell), or Type and On PC (On PC in the right cell)
   int lineH = 0;
   int perPage = 1;
   int perLast = 1;
@@ -154,12 +165,16 @@ struct ReviewLayout {
 };
 
 void layoutReview(const Box& area, const ReviewView& view, ReviewLayout& out);
+// The foot line `view`'s page draws in: the notice line on a last page with cells, else the foot.
+const Box& reviewFoot(const ReviewLayout& layout, const ReviewView& view);
 void drawReview(Canvas& canvas, const ReviewLayout& layout, const ReviewView& view);
 
-// What a tap at (x, y) does: the action buttons on the last page; otherwise the right two thirds of
-// the body turn to the next page and the left third to the previous one.
-enum class ReviewHit : uint8_t { None, Back, Kind, Next, Prev, Allow, Deny, Keys, OnPc };
+// What a tap at (x, y) does: the cells on the last page while they are drawn; otherwise the right two
+// thirds under the head turn to the next page and the left third to the previous one.
+enum class ReviewHit : uint8_t { None, Back, Next, Prev, Allow, Deny, Keys, OnPc };
 ReviewHit hitReview(const ReviewLayout& layout, const ReviewView& view, int x, int y);
+// The cells are drawn: a last page with cells, the text in, the request live and the link up.
+bool reviewCells(const ReviewLayout& layout, const ReviewView& view);
 
 // What the repaint gate compares: urgent is the text arriving and its request clearing (or the
 // link going); all is everything drawn.

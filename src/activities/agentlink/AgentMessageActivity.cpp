@@ -82,6 +82,9 @@ void AgentMessageActivity::onEnter() {
     view = agentui::ReviewView{};
     view.state = ReviewState::Loading;
     view.request = rid != 0;
+    view.clearedText = tr(STR_AGENTS_ANSWERED_PC);
+    view.keysWord = tr(STR_AGENTS_TYPE);
+    view.pcWord = tr(STR_AGENTS_PC_SHORT);
     const agentlink::Session* s = link ? sessionOf(link->model(), sid) : nullptr;
     const Attention* a = link && rid ? link->model().attentionFor(rid) : nullptr;
     const char* name = s && s->repo[0] ? s->repo : (a && a->title[0] ? a->title : tr(STR_AGENTS));
@@ -275,7 +278,7 @@ void AgentMessageActivity::take(const char* text, const size_t len, const Review
 void AgentMessageActivity::relayout() {
   const agentscreens::Box a = agentscreens::screenArea(renderer);
   agentui::layoutReview(agentui::Box{a.x, a.y, a.w, a.h}, view, layout);
-  const int count = view.body ? view.body->count : 0;
+  const int count = view.body ? agentui::reviewLines(*view.body) : 0;
   view.pages = static_cast<uint16_t>(agentui::reviewPages(count, layout.perPage, layout.perLast));
   if (view.page >= view.pages) view.page = static_cast<uint16_t>(view.pages - 1);
 }
@@ -338,11 +341,8 @@ void AgentMessageActivity::turnTo(const int page) {
 }
 
 int AgentMessageActivity::buttonAt(const int x, const int y) const {
-  if (!guard.live(millis())) return -1;  // the buttons as drawn are not on the panel yet
-  if (!layout.hasActions || view.page + 1 < view.pages || view.state == ReviewState::Loading || view.cleared ||
-      view.lost) {
-    return -1;
-  }
+  if (!guard.live(millis())) return -1;  // the cells as drawn are not on the panel yet
+  if (!agentui::reviewCells(layout, view)) return -1;
   for (int i = 0; i < 2; ++i) {
     if (layout.action[i].contains(x, y)) return i;
   }
@@ -519,7 +519,7 @@ void AgentMessageActivity::loop() {
   if (!painted && (fetch != Fetch::Waiting || now - enteredAt >= FETCH_WAIT_MS)) show();
   if (!painted) return;
 
-  const agentui::Box& back = layout.rail.back;
+  const agentui::Box& back = layout.head.back;
   if (!hold.active() && agentscreens::wentBack(mappedInput, agentscreens::Box{back.x, back.y, back.w, back.h})) {
     finish();
     return;
@@ -604,9 +604,6 @@ void AgentMessageActivity::loop() {
       break;
     case ReviewHit::Prev:
       turnTo(view.page - 1);
-      break;
-    case ReviewHit::Kind:
-      turnTo(view.pages - 1);  // the rail's kind glyph: straight to the end
       break;
     default:
       break;  // back and the buttons are handled above

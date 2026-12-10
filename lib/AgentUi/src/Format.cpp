@@ -62,6 +62,10 @@ uint32_t countdownStep(const uint32_t leftS) {
 
 uint32_t countdownShown(const uint32_t leftS) { return leftS >= 60 ? leftS : (leftS + 14) / 15 * 15; }
 
+size_t formatCountdown(char* out, const size_t cap, const uint32_t leftS) {
+  return formatTimeLeft(out, cap, countdownShown(leftS));
+}
+
 size_t formatCount(char* out, const size_t cap, const uint32_t n) {
   if (cap == 0) return 0;
   if (n < 1000) return done(out, cap, snprintf(out, cap, "%u", static_cast<unsigned>(n)));
@@ -76,6 +80,14 @@ size_t formatCount(char* out, const size_t cap, const uint32_t n) {
         snprintf(out, cap, "%u.%uM", static_cast<unsigned>(n / 1000000), static_cast<unsigned>(n % 1000000 / 100000)));
   }
   return done(out, cap, snprintf(out, cap, "%uM", static_cast<unsigned>(n / 1000000)));
+}
+
+size_t formatDiff(char* out, const size_t cap, const uint32_t added, const uint32_t removed) {
+  if (cap == 0) return 0;
+  char a[8], r[8];
+  formatCount(a, sizeof(a), added);
+  formatCount(r, sizeof(r), removed);
+  return done(out, cap, snprintf(out, cap, "+%s -%s", a, r));
 }
 
 size_t formatClock(char* out, const size_t cap, const uint32_t unixSeconds, const int offsetMinutes) {

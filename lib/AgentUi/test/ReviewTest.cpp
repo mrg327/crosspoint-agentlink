@@ -1,3 +1,5 @@
+#include <AgentLink/Repaint.h>
+#include <AgentUi/Focus.h>
 #include <AgentUi/Review.h>
 #include <AgentUi/Tokens.h>
 #include <gtest/gtest.h>
@@ -6,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "FocusScenes.h"
 #include "RecordCanvas.h"
 #include "ReviewScenes.h"
 #include "Scenes.h"
@@ -14,7 +17,7 @@ using namespace agentui;
 
 namespace {
 
-constexpr int WIDTH = 442;  // the X4 Pro's text box (466 - 2 x PAD)
+constexpr int WIDTH = 434;  // the X4 Pro's text box: the column
 
 struct Indexed {
   std::unique_ptr<ReviewText> rt = std::make_unique<ReviewText>();
@@ -33,6 +36,8 @@ Indexed index(const std::string& body, const ReviewKind kind = ReviewKind::Diff,
   indexReview(canvas, width, *out.rt);
   return out;
 }
+
+bool same(const Box& a, const Box& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 
 int sourceLines(const std::string& s) {
   int n = 0;
@@ -157,12 +162,12 @@ TEST(Review, TextIsCutAtTheLimitOnACharacter) {
 }
 
 TEST(Review, PageCounts) {
-  // Code: 27 a page, 22 on a request's last page.
-  EXPECT_EQ(reviewPages(0, 27, 22), 1);
-  EXPECT_EQ(reviewPages(22, 27, 22), 1);
-  EXPECT_EQ(reviewPages(23, 27, 22), 2);  // fits a page, not with the buttons: they get one of their own
-  EXPECT_EQ(reviewPages(49, 27, 22), 2);
-  EXPECT_EQ(reviewPages(50, 27, 22), 3);
+  // Code: 27 a page, 23 on a request's last page.
+  EXPECT_EQ(reviewPages(0, 27, 23), 1);
+  EXPECT_EQ(reviewPages(23, 27, 23), 1);
+  EXPECT_EQ(reviewPages(24, 27, 23), 2);  // fits a page, not with the cells: they get one of their own
+  EXPECT_EQ(reviewPages(50, 27, 23), 2);
+  EXPECT_EQ(reviewPages(51, 27, 23), 3);
   // Without an action row.
   EXPECT_EQ(reviewPages(27, 27, 27), 1);
   EXPECT_EQ(reviewPages(28, 27, 27), 2);
@@ -193,12 +198,54 @@ TEST(Review, LinesPerPageOnTheX4Pro) {
   layoutReview(area, v, l);
   EXPECT_EQ(l.perPage, REVIEW_PROSE_LINES);
   EXPECT_EQ(l.perLast, REVIEW_PROSE_LINES);
-  // The last page's lines end above the buttons, every page's above the dots.
+  // The last page's lines end above the notice line, every page's above the foot line; both are 32 px
+  // and the code is Fine on 24, the prose Read on 40.
   v.kind = ReviewKind::Diff;
   v.actions = ReviewActions::Answer;
   layoutReview(area, v, l);
-  EXPECT_LE(l.text.y + l.perLast * l.lineH + GAP, l.action[0].y);
-  EXPECT_LE(l.text.bottom(), l.dots.y);
+  EXPECT_EQ(l.lineH, v2::PITCH_FINE);
+  EXPECT_LE(l.text.y + l.perLast * l.lineH + v2::UNIT, l.notice.y);
+  EXPECT_LE(l.notice.bottom() + v2::UNIT, l.action[0].y);
+  EXPECT_LE(l.text.bottom() + v2::UNIT - 1, l.foot.y);
+  EXPECT_EQ(l.foot.bottom(), area.bottom());
+  EXPECT_EQ(l.path.h, v2::FOOT_H);
+  EXPECT_EQ(l.foot.h, v2::FOOT_H);
+  EXPECT_EQ(l.path.y, l.head.head.bottom());
+}
+
+// The head is one font in every scene and the same boxes on every page: a diff's counts are on the
+// path line, not in the head.
+TEST(Review, TheHeadIsOneFontAndDoesNotMoveAsYouPage) {
+  for (const std::string& name : scenes::reviewSceneNames()) {
+    auto sc = scenes::makeReviewScene(name);
+    RecordCanvas c;
+    ReviewLayout l;
+    scenes::drawReviewScene(*sc, c, &l);
+    for (const auto& op : c.ops()) {
+      if (op.kind != RecordCanvas::Kind::Text || !l.head.head.encloses(op.box)) continue;
+      if (l.head.name.encloses(op.box)) {
+        EXPECT_EQ(op.font, Font::Label) << name << ": " << op.text;
+      } else {
+        EXPECT_EQ(op.font, Font::Fine) << name << ": " << op.text;  // the countdown's tag
+      }
+    }
+  }
+  auto sc = scenes::makeReviewScene("review-diff-1");
+  RecordCanvas a, b;
+  ReviewLayout la, lb;
+  scenes::drawReviewScene(*sc, a, &la);
+  sc->page = 1;
+  scenes::drawReviewScene(*sc, b, &lb);
+  const auto headOps = [](const RecordCanvas& c, const ReviewLayout& l) {
+    std::vector<std::string> out;
+    for (const auto& op : c.ops()) {
+      if (l.head.head.encloses(op.box) || l.path.encloses(op.box)) {
+        out.push_back(op.text + "@" + std::to_string(op.box.x) + "," + std::to_string(op.box.y));
+      }
+    }
+    return out;
+  };
+  EXPECT_EQ(headOps(a, la), headOps(b, lb));
 }
 
 TEST(Review, ScenesStayInsideAndTappableBoxesAreLargeAndApart) {
@@ -209,8 +256,8 @@ TEST(Review, ScenesStayInsideAndTappableBoxesAreLargeAndApart) {
     ReviewLayout l;
     scenes::drawReviewScene(*sc, canvas, &l);
     EXPECT_TRUE(canvas.inside(scenes::X4PRO_AREA)) << name;
-    std::vector<Box> taps{l.rail.back, l.kind};
-    if (l.hasActions) {
+    std::vector<Box> taps{l.head.back};
+    if (reviewCells(l, sc->view)) {
       for (const Box& b : l.action) {
         if (!b.empty()) taps.push_back(b);
       }
@@ -221,10 +268,13 @@ TEST(Review, ScenesStayInsideAndTappableBoxesAreLargeAndApart) {
       EXPECT_TRUE(scenes::X4PRO_AREA.encloses(taps[i])) << name;
       for (size_t j = i + 1; j < taps.size(); ++j) EXPECT_FALSE(taps[i].overlaps(taps[j])) << name << " " << i << j;
     }
-    // Every text under the rail lies in the text box, the dots or the buttons.
+    // Every text under the head lies in the path line, the text box, the foot line or a cell.
+    const Box& foot = reviewFoot(l, sc->view);
     for (const auto& op : canvas.ops()) {
       if (op.kind != RecordCanvas::Kind::Text || op.box.y < l.body.y) continue;
-      const bool ok = l.text.encloses(op.box) || l.dots.encloses(op.box);
+      const bool cells = reviewCells(l, sc->view);
+      const bool ok = l.path.encloses(op.box) || l.text.encloses(op.box) || foot.encloses(op.box) ||
+                      (cells && (l.action[0].encloses(op.box) || l.action[1].encloses(op.box)));
       EXPECT_TRUE(ok) << name << ": " << op.text;
     }
   }
@@ -236,39 +286,147 @@ TEST(Review, ScenesDrawTheirMarks) {
   ReviewLayout l;
   scenes::drawReviewScene(*first, c, &l);
   EXPECT_EQ(first->view.pages, 2);
-  const auto texts = c.texts();
-  const auto has = [&](const std::string& t) {
-    for (const auto& s : texts) {
-      if (s == t) return true;
+  const auto has = [](const RecordCanvas& rc, const std::string& t, const Box& in) {
+    for (const auto& op : rc.ops()) {
+      if (op.kind == RecordCanvas::Kind::Text && op.text == t && in.encloses(op.box)) return true;
     }
     return false;
   };
-  EXPECT_TRUE(has("src/net/retry.rs"));
-  EXPECT_TRUE(has("41"));
-  EXPECT_TRUE(has("9"));
-  EXPECT_TRUE(has("+19 -2"));
-  EXPECT_TRUE(has("45s"));
-  // The last page holds allow and deny; cleared, they are hatched and nothing hits them.
+  EXPECT_TRUE(has(c, "src/net/retry.rs", l.path));
+  EXPECT_TRUE(has(c, "+19 -2", l.path));
+  EXPECT_TRUE(has(c, "41", l.text));
+  EXPECT_TRUE(has(c, "9", l.text));
+  EXPECT_TRUE(has(c, "45s", l.head.timer));
+  // The last page holds Deny and Allow; Allow, a hold, carries the hold mark inside its box.
   auto last = scenes::makeReviewScene("review-diff-last");
   RecordCanvas c2;
   scenes::drawReviewScene(*last, c2, &l);
   EXPECT_EQ(hitReview(l, last->view, l.action[0].x + 4, l.action[0].y + 4), ReviewHit::Allow);
   EXPECT_EQ(hitReview(l, last->view, l.action[1].x + 4, l.action[1].y + 4), ReviewHit::Deny);
-  // Deny at the left, Allow (a hold) at the right, where a thumb pages: a stray tap sends nothing.
-  EXPECT_LT(l.action[1].x, l.action[0].x);
-  EXPECT_GT(l.action[0].right(), l.body.x + l.body.w * 2 / 3);
-  EXPECT_EQ(hitReview(l, last->view, l.action[0].right() - 4, l.action[0].y + 4), ReviewHit::Allow);
-  // Allow, a hold, carries the hold mark inside its box.
   bool mark = false;
-  for (const auto& op : c2.ops()) mark |= op.glyph == &agentglyph::hold20 && l.action[0].encloses(op.box);
+  for (const auto& op : c2.ops()) mark |= op.glyph == &agentglyph::hold24 && l.action[0].encloses(op.box);
   EXPECT_TRUE(mark);
+  // Answered elsewhere: no cells, nothing hits where they were, the monitor with a check and one line.
   auto cleared = scenes::makeReviewScene("review-cleared");
   RecordCanvas c3;
   scenes::drawReviewScene(*cleared, c3, &l);
-  EXPECT_EQ(hitReview(l, cleared->view, l.action[0].x + 4, l.action[0].y + 4), ReviewHit::None);
-  bool hatched = false;
-  for (const auto& op : c3.ops()) hatched |= op.kind == RecordCanvas::Kind::Hatch;
-  EXPECT_TRUE(hatched);
+  EXPECT_FALSE(reviewCells(l, cleared->view));
+  for (const Box& b : l.action) {
+    const ReviewHit h = hitReview(l, cleared->view, b.x + 4, b.y + 4);
+    EXPECT_TRUE(h == ReviewHit::Next || h == ReviewHit::Prev);
+  }
+  bool check = false, cell = false, line = false;
+  for (const auto& op : c3.ops()) {
+    check |= op.glyph == &agentglyph::monitor_ok24 && l.notice.encloses(op.box);
+    cell |= op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == v2::CELL_H;
+    line |= op.kind == RecordCanvas::Kind::Text && op.font == Font::Label && l.notice.encloses(op.box);
+  }
+  EXPECT_TRUE(check);
+  EXPECT_FALSE(cell);
+  EXPECT_TRUE(line);
+  // The link lost: the lost band, no cells.
+  auto lost = scenes::makeReviewScene("review-lost");
+  RecordCanvas c4;
+  scenes::drawReviewScene(*lost, c4, &l);
+  EXPECT_FALSE(reviewCells(l, lost->view));
+  bool band = false;
+  for (const auto& op : c4.ops()) band |= op.kind == RecordCanvas::Kind::Hatch && op.box.y == l.head.head.bottom();
+  EXPECT_TRUE(band);
+}
+
+// Deny's and Allow's boxes on Review's last page are those of the Request page: the answers are where
+// the hand learned them (REFINE.md 6.8). Deny left, Allow (a hold) right, where a thumb pages (audit P0-2).
+TEST(Review, DenyAndAllowAreInTheRequestPagesBoxes) {
+  auto focus = scenes::makeFocusScene("focus-request-diff");
+  ASSERT_TRUE(focus);
+  RecordCanvas fc;
+  FocusLayout fl;
+  focus->view.sheet = false;
+  scenes::drawFocusScene(*focus, fc, &fl);
+  int deny = -1, allow = -1;
+  for (int i = 0; i < focus->view.actCount; ++i) {
+    if (focus->view.acts[i].act == FocusAct::Deny) deny = i;
+    if (focus->view.acts[i].act == FocusAct::Allow) allow = i;
+  }
+  ASSERT_GE(deny, 0);
+  ASSERT_GE(allow, 0);
+  for (const char* name : {"review-diff-last", "review-text", "review-refused", "review-hint"}) {
+    auto sc = scenes::makeReviewScene(name);
+    RecordCanvas c;
+    ReviewLayout l;
+    scenes::drawReviewScene(*sc, c, &l);
+    SCOPED_TRACE(name);
+    EXPECT_TRUE(same(l.action[1], fl.acts[deny]));
+    EXPECT_TRUE(same(l.action[0], fl.acts[allow]));
+    EXPECT_LT(l.action[1].x, l.action[0].x);
+    EXPECT_GT(l.action[0].right(), l.body.x + l.body.w * 2 / 3);
+    // Equal weight: two 2 px cells with 48 px glyphs, no black at rest, no More between them.
+    int frames = 0, answers = 0;
+    for (const auto& op : c.ops()) {
+      if (op.kind == RecordCanvas::Kind::RoundFrame && op.box.h == v2::CELL_H) {
+        ++frames;
+        EXPECT_EQ(op.weight, v2::W_LINE);
+      }
+      if (op.kind == RecordCanvas::Kind::RoundFill && op.box.h == v2::CELL_H) ADD_FAILURE() << "a black cell";
+      answers += op.glyph == &agentglyph::check48 || op.glyph == &agentglyph::cross48 ? 1 : 0;
+    }
+    EXPECT_EQ(frames, 2);
+    EXPECT_EQ(answers, 2);
+  }
+}
+
+// Audit P0-2: no press for TOUCH_SETTLE_MS (500 ms) after the paint that turned to the last page. The
+// turn changes what a tap there would hit (Next becomes Allow), so the activity arms its guard with
+// that paint, and the guard keeps every touch off until the paint is on the panel and settled.
+TEST(Review, TheLastPageTakesNoPressFor500MsAfterTheTurn) {
+  EXPECT_EQ(agentlink::TOUCH_SETTLE_MS, 500u);
+  auto sc = scenes::makeReviewScene("review-diff-1");
+  RecordCanvas c;
+  ReviewLayout l;
+  scenes::drawReviewScene(*sc, c, &l);
+  ASSERT_EQ(sc->view.pages, 2);
+  const Box allow = l.bar.slots[static_cast<int>(v2::Slot::Right)];
+  const Box deny = l.bar.slots[static_cast<int>(v2::Slot::Left)];
+  EXPECT_FALSE(reviewCells(l, sc->view));
+  EXPECT_EQ(hitReview(l, sc->view, allow.x + 8, allow.y + 8), ReviewHit::Next);
+  EXPECT_EQ(hitReview(l, sc->view, deny.x + 8, deny.y + 8), ReviewHit::Prev);
+  ReviewView v = sc->view;
+  v.page = 1;
+  EXPECT_TRUE(reviewCells(l, v));
+  EXPECT_EQ(hitReview(l, v, allow.x + 8, allow.y + 8), ReviewHit::Allow);
+
+  agentlink::TouchGuard guard;
+  guard.arm();  // the paint of the last page
+  const uint32_t seq = guard.drawing();
+  EXPECT_FALSE(guard.live(1000));  // asked for, not yet on the panel
+  guard.shown(seq, 2000);
+  EXPECT_FALSE(guard.live(2000 + agentlink::TOUCH_SETTLE_MS - 1));
+  EXPECT_TRUE(guard.live(2000 + agentlink::TOUCH_SETTLE_MS));
+}
+
+// A message's last page: Type at the left and On PC at the right, each a cell with its whole word.
+TEST(Review, AMessageKeepsTypeAndOnPc) {
+  auto sc = scenes::makeReviewScene("review-message-last");
+  RecordCanvas c;
+  ReviewLayout l;
+  scenes::drawReviewScene(*sc, c, &l);
+  EXPECT_EQ(hitReview(l, sc->view, l.action[0].x + 4, l.action[0].y + 4), ReviewHit::Keys);
+  EXPECT_EQ(hitReview(l, sc->view, l.action[1].x + 4, l.action[1].y + 4), ReviewHit::OnPc);
+  EXPECT_LT(l.action[0].x, l.action[1].x);
+  bool type = false, pc = false;
+  for (const auto& op : c.ops()) {
+    type |= op.text == "Type" && l.action[0].encloses(op.box);
+    pc |= op.text == "On PC" && l.action[1].encloses(op.box);
+  }
+  EXPECT_TRUE(type);
+  EXPECT_TRUE(pc);
+  // Without a keyboard path Type is absent and its slot hits nothing of its own.
+  ReviewView v = sc->view;
+  v.keys = false;
+  layoutReview(scenes::X4PRO_AREA, v, l);
+  EXPECT_TRUE(l.action[0].empty());
+  const Box left = l.bar.slots[static_cast<int>(v2::Slot::Left)];
+  EXPECT_EQ(hitReview(l, v, left.x + 4, left.y + 4), ReviewHit::Prev);
 }
 
 TEST(Review, Hits) {
@@ -277,12 +435,11 @@ TEST(Review, Hits) {
   ReviewLayout l;
   scenes::drawReviewScene(*sc, c, &l);
   const ReviewView& v = sc->view;
-  EXPECT_EQ(hitReview(l, v, l.rail.back.x + 2, l.rail.back.y + 2), ReviewHit::Back);
-  EXPECT_EQ(hitReview(l, v, l.kind.x + 2, l.kind.y + 2), ReviewHit::Kind);
+  EXPECT_EQ(hitReview(l, v, l.head.back.x + 2, l.head.back.y + 2), ReviewHit::Back);
   EXPECT_EQ(hitReview(l, v, l.body.x + 10, l.body.y + 300), ReviewHit::Prev);
   EXPECT_EQ(hitReview(l, v, l.body.right() - 10, l.body.y + 300), ReviewHit::Next);
-  // Not the last page: where the buttons will be, a tap turns the page.
-  EXPECT_EQ(hitReview(l, v, l.action[0].x + 200, l.action[0].y + 4), ReviewHit::Next);
+  // Not the last page: where the cells will be, a tap turns the page.
+  EXPECT_EQ(hitReview(l, v, l.action[0].x + 4, l.action[0].y + 4), ReviewHit::Next);
 }
 
 TEST(Review, Hashes) {
