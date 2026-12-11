@@ -187,7 +187,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Spine item holding the given book percent (0-100), or -1 without a book.
   // spineProgress, if given, receives the position within that item (0-1).
   int spineIndexForPercent(int percent, float* spineProgress) const;
+  int spineIndexForPermille(int permille, float* spineProgress) const;
   void jumpToPercent(int percent);
+  void jumpToPermille(int permille);
   // Go to % label: the TOC title of the chapter at that percent.
   static void chapterLabelForPercent(void* ctx, int percent, char* out, size_t outSize);
   void openPercentSelection(bool cancelReopensMenu);

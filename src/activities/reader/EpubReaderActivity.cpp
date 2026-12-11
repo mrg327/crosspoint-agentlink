@@ -1179,18 +1179,24 @@ void EpubReaderActivity::loop() {
   requestUpdate();
 }
 
-int EpubReaderActivity::spineIndexForPercent(int percent, float* spineProgress) const {
+int EpubReaderActivity::spineIndexForPercent(const int percent, float* spineProgress) const {
+  return spineIndexForPermille(clampPercent(percent) * 10, spineProgress);
+}
+
+// The spine item at `permille` of the book by size, and (spineProgress) how far into it: the same
+// measure the status bar's percent and the toolbar's scrub handle show.
+int EpubReaderActivity::spineIndexForPermille(int permille, float* spineProgress) const {
   if (!epub) return -1;
   const size_t bookSize = epub->getBookSize();
   if (bookSize == 0) return -1;
   const int spineCount = epub->getSpineItemsCount();
   if (spineCount == 0) return -1;
 
-  percent = clampPercent(percent);
+  permille = std::clamp(permille, 0, 1000);
 
   size_t targetSize =
-      (bookSize / 100) * static_cast<size_t>(percent) + (bookSize % 100) * static_cast<size_t>(percent) / 100;
-  if (percent >= 100) targetSize = bookSize - 1;
+      (bookSize / 1000) * static_cast<size_t>(permille) + (bookSize % 1000) * static_cast<size_t>(permille) / 1000;
+  if (permille >= 1000) targetSize = bookSize - 1;
 
   int targetSpineIndex = spineCount - 1;
   size_t prevCumulative = 0;
@@ -1211,9 +1217,11 @@ int EpubReaderActivity::spineIndexForPercent(int percent, float* spineProgress) 
   return targetSpineIndex;
 }
 
-void EpubReaderActivity::jumpToPercent(const int percent) {
+void EpubReaderActivity::jumpToPercent(const int percent) { jumpToPermille(clampPercent(percent) * 10); }
+
+void EpubReaderActivity::jumpToPermille(const int permille) {
   float spineProgress = 0.0f;
-  const int targetSpineIndex = spineIndexForPercent(percent, &spineProgress);
+  const int targetSpineIndex = spineIndexForPermille(permille, &spineProgress);
   if (targetSpineIndex < 0) return;
   pendingSpineProgress = spineProgress;
 
@@ -3222,9 +3230,9 @@ void EpubReaderActivity::handleOverlayInput() {
         gotoSpine(currentSpineIndex + 1);
         return;
       case ReaderToolbarUi::Event::Scrub:
-        gotoSpine(static_cast<int>((static_cast<float>(routed.permille) / 1000.0f) *
-                                       static_cast<float>(epub->getSpineItemsCount() - 1) +
-                                   0.5f));
+        // Land where the finger is on the track, by the same measure the handle shows (book size),
+        // mid-chapter: by chapter count a tap landed far from it and only on a chapter's first page.
+        if (routed.permille >= 0) jumpToPermille(routed.permille);
         return;
       default:
         break;
