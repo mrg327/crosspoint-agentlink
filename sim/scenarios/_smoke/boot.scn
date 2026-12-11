@@ -1,0 +1,15 @@
+# Smoke test for the runner itself: boot, run, one screenshot, one injected question.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+expect link up
+shot home
+recv vector base/attention_ask_questions
+run 300
+expect model attentions.count == 1
+tap 240 400
+press down
+shot after_tap

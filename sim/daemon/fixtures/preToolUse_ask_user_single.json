@@ -1,0 +1,1 @@
+{"sessionId":"sim-1","timestamp":1765411204000,"cwd":"/tmp/alsim-demo/crosspoint","toolName":"ask_user","toolArgs":{"message":"Which color?","requestedSchema":{"properties":{"color":{"type":"string","title":"Color","enum":["Red","Green","Blue"]}}}}}

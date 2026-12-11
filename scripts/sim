@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Build and run the host simulator's scenarios. See sim/README.md.
+
+  scripts/sim build
+  scripts/sim list
+  scripts/sim run [names or globs ...] [-j N] [--update] [--echo] [--keep-going]
+  scripts/sim test
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "build" / "sim"
+EXE = BUILD / "crosspoint-sim"
+SCENARIOS = ROOT / "sim" / "scenarios"
+GOLDEN = ROOT / "sim" / "golden"
+OUT = BUILD / "out"
+TIMEOUT_S = 180
+
+
+def sh(cmd, quiet=True):
+    """Runs a command; on failure prints its output and returns False."""
+    p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode != 0 or not quiet:
+        sys.stdout.write(p.stdout)
+    return p.returncode == 0
+
+
+def build(target="crosspoint-sim"):
+    if not (BUILD / "build.ninja").exists():
+        if not sh(["cmake", "-S", "sim", "-B", str(BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug"]):
+            return False
+    return sh(["ninja", "-C", str(BUILD), target])
+
+
+def discover():
+    """Scenario name (path under sim/scenarios without .scn) -> file."""
+    found = {}
+    for f in sorted(SCENARIOS.rglob("*.scn")):
+        found[f.relative_to(SCENARIOS).with_suffix("").as_posix()] = f
+    return found
+
+
+def select(patterns):
+    everything = discover()
+    if not patterns:
+        return {n: f for n, f in everything.items() if not n.startswith("_smoke/")}
+    chosen = {}
+    for pat in patterns:
+        pat = pat[:-4] if pat.endswith(".scn") else pat
+        hits = [n for n in everything if fnmatch.fnmatch(n, pat) or n.rsplit("/", 1)[-1] == pat]
+        if not hits:
+            sys.exit(f"sim: no scenario matches '{pat}' (try `scripts/sim list`)")
+        for n in hits:
+            chosen[n] = everything[n]
+    return chosen
+
+
+def uses_daemon(path):
+    return re.search(r"^\s*link\s+daemon\b", path.read_text(), re.M) is not None
+
+
+def core_bin():
+    script = ROOT / "sim" / "daemon" / "core_build.py"
+    if not script.exists():
+        return None
+    p = subprocess.run([sys.executable, str(script)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if p.returncode != 0:
+        sys.exit("sim: building the AgentLink core failed (see output above)")
+    return p.stdout.strip().splitlines()[-1]
+
+
+def run_one(name, path, args, core):
+    out = OUT / name
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    cmd = [str(EXE), "--scenario", str(path), "--out", str(out), "--name", name, "--golden-root", str(GOLDEN)]
+    if args.update:
+        cmd.append("--update")
+    if args.echo:
+        cmd.append("--echo")
+    if core and uses_daemon(path):
+        cmd += ["--core-bin", core]
+    start = time.monotonic()
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           timeout=TIMEOUT_S)
+        code, text = p.returncode, p.stdout
+    except subprocess.TimeoutExpired:
+        code, text = 124, f"timed out after {TIMEOUT_S} s"
+    elapsed = time.monotonic() - start
+    failures = []
+    try:
+        result = json.loads((out / "result.json").read_text())
+        failures = result.get("failures", [])
+        ok = result.get("ok", False) and code == 0
+    except (OSError, ValueError):
+        ok = False
+    if not ok and not failures:
+        failures = [l for l in text.strip().splitlines()[-3:]] or [f"exit code {code}, no result.json"]
+    return name, ok, elapsed, failures
+
+
+def cmd_run(args):
+    chosen = select(args.names)
+    if not build():
+        return 1
+    core = core_bin() if any(uses_daemon(f) for f in chosen.values()) else None
+    failed = 0
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [pool.submit(run_one, n, f, args, core) for n, f in chosen.items()]
+        for fut in futures:
+            name, ok, elapsed, failures = fut.result()
+            print(f"{'PASS' if ok else 'FAIL'}  {name}  {elapsed:.1f}s" + ("" if ok else f"  {failures[0]}"))
+            for extra in failures[1:4]:
+                print(f"      {extra}")
+            if not ok:
+                failed += 1
+    print(f"{len(chosen) - failed}/{len(chosen)} passed in {time.monotonic() - start:.1f}s"
+          + (f"  (output: {OUT.relative_to(ROOT)}/<scenario>/)" if failed else ""))
+    return 1 if failed else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="scripts/sim", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("build", help="configure and build crosspoint-sim")
+    sub.add_parser("list", help="list scenarios")
+    sub.add_parser("test", help="build and run the component tests (ctest)")
+    r = sub.add_parser("run", help="build, then run scenarios in parallel")
+    r.add_argument("names", nargs="*", help="scenario names or globs (default: all except _smoke)")
+    r.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
+    r.add_argument("--update", action="store_true", help="write goldens instead of comparing")
+    r.add_argument("--echo", action="store_true", help="print the device log while running")
+    r.add_argument("--keep-going", action="store_true", help="accepted for compatibility: all scenarios always run")
+    args = ap.parse_args()
+
+    if args.cmd == "build":
+        return 0 if build() else 1
+    if args.cmd == "list":
+        for name, f in discover().items():
+            print(name + ("  (link daemon)" if uses_daemon(f) else ""))
+        return 0
+    if args.cmd == "test":
+        if not build("all"):
+            return 1
+        return subprocess.call(["ctest", "--test-dir", str(BUILD), "--output-on-failure"], cwd=ROOT)
+    return cmd_run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
