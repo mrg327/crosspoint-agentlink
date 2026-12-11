@@ -41,6 +41,9 @@ size_t otaWindow();
 // A firmware update runs (true): ask the central for the 7.5 ms interval, then 15-30 ms again with
 // the 4 s supervision timeout (false). Never asked while the link's encryption is starting.
 void setBulk(bool on);
+// The reader is idle (true): ask for the slow standby parameters (60-75 ms, latency 4, 5 s timeout);
+// false asks for the interactive ones. An update (setBulk) overrides standby. Main loop only.
+void setStandby(bool on);
 
 struct Pairing {
   bool active = false;

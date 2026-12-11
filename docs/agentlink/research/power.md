@@ -133,6 +133,34 @@ together as the real fix. Check before anything: was the frontlight on.
 5-10 mA it lasts four to nine days. Drop it when no daemon has connected for 10 minutes, on the
 reader's own sleep, and below about 10 % battery.
 
+## The idle-power change
+
+Measured before it (boot 32, fw b83fa0b, 2.7 h on battery linked over BLE, no input for the last
+hour): 4190 to 4007 mV, 99.8 to 78.4 %, about 8 %/h (75-90 mA). The clock was already at 80 MHz for
+95 % of the time (#5 done), the panel was powered down (#6 done) and the frontlight was off. What
+remained was #1-#3: no light sleep, no modem sleep, and a 30 ms interval with no latency.
+
+What the change does, in `env:agentlink-x4pro` only:
+
+- **#1, light sleep.** A rebuilt core with `CONFIG_PM_ENABLE`, tickless idle, BLE modem sleep mode 1
+  on the main crystal kept up in light sleep, and no light sleep while a USB host is attached
+  (`platformio.agentlink.ini`). `HalPowerManager` gives the clock to `esp_pm` (240 MHz max, 80 MHz
+  min): normal speed is a `CPU_FREQ_MAX` lock held, power saving releases it. A lit frontlight
+  holds a no-light-sleep lock, because its 25 kHz, 10-bit LEDC PWM cannot run on RC_FAST. The
+  rebuilt core has no TinyUSB, so this build has no USB Drive.
+- **#2, standby parameters.** After 10 s without input, with no request waiting, no keyboard, no
+  update and no pairing, the reader asks for 60-75 ms, latency 4 and a 5 s timeout. This gives
+  375 ms between radio events at most (Apple's limit is 2 s). Any input asks for 15-30 ms again, and
+  an update's 7.5 ms overrides both. Each change of profile is asked once (`LinkPower.h`,
+  `AgentLinkBle.cpp`).
+- **#3, the idle wait.** The idle loop sleeps in 25 ms slices instead of 10 ms, so the tickless
+  idle reaches its 8-tick minimum. Touch is still polled every 50 ms: the GT911 INT gating was not
+  needed once each poll is a wake from light sleep.
+
+Expected, linked and idle: about 1.5-5 %/h, against about 8 %/h. The spread is the part of today's
+current that the datasheets do not explain (about 30-40 mA). A run with the radio off
+(`CMD:ALINK USB`) separates it.
+
 ## Measurement plan
 
 No lab gear: the gauge's percent and millivolts against time, fitted to a slope.

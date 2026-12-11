@@ -1375,7 +1375,12 @@ void loop() {
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
-  if (userInput) lastInputTime = millis();
+  if (userInput) {
+    lastInputTime = millis();
+#if defined(CROSSPOINT_AGENTLINK)
+    agentlinksvc::noteInput(lastInputTime);  // input ends the link's standby
+#endif
+  }
   idleDisplayWhileAwake();
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   // An update in progress, or an updated image not yet welcomed (a reset would roll it back).
@@ -1542,6 +1547,7 @@ void loop() {
 #else
     const bool cpuHeld = pageturner::holdsCpu.load();
 #endif
+    powerManager.holdAwake(Frontlight.isOn());  // LEDC PWM stops in light sleep
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
@@ -1549,9 +1555,16 @@ void loop() {
       // Sleep in short slices and wake the poll as soon as a button contact closes.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
+      // With esp_pm the slices are light sleeps: 25 ms clears FreeRTOS's 8-tick
+      // minimum idle time, where 10 ms mostly would not.
+#if CONFIG_PM_ENABLE
+      constexpr unsigned long IDLE_SLICE_MS = 25;
+#else
+      constexpr unsigned long IDLE_SLICE_MS = 10;
+#endif
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
-        delay(10);
+        delay(IDLE_SLICE_MS);
         if (gpio.rawInputActive()) break;
       }
     } else {

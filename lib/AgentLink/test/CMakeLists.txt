@@ -40,7 +40,7 @@ target_link_libraries(agentlink_core PUBLIC agentlink_detools)
 target_compile_definitions(agentlink_core PUBLIC AGENTLINK_MAX_SESSIONS=15 AGENTLINK_MAX_ATTENTIONS=4
                            AGENTLINK_MAX_QUESTIONS=6 AGENTLINK_MAX_QUESTION_OPTS=6 AGENTLINK_QUESTION_DESC_CAP=121)
 
-add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp OtaTest.cpp StrokeTest.cpp)
+add_executable(AgentLinkTest AgentLinkTest.cpp BleFragTest.cpp OtaTest.cpp StrokeTest.cpp LinkPowerTest.cpp)
 target_include_directories(AgentLinkTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(AgentLinkTest PRIVATE agentlink_core GTest::gtest_main)
 target_compile_options(AgentLinkTest PRIVATE -Wall -Wextra)

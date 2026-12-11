@@ -92,6 +92,8 @@ bool busy();
 bool holdsCpu();
 // The keyboard screen is open: strokes and repaints at full speed, the loop at 10 ms.
 void setTyping(bool on);
+// A user input happened (a button or touch): an idle BLE link goes back to the interactive parameters.
+void noteInput(uint32_t nowMs);
 // The page turner's start task, right before its stack comes up: asks agentlink BLE to give the
 // radio back. True once it has (or never had it).
 bool releaseRadio();

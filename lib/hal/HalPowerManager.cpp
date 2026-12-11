@@ -5,7 +5,12 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <sdkconfig.h>
 #include <soc/soc_caps.h>
+
+#if CONFIG_PM_ENABLE
+#include <esp_pm.h>
+#endif
 
 #include <cassert>
 
@@ -54,6 +59,33 @@ void HalPowerManager::begin() {
   normalFreq = getCpuFrequencyMhz();
   modeMutex = xSemaphoreCreateMutex();
   assert(modeMutex != nullptr);
+#if CONFIG_PM_ENABLE
+  // Start at full speed (fullSpeed held); setPowerSaving(true) releases it.
+  const esp_pm_config_t pm = {normalFreq, LOW_POWER_FREQ, true};
+  if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "hal-full", &fullSpeed) != ESP_OK ||
+      esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "hal-awake", &noLightSleep) != ESP_OK ||
+      esp_pm_lock_acquire(fullSpeed) != ESP_OK || esp_pm_configure(&pm) != ESP_OK) {
+    LOG_ERR("PWR", "esp_pm setup failed: no light sleep");
+    fullSpeed = nullptr;  // back to setCpuFrequencyMhz; a lock left held only blocks a PM that is off
+    noLightSleep = nullptr;
+  }
+#endif
+}
+
+bool HalPowerManager::setClock(const bool low) {
+#if CONFIG_PM_ENABLE
+  if (fullSpeed) return (low ? esp_pm_lock_release(fullSpeed) : esp_pm_lock_acquire(fullSpeed)) == ESP_OK;
+#endif
+  return setCpuFrequencyMhz(low ? LOW_POWER_FREQ : normalFreq);
+}
+
+void HalPowerManager::holdAwake(const bool hold) {
+#if CONFIG_PM_ENABLE
+  if (!noLightSleep || hold == noLightSleepHeld) return;
+  if ((hold ? esp_pm_lock_acquire(noLightSleep) : esp_pm_lock_release(noLightSleep)) == ESP_OK) noLightSleepHeld = hold;
+#else
+  (void)hold;
+#endif
 }
 
 void HalPowerManager::setPowerSaving(bool enabled) {
@@ -74,7 +106,7 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   if (mode == None && enabled && !isLowPower) {
     LOG_DBG("PWR", "Going to low-power mode");
-    if (!setCpuFrequencyMhz(LOW_POWER_FREQ)) {
+    if (!setClock(true)) {
       LOG_DBG("PWR", "Failed to set CPU frequency = %d MHz", LOW_POWER_FREQ);
       xSemaphoreGive(modeMutex);
       return;
@@ -84,7 +116,7 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   } else if ((!enabled || mode != None) && isLowPower) {
     LOG_DBG("PWR", "Restoring normal CPU frequency");
-    if (!setCpuFrequencyMhz(normalFreq)) {
+    if (!setClock(false)) {
       LOG_DBG("PWR", "Failed to set CPU frequency = %d MHz", normalFreq);
       xSemaphoreGive(modeMutex);
       return;

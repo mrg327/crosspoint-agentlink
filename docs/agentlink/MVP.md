@@ -55,7 +55,8 @@ What differs from the X4/X3:
   charger, which reads "unplugged" once the battery is full. On S3 the link follows the USB host
   instead (`HWCDC::isPlugged()`, the SOF watchdog), and treats it as gone only after 2 s without
   SOF, so the watchdog's short flaps do not drop the link.
-- **USB Drive.** USB Drive hands the USB PHY to TinyUSB MSC. The main loop's exclusive-storage branch
+- **USB Drive.** Not in `agentlink-x4pro`: its rebuilt core (light sleep, research/power.md) has
+  no TinyUSB. In builds that have it, USB Drive hands the USB PHY to TinyUSB MSC. The main loop's exclusive-storage branch
   calls `agentlinksvc::stop()`: the link is freed and stays off until the reboot that always ends
   USB Drive; nothing writes or reads serial meanwhile.
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
@@ -460,7 +461,7 @@ says, with the StopWatch's service, so the daemon's generic BLE transport serves
 | `tx` (reader notifies) | `a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1` |
 | Fragments | `FIRST`/`LAST`/seq header, MTU 247 asked for (the reader also starts the exchange on connect), fragments up to MTU − 3 of the live MTU |
 | Security | LE Secure Connections, MITM, bonded; passkey shown on the reader (display only) |
-| Connection parameters | 15–30 ms interval, latency 0, 4 s supervision timeout; asked 1 s after the link is encrypted, and not at all when the live ones already meet them (asked at connect, the update collided with a bonded PC's encryption start: MIC failure, `0x23d`) |
+| Connection parameters | 15–30 ms interval, latency 0, 4 s supervision timeout; after 10 s without input, with no request waiting, no keyboard, update or pairing, standby: 60–75 ms, latency 4, 5 s (`LinkPower.h`). Asked 1 s after the link is encrypted, once per change, and not at all when the live ones already meet them (asked at connect, the update collided with a bonded PC's encryption start: MIC failure, `0x23d`) |
 | hello | the USB one, same `uid` (Wi-Fi MAC + two zero bytes): one device whichever transport |
 
 Nothing goes either way until the link is encrypted with an authenticated key: the stack refuses

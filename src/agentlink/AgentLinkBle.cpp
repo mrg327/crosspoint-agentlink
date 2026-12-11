@@ -2,6 +2,7 @@
 #include "AgentLinkBle.h"
 
 #include <AgentLink/BleFrag.h>
+#include <AgentLink/LinkPower.h>
 #include <AgentLink/Ota.h>
 #include <Arduino.h>
 #include <Logging.h>
@@ -48,14 +49,15 @@ constexpr uint32_t CANCEL_PAUSE_MS = 30000;
 constexpr uint32_t NOTIFY_RETRY_MS = 10;
 constexpr uint32_t NOTIFY_TIMEOUT_MS = 1000;
 constexpr uint16_t NO_CONN = BLE_HS_CONN_HANDLE_NONE;
-// Connection parameters asked of the central: 15-30 ms interval, no latency, and a 4 s supervision
-// timeout (BlueZ's default is 420 ms, which a busy 2.4 GHz desk drops as 0x208). Asked only once the
-// link is encrypted, PARAMS_DELAY_MS later: asked at connect, the update ran into a bonded central's
-// encryption start (an LL procedure collision) and the link dropped with a MIC failure (0x23d).
-// Not asked when the live parameters already meet them (BlueZ remembers them for a bonded peer).
-constexpr uint16_t CONN_ITVL_MIN = 12, CONN_ITVL_MAX = 24;  // 1.25 ms units
-constexpr uint16_t CONN_LATENCY = 0;
-constexpr uint16_t CONN_TIMEOUT = 400;  // 10 ms units
+// Connection parameters asked of the central (LinkPower.h): interactive 15-30 ms, no latency, a 4 s
+// supervision timeout (BlueZ's default is 420 ms, which a busy 2.4 GHz desk drops as 0x208); or, while
+// the reader is idle, standby 60-75 ms, latency 4, 5 s. Asked only once the link is encrypted,
+// PARAMS_DELAY_MS later: asked at connect, the update ran into a bonded central's encryption start (an
+// LL procedure collision) and the link dropped with a MIC failure (0x23d). Not asked when the live
+// parameters already meet them (BlueZ remembers them for a bonded peer). Asked once per change of
+// profile: a central that refuses standby is not asked again.
+using agentlink::ACTIVE;
+using agentlink::STANDBY;
 constexpr uint32_t PARAMS_DELAY_MS = 1000;
 // A firmware update (setBulk): 7.5 ms, the shortest interval, as the StopWatch asks (its FIRMWARE.md
 // §9: a central without data length extension moves a few packets per event, so the interval sets
@@ -157,6 +159,8 @@ uint16_t seenMtu = BLE_ATT_MTU_DFLT;
 // The bulk interval: wanted by the update, and what was last asked of this connection.
 enum class Bulk : uint8_t { None, Asked, Refused };
 bool bulkWanted = false;
+bool standbyWanted = false;  // main loop only, like bulkWanted
+bool standbyAsked = false;   // the profile last asked on this connection
 Bulk bulkState = Bulk::None;
 uint32_t bulkAskedMs = 0;
 uint32_t bulkConnects = 0;  // the connection the state is for
@@ -552,6 +556,7 @@ void tick(const uint32_t nowMs) {
   if (bulkConnects != c) {
     bulkConnects = c;
     bulkState = Bulk::None;  // a new connection starts at the central's own interval
+    standbyAsked = false;
   }
   const bool settled = secure.load() && nowMs - secureAtMs.load() >= PARAMS_DELAY_MS;
   const uint16_t live = paramItvl.load();
@@ -562,27 +567,33 @@ void tick(const uint32_t nowMs) {
       bulkState = Bulk::Asked;
       bulkAskedMs = nowMs;
       if (live > BULK_ITVL) {
-        server->updateConnParams(h0, BULK_ITVL, BULK_ITVL, CONN_LATENCY, CONN_TIMEOUT);
-        LOG_INF("ALINK", "ble params asked: interval 7.5 ms (update), timeout %u ms", CONN_TIMEOUT * 10u);
+        server->updateConnParams(h0, BULK_ITVL, BULK_ITVL, ACTIVE.latency, ACTIVE.timeout);
+        LOG_INF("ALINK", "ble params asked: interval 7.5 ms (update), timeout %u ms", ACTIVE.timeout * 10u);
       }
     } else if (bulkWanted && bulkState == Bulk::Asked && live > BULK_ITVL && nowMs - bulkAskedMs >= BULK_GRACE_MS) {
       bulkState = Bulk::Refused;  // not granted: the interactive interval is the best it takes
-      if (live > CONN_ITVL_MAX || paramLatency.load() != CONN_LATENCY) paramsDue.store(true);
+      if (live > ACTIVE.itvlMax || paramLatency.load() != ACTIVE.latency) paramsDue.store(true);
       LOG_INF("ALINK", "ble params: 7.5 ms not granted (interval %u units)", static_cast<unsigned>(live));
     } else if (!bulkWanted && bulkState != Bulk::None) {
       bulkState = Bulk::None;
       paramsDue.store(true);  // back to 15-30 ms with the 4 s timeout, below
     }
   }
+  const bool standbyNow = standbyWanted && !bulkWanted;
+  if (standbyNow != standbyAsked) {
+    standbyAsked = standbyNow;
+    paramsDue.store(true);
+  }
   if (paramsDue.load() && settled && !(bulkWanted && bulkState == Bulk::Asked)) {
     paramsDue.store(false);
-    const uint16_t itvl = paramItvl.load();
-    const bool good = itvl >= CONN_ITVL_MIN && itvl <= CONN_ITVL_MAX && paramLatency.load() == CONN_LATENCY &&
-                      paramTimeout.load() >= CONN_TIMEOUT;
+    const agentlink::ConnParams& want = standbyNow ? STANDBY : ACTIVE;
+    const bool good = agentlink::paramsMeet(want, paramItvl.load(), paramLatency.load(), paramTimeout.load());
     const uint16_t h = conn.load();
     if (!good && h != NO_CONN && server) {
-      server->updateConnParams(h, CONN_ITVL_MIN, CONN_ITVL_MAX, CONN_LATENCY, CONN_TIMEOUT);
-      LOG_INF("ALINK", "ble params asked: interval 15-30 ms, timeout %u ms", CONN_TIMEOUT * 10u);
+      server->updateConnParams(h, want.itvlMin, want.itvlMax, want.latency, want.timeout);
+      LOG_INF("ALINK", "ble params asked: interval %u-%u ms, latency %u, timeout %u ms (%s)",
+              static_cast<unsigned>(want.itvlMin * 5u / 4u), static_cast<unsigned>(want.itvlMax * 5u / 4u),
+              static_cast<unsigned>(want.latency), want.timeout * 10u, standbyNow ? "standby" : "active");
     }
   }
   // The exchange can end before or after ready; send() reads the live value either way.
@@ -643,6 +654,8 @@ bool takeLoss() { return lost.exchange(false); }
 size_t otaWindow() {
   return ringBytes >= RING_BYTES_BIG ? ringBytes / CHUNK_MSG_BYTES : agentlink::OTA_PENDING_DEFAULT;
 }
+
+void setStandby(const bool on) { standbyWanted = on; }
 
 void setBulk(const bool on) {
   if (on == bulkWanted) return;

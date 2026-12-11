@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentLinkService.h"
 
+#include <AgentLink/LinkPower.h>
 #include <AgentLink/UsbPort.h>
 #include <Arduino.h>
 #include <BoardConfig.h>
@@ -86,8 +87,9 @@ unsigned long lastAllocFail = 0;
 bool allocFailed = false;
 bool stopped = false;
 bool sleeping = false;
-bool usbHost = false;  // hostPresent() at the last tick
-bool typing = false;   // setTyping()
+bool usbHost = false;    // hostPresent() at the last tick
+bool typing = false;     // setTyping()
+uint32_t lastInput = 0;  // noteInput(); reset when a link comes up
 TransportMode currentMode = static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRANSPORT);
 Transport chosen = Transport::None;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
@@ -208,6 +210,9 @@ void freeLink(const char* why) {
   const Transport via = bundle->via;
   bundle.reset();
   waiting.store(0);
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  agentlinkble::setStandby(false);
+#endif
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   agentlinkota::engine().fwLinked(false, millis());  // a transfer waits 30 s for the next link
 #endif
@@ -259,6 +264,7 @@ void allocLink(const Transport via) {
     return;
   }
   allocFailed = false;
+  lastInput = millis();  // a new link starts active
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   bundle->link.setFwHandler(&agentlinkota::engine());
 #endif
@@ -420,6 +426,16 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 #endif
   const size_t n = bundle->link.model().waitingCount();
   waiting.store(static_cast<uint8_t>(n > 255 ? 255 : n));
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  if (bundle->via == Transport::Ble && agentlinkble::running()) {
+    bool updating = false;
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+    updating = agentlinkota::engine().active();
+#endif
+    agentlinkble::setStandby(
+        agentlink::wantStandby({static_cast<uint32_t>(now - lastInput), typing, n > 0, updating, pairing().active}));
+  }
+#endif
   if (bundle->link.hostName()[0]) snprintf(lastHost, sizeof(lastHost), "%s", bundle->link.hostName());
   // USB: the link owns serial input. BLE: the main loop keeps reading CMD: lines itself.
   return bundle->via == Transport::Usb;
@@ -683,6 +699,8 @@ bool holdsCpu() {
 }
 
 void setTyping(const bool on) { typing = on; }
+
+void noteInput(const uint32_t nowMs) { lastInput = nowMs; }
 
 bool releaseRadio() {
 #if defined(CROSSPOINT_AGENTLINK_BLE)
