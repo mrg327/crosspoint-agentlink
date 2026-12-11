@@ -1,0 +1,68 @@
+# Issue #9 as raised on the device: the 5-field form from a terminal (agentlink-hook reports a
+# tty). The form has a multi select, which the terminal cannot type, so core holds it for the
+# linked reader (fix/copilot-desktop-replies). The reader answers every field and Sends; the
+# hook then returns the answers to Copilot.
+link daemon
+boot
+daemon start
+wait-until link up timeout 15000
+hook s1 sessionStart tty @e2e_form5_start.json
+wait-hook s1
+hook p1 userPromptSubmitted tty @e2e_form5_prompt.json
+wait-hook p1
+hook q1 preToolUse tty @e2e_form5.json
+wait-until model attentions.count == 1 timeout 10000
+expect model attentions.0.questions == 5
+run 1500
+press up
+run 1500
+shot deck
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot q1_yesno
+swipe 400 300 80 300
+run 1500
+shot q2_choice
+swipe 400 300 80 300
+run 1500
+shot q3_multi
+swipe 400 300 80 300
+run 1500
+shot q4_text
+tap 240 649
+run 1500
+expect screen AgentKeys
+tap 400 540
+run 300
+tap 377 610
+run 1500
+shot q4_keys
+tap 415 750
+run 2000
+expect screen AgentDetail
+shot q4_typed
+swipe 400 300 80 300
+run 1500
+tap 240 649
+run 1500
+expect screen AgentKeys
+tap 38 680
+run 500
+tap 308 540
+run 1500
+shot q5_keys
+tap 415 750
+run 2000
+expect screen AgentDetail
+swipe 400 300 80 300
+run 1500
+shot summary
+hold 370 760 1600
+run 2000
+wait-hook q1 10000
+expect hook q1 exit 0 stdout contains "x4"
+expect hook q1 exit 0 stdout contains "beta"
+run 1500
+expect model attentions.count == 0
+shot done

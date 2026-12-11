@@ -1,0 +1,18 @@
+# A form the terminal can type (yes/no, single select, text: no multi select) from a hook with
+# a tty. Core releases it to the terminal at once (the hook returns without waiting for the
+# reader) and nothing is held on the reader. The per-field cards core then opens come from
+# watching Copilot's terminal (prompt.rs), which the sim has no part of: device test only.
+link daemon
+boot
+daemon start
+wait-until link up timeout 15000
+hook s1 sessionStart tty @e2e_form5_start.json
+wait-hook s1
+hook p1 userPromptSubmitted tty @e2e_form5_prompt.json
+wait-hook p1
+hook q1 preToolUse tty @e2e_typed.json
+wait-hook q1 3000
+expect hook q1 exit 0
+run 1500
+expect model attentions.count == 0
+shot after
