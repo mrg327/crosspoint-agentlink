@@ -931,9 +931,11 @@ same field from the image it sends to tell an update from a rollback.
   every `go` while a transfer is receiving carries `win` (fw_ack key 3). The daemon reads it from
   the `go` that answers its `fw_begin` and uses it clamped to 1-32, or 4 when it is absent (core
   09778ba, `ota.rs`). Every `go` carries it because, after a resync hello, the daemon's new
-  `fw_begin` may be answered first by a cumulative `go` already on its way. The reader sends 32
-  over BLE when its 72 KB PSRAM ring exists and the 64 KB queue fits in PSRAM, else 4. Acks are cumulative: one `go` per main-loop
-  pass covers every chunk written in it, `re` naming the last one. An older daemon ignores key 3
+  `fw_begin` may be answered first by a cumulative `go` already on its way. The reader sends 8
+  over BLE when its 18 KB PSRAM ring exists, else 4. (At 32, a full image over BLE stopped all BLE
+  traffic from the reader after 678 KB with the link still up; cause unknown.) Acks are
+  cumulative: one `go` per main-loop pass covers every chunk written in it, `re` naming the last
+  one. An older daemon ignores key 3
   and keeps 4, which still works.
 - A `fw_begin` naming the same image (and the same patch) within 30 s of a drop resumes.
 - `bad` on a patch ("Base mismatch", "Patch too big", "Bad patch", "Out of memory") means the PC
@@ -963,7 +965,7 @@ same field from the image it sends to tell an update from a rollback.
 - Chunks are taken off the link at once into a `win` × 2 KB PSRAM queue (up to 32 BLE messages per
   pass; a 4-chunk queue, in internal RAM if need be, when the big one does not fit). Each main-loop
   pass writes queued chunks, starting new ones until 40 ms have passed, then sends one `go` for all
-  of them, so the USB RX queue (6 KB) and the BLE ring (72 KB in PSRAM, 32 framed chunks; 12 KB in
+  of them, so the USB RX queue (6 KB) and the BLE ring (18 KB in PSRAM, 8 framed chunks; 12 KB in
   internal RAM if that allocation fails, with `win` 4) never fill while the flash blocks.
 - **Flash writes skip what is already there.** The slot is opened with only its first sector
   erased. Writes collect in a 64 KB PSRAM stage (a 4 KB stage when PSRAM has no room for 64 KB or
@@ -1040,11 +1042,11 @@ asks for 15-30 ms with the 4 s supervision timeout again. Each connection starts
 | delta updates (`3441166`) | 114 980 B | 5 464 758 B (83.4%, +15 156 in all) |
 | `win` window, skip-unchanged flash (from `8c139722`: 118 036 B, 5 578 102 B) | 118 052 B (+16) | 5 580 242 B (85.1%, +2 140) |
 
-Heap while a transfer runs: the chunk queue (`win` × 2 KB plus 12 B each; 64 KB at `win` 32, in
+Heap while a transfer runs: the chunk queue (`win` × 2 KB plus 12 B each; 16 KB at `win` 8, in
 PSRAM, or window 4 when that fails), the 64 KB flash stage (PSRAM) and a 4 KB compare and program
 buffer (internal RAM). A delta adds the patch (at most
 1 MB), the 2.3 KB decoder state and a 4 KB output buffer, and has no chunk queue. All of it is
-freed when the transfer ends. The 72 KB BLE ring is taken once at BLE start, in PSRAM.
+freed when the transfer ends. The 18 KB BLE ring is taken once at BLE start, in PSRAM.
 
 **Untested on hardware.** Nothing here has run on a device yet. Test plan, driven from core's daemon
 (its update command, or `daemon/tools/ota_e2e.py` against the reader):
@@ -1052,7 +1054,7 @@ freed when the transfer ends. The 72 KB BLE ring is taken once at BLE start, in 
 1. **Whole image over USB, then BLE.** Expect `done`, a restart, the new `dev.fw` in hello and
    "kept" in the log on the welcome. Time both transports, and check `ble params asked: interval
    7.5 ms` in the log. Record the `rate:` lines (tag `OTA`) and the `flash:` line (sectors same/blank/dirty,
-   erase/write ms, verify ms). With core 09778ba or later, the daemon log shows window 32 over BLE.
+   erase/write ms, verify ms). With core 09778ba or later, the daemon log shows window 8 over BLE.
 2. **Link drop mid-transfer.** Unplug USB, or turn the PC's Bluetooth off, at about 40%. The screen
    shows the crossed-out PC. Reconnect within 20 s: it resumes at the same `next`. Wait over 30 s
    instead: an hourglass, `stopped`, the old image still runs, and a new transfer starts at 0.

@@ -29,10 +29,15 @@ constexpr const char* TX_UUID = "a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1";
 constexpr uint16_t PREFERRED_MTU = 247;
 constexpr uint16_t DATA_LEN_OCTETS = 251;
 // Received whole messages wait here for the main loop. With PSRAM the ring holds a firmware
-// update's whole window (otaWindow) while a flash erase blocks the loop: 32 fw_chunk envelopes of
-// at most CHUNK_MSG_BYTES each. Without PSRAM it stays at two snapshots' worth, the default window.
+// update's whole window (otaWindow) while a flash erase blocks the loop: BLE_OTA_WINDOW fw_chunk
+// envelopes of at most CHUNK_MSG_BYTES each. Without PSRAM it stays at two snapshots' worth, the
+// default window.
+// 8, not OTA_PENDING_MAX: at 32 (64 KB in flight) a full image over BLE stopped the reader's BLE
+// traffic for good after 678 KB, with the link still up (device test, 2026-12-11; cause unknown).
+constexpr size_t BLE_OTA_WINDOW = 8;
+static_assert(BLE_OTA_WINDOW <= agentlink::OTA_PENDING_MAX, "the daemon clamps win to OTA_PENDING_MAX");
 constexpr size_t CHUNK_MSG_BYTES = 2304;  // 2 KB data + CBOR, envelope and the ring's length prefix
-constexpr size_t RING_BYTES_BIG = agentlink::OTA_PENDING_MAX * CHUNK_MSG_BYTES;
+constexpr size_t RING_BYTES_BIG = BLE_OTA_WINDOW * CHUNK_MSG_BYTES;
 constexpr size_t RING_BYTES = 12288;
 // Advertising: every 100-150 ms for 30 s after a start or a disconnect, so a daemon finds the
 // reader at once; then every 1-1.5 s (0.625 ms units).
