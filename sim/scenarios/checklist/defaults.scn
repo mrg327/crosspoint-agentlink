@@ -1,0 +1,119 @@
+# Issue #9 checklist (1/6): a form whose questions carry defaults -- base/attention_ask_kinds
+# (rid 23) has a choice default (Env: df picks "prod"), a yes/no default (Go: df picks "Yes"),
+# a text default (Note: dt "ship it") and a number default (Count: dt "3"). Proves:
+#  - the choice and yes/no pages show their df pick already selected, with no tap
+#    (AgentDetailActivity::applyDefaultPicks, AgentDetailActivity.cpp:937-946, runs once on
+#    entry unless picks are restored from an earlier visit);
+#  - the text and number pages show their dt as the Answer row's hint, but dt is a label only:
+#    it is not a draft, so the summary has no Send until the daemon holds a typed answer for
+#    each (AgentDetailActivity.cpp:161-169, "complete &= hasDraft" for a typedOnly question).
+#    We check this gate once (no Send sent when held with only the choice/yes-no defaults set);
+#  - confirming the text/number defaults verbatim on the keyboard (typing the same value as dt)
+#    keeps them: the final cmd answer carries the df picks for Env/Go untouched (2, 1) and the
+#    typed-mask bits for Note/Count (12), i.e. the device sent exactly the defaults.
+link script
+boot
+run 500
+expect tx hello
+# welcome_keys with proto minor 32 (keys on), as ask/form_kinds.scn uses: a6 00 82 00 18 20 01.
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_kinds
+run 1500
+expect model attentions.count == 1
+press up
+run 1500
+shot deck
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot p1_env_default
+# Env: a single choice, df picks "prod" (the second option) -- selected with no tap.
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+shot p2_go_default
+# Go: yes/no, df picks "Yes" -- selected with no tap.
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+shot p3_note_default
+# Note: text, dt "ship it" shown as the Answer row's hint (not a draft yet).
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+shot p4_count_default
+# Count: number, dt "3" shown as the Answer row's hint (not a draft yet).
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+shot summary_incomplete
+# The summary with neither typed default confirmed: no Send row exists yet, so holding where it
+# would be sends nothing.
+hold 370 760 1600
+run 800
+expect no-tx cmd {0: 19}
+# Back to Count (page 3) to confirm its default on the keyboard.
+swipe 80 300 400 300
+run 1500
+expect screen AgentDetail
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kidCount}
+tap 38 680
+run 500
+tap 308 540
+run 200
+expect tx kb_stroke {0: $kidCount, 1: 1}
+recv cbor {0: 22, 1: 300, 3: {0: $kidCount, 1: 1, 2: [], 3: 0, 5: "3"}}
+run 800
+shot count_typed_in_keys
+tap 415 750
+run 500
+expect tx cmd {0: 15} id $sendCount
+recv cbor {0: 9, 1: 301, 2: $sendCount, 3: {0: true}}
+run 1500
+expect screen AgentDetail
+shot p4_count_typed
+recv vector base/ping
+# Back to Note (page 2) to confirm its default on the keyboard.
+swipe 80 300 400 300
+run 1500
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kidNote}
+tap 400 540
+run 200
+expect tx kb_stroke {0: $kidNote, 1: 1}
+tap 377 610
+run 200
+expect tx kb_stroke {0: $kidNote, 1: 2}
+recv cbor {0: 22, 1: 302, 3: {0: $kidNote, 1: 2, 2: [], 3: 0, 5: "ship it"}}
+run 800
+shot note_typed_in_keys
+tap 415 750
+run 500
+expect tx cmd {0: 15} id $sendNote
+recv cbor {0: 9, 1: 303, 2: $sendNote, 3: {0: true}}
+run 1500
+expect screen AgentDetail
+shot p3_note_typed
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+shot summary_complete
+# Both typed defaults confirmed: Send is there, and holding it with nothing changed sends exactly
+# the Env/Go df picks (2, 1) plus the typed-mask bits for Note/Count (binary 1100 = 12).
+hold 370 760 1600
+run 800
+expect tx cmd {0: 19, 1: 3, 2: 23, 7: [2, 1, 0, 0], 10: 12} id $form
+recv cbor {0: 9, 1: 310, 2: $form, 3: {0: true}}
+recv cbor {0: 7, 1: 311, 3: {0: 23, 1: 1}}
+run 1500
+expect model attentions.count == 0
+shot done

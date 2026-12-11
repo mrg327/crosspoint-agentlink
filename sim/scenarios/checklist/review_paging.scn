@@ -1,0 +1,61 @@
+# Issue #9 checklist (5/6): a text question's full-screen review (AgentReviewActivity, opened via
+# openAnswerKeys() with answering=true, AgentKeysActivity.cpp:445-452) pages a composition longer
+# than one kb_text page (KB_TEXT_MAX = 1024 bytes, lib/AgentLink/include/AgentLink/Link.h:76).
+# Forward paging always re-requests from the daemon at the offset just past what this screen drew
+# (AgentReviewActivity.cpp:216-230, `request(off + drawnLen)`), not only once per 1024-byte chunk;
+# going back pops the offset this screen came from (backStack) and re-requests it, rather than
+# caching the old page locally. The two pages below carry deliberately distinct wording so the
+# shots prove the device is really re-rendering what the (simulated) daemon sends for each
+# requested offset, not replaying a stale buffer; the daemon doesn't have to keep byte-exact
+# continuity with the device's own offset math, only answer whatever offset it is asked for -- the
+# same trust boundary cmd kb_text/kb_text already has for every offset.
+link script
+boot
+run 500
+expect tx hello
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_kinds
+run 1500
+expect model attentions.count == 1
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+expect screen AgentDetail
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+# Hold the (still empty) text box: the review opens and asks the daemon for the text from offset 0.
+hold 240 150 800
+run 200
+expect screen AgentReview
+expect tx cmd {0: 34, 3: 0} id $text1
+shot review_loading
+recv cbor {0: 33, 1: 40, 3: {0: $kid, 1: 0, 2: "word001 word002 word003 word004 word005 word006 word007 word008 word009 word010 word011 word012 word013 word014 word015 word016 word017 word018 word019 word020 word021 word022 word023 word024 word025 word026 word027 word028 word029 word030 word031 word032 word033 word034 word035 word036 word037 word038 word039 word040 word041 word042 word043 word044 word045 word046 word047 word048 word049 word050 word051 word052 word053 word054 word055 word056 word057 word058 word059 word060 word061 word062 word063 word064 word065 word066 word067 word068 word069 word070 word071 word072 word073 word074 word075 word076 word077 word078 word079 word080 word081 word082 word083 word084 word085 word086 word087 word088 word089 word090 word091 word092 word093 word094 word095 word096 word097 word098 word099 word100 word101 word102 word103 word104 word105 word106 word107 word108 word109 word110 word111 word112 word113 word114 word115 word116 word117 word118 word119 word120 word121 word122", 3: 1591}}
+recv cbor {0: 9, 1: 41, 2: $text1, 3: {0: true}}
+run 800
+shot review_page1
+# Forward: a new kb_text request past what was drawn (not a locally-cached re-slice of page 1).
+swipe 240 650 240 150 300
+run 300
+expect tx cmd {0: 34} id $text2
+recv cbor {0: 33, 1: 42, 3: {0: $kid, 1: 1591, 2: "...word198 word199: the final words of a 1591-byte composition, well past the first kb_text page's 1024-byte limit.", 3: 1591}}
+recv cbor {0: 9, 1: 43, 2: $text2, 3: {0: true}}
+run 800
+shot review_page2
+# Back: pops the offset this screen came from (0) and re-requests it -- it never kept page 1 cached.
+swipe 240 150 240 650 300
+run 300
+expect tx cmd {0: 34, 3: 0} id $text3
+recv cbor {0: 33, 1: 44, 3: {0: $kid, 1: 0, 2: "word001 word002 word003 word004 word005 word006 word007 word008 word009 word010", 3: 1591}}
+recv cbor {0: 9, 1: 45, 2: $text3, 3: {0: true}}
+run 800
+shot review_back_to_page1

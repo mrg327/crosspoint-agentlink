@@ -1,0 +1,56 @@
+# Issue #9 checklist (2/6): choosing "Other..." on a choice question (base/attention_ask_kinds's
+# Env, rid 23, ot: true) opens the answer keyboard; the typed answer is sent (cmd kb_send) and
+# kept as the draft, which replaces the question's df pick locally (picks[q] = 0 once a draft
+# exists for it -- AgentDetailActivity::openAnswerKeys's callback, AgentDetailActivity.cpp:547-553,
+# "a typed Other answer replaces the question's picks") and shows as "Other: <text>" both on the
+# page (AgentDetailActivity.cpp:172-179) and the summary.
+link script
+boot
+run 500
+expect tx hello
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_kinds
+run 1500
+expect model attentions.count == 1
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot p1_before
+# Env: prod picked by default; a third row, "Other", opens the keyboard.
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+shot keys
+tap 400 540
+run 200
+expect tx kb_stroke {0: $kid, 1: 1}
+tap 377 610
+run 200
+expect tx kb_stroke {0: $kid, 1: 2}
+recv cbor {0: 22, 1: 200, 3: {0: $kid, 1: 2, 2: [], 3: 0, 5: "staging"}}
+run 800
+shot typed_in_keys
+tap 415 750
+run 500
+expect tx cmd {0: 15} id $send
+recv cbor {0: 9, 1: 201, 2: $send, 3: {0: true}}
+run 1500
+expect screen AgentDetail
+shot p1_other_kept
+# The df pick (prod) is gone: the row now reads "Other: staging", picked.
+recv vector base/ping
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+shot summary_shows_other
+# The summary: Env shows the typed "staging", not the df "prod".
