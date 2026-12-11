@@ -127,17 +127,24 @@ struct Session {
   // to the PC (AL_CLEAR_WHY_HANDED_BACK); 0 otherwise. Kept while the session stays in input.
   bool failedTurn = false;
   uint8_t pcWhy = 0;
+  // Its last request was answered (here, on another device or on the PC) or withdrawn: nothing
+  // waits on the terminal, and an input state is stale until the daemon's next delta (a daemon
+  // before core's leave-input fix kept it until the session's next hook event). Kept while the
+  // session stays in input.
+  bool answered = false;
 };
 
 // The session waits on its terminal with nothing to answer here: in input, no request of it held
-// (handed back, expired, or never held). The owner answers on the PC.
+// (handed back, expired, or never held), and its last one not answered. The owner answers on the PC.
 // The state the screens show: an idle session whose last turn failed still shows failed, until a new
 // turn starts (Session::failedTurn).
 inline uint8_t shownState(const Session& s) {
   return s.state == AL_SESS_STATE_IDLE && s.failedTurn ? static_cast<uint8_t>(AL_SESS_STATE_ERROR) : s.state;
 }
 
-inline bool waitsOnPc(const Session& s, const bool hasRequest) { return s.state == AL_SESS_STATE_INPUT && !hasRequest; }
+inline bool waitsOnPc(const Session& s, const bool hasRequest) {
+  return s.state == AL_SESS_STATE_INPUT && !hasRequest && !s.answered;
+}
 
 inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE || state == AL_SESS_STATE_ERROR; }
 

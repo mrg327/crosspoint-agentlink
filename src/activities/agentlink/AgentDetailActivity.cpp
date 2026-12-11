@@ -1261,7 +1261,10 @@ void AgentDetailActivity::dropHold() {
 }
 
 int AgentDetailActivity::buttonAt(const int x, const int y) const {
-  if (view.lost || !touchLive()) return -1;
+  // Mid-hold (a held sample): the board the press began on, never the settle its armed mark restarted.
+  if (view.lost || !agentlink::touchCounts(hold.active(), pressBoard, boardNow, boardShown, guard.live(millis()))) {
+    return -1;
+  }
   for (int i = 0; i < buttonCount; ++i) {
     if (geo.acts[i].contains(x, y)) return buttons[i].off ? -1 : i;
   }
@@ -1362,6 +1365,7 @@ bool AgentDetailActivity::handleTouch() {
     case AgentHold::Event::None:
       return hold.active();
     case AgentHold::Event::Down:
+      pressBoard = boardNow;     // its held samples need this board laid out, nothing more
       selected = hold.target();  // no repaint yet: a tap repaints once, when it acts
       feedback = nullptr;        // a new press ends a refusal's showing
       refusedUntil = 0;
@@ -1379,6 +1383,11 @@ bool AgentDetailActivity::handleTouch() {
       // A finger that slid off the button (or swiped) sends nothing.
       const Button* button = selected < buttonCount ? &buttons[selected] : nullptr;
       if (button && !stillPressed(*button)) button = nullptr;  // the board moved under the finger
+      if (!button || !hold.onTarget()) {
+        LOG_INF("ALINK", "focus: press sent nothing (%s, held %u ms, rid %u)",
+                button ? "off its button" : "the board moved", static_cast<unsigned>(hold.heldMs()),
+                static_cast<unsigned>(rid));
+      }
       const Button was = button ? *button : Button{};
       if (button && hold.onTarget() && activate(*button, hold.heldMs())) return true;
       feedbackAct = selected;

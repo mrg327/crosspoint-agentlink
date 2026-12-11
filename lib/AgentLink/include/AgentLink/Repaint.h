@@ -105,6 +105,19 @@ class TouchGuard {
   std::atomic<uint32_t> shownAt{0};
 };
 
+// Whether a touch sample may act on the board laid out now (`boardNow`, a hash of every answer's
+// box and meaning). A press that starts needs that board on the panel (`boardShown`) and settled
+// (`live`, the TouchGuard). A held sample of a press that began on a live board (`pressBoard`, the
+// board at its Down) needs only that board still laid out: a paint during the hold (its own armed
+// mark, when no motor buzzes) restarts the settle wait, and the button must not leave from under
+// the finger then, or the release sends nothing (bench: a typed form's Send held 1.3-2 s). A board
+// that changed under the hold still takes the button away.
+inline bool touchCounts(const bool held, const uint32_t pressBoard, const uint32_t boardNow, const uint32_t boardShown,
+                        const bool live) {
+  if (held) return boardNow == pressBoard;
+  return boardNow == boardShown && live;
+}
+
 // The agent screens' clean refreshes (PLAN 6.5, audit P1-6): a half refresh when the panel has had
 // `every` - 1 fast ones since its last half or full refresh (counted across the book and the agent
 // screens), when the frame on it was up HELD_CLEAN_MS or longer (the ghost of a long-held frame

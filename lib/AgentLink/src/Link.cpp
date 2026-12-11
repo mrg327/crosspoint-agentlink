@@ -930,9 +930,12 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
       }
       if (!rid) break;
       // Expired, or handed to the PC: the terminal asks now. The session remembers why while it waits.
+      // Answered or withdrawn: nothing waits there, whatever its state says until the next delta.
       if (const Attention* a = mdl.attentionFor(rid)) {
         if (Session* s = mdl.sessionFor(a->sid, false, 0)) {
           s->pcWhy = why == AL_CLEAR_WHY_EXPIRED || why == AL_CLEAR_WHY_HANDED_BACK ? static_cast<uint8_t>(why) : 0;
+          s->answered =
+              why == AL_CLEAR_WHY_ANSWERED_PC || why == AL_CLEAR_WHY_ANSWERED_DEV || why == AL_CLEAR_WHY_CANCELLED;
         }
       }
       mdl.clearAttention(rid);
@@ -1423,12 +1426,14 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
     const bool same = slot->sid == in.sid;
     const bool failedTurn = same && slot->failedTurn;
     const uint8_t pcWhy = same ? slot->pcWhy : 0;
+    const bool answered = same && slot->answered;
     *slot = in;
     if (same) {
       memcpy(slot->steps, steps, sizeof(steps));
       memcpy(slot->stepAt, stepAt, sizeof(stepAt));
       slot->failedTurn = failedTurn;
       slot->pcWhy = pcWhy;
+      slot->answered = answered;
     }
   } else {
     if (present & P_AGENT) slot->agent = in.agent;
@@ -1476,7 +1481,10 @@ bool Link::decodeSession(const uint8_t* body, const size_t len, const bool full)
   // remembered while the session still waits on its terminal.
   if (slot->state == AL_SESS_STATE_ERROR || slot->er[0]) slot->failedTurn = true;
   if (slot->state == AL_SESS_STATE_WORK || slot->state == AL_SESS_STATE_START) slot->failedTurn = false;
-  if (slot->state != AL_SESS_STATE_INPUT) slot->pcWhy = 0;
+  if (slot->state != AL_SESS_STATE_INPUT) {
+    slot->pcWhy = 0;
+    slot->answered = false;
+  }
   // hush is never stored by the daemon: it holds here only for the finish it came with.
   slot->finished = 0;
   slot->hush = false;
