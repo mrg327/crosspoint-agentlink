@@ -1,0 +1,31 @@
+# The daemon refuses an answer and names the bad question (result qi, proto 0.32):
+# the form turns from the summary back to that question and shows the refusal.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_questions
+run 1500
+press up
+run 1500
+tap 240 115
+run 1500
+tap 240 649
+run 1500
+tap 240 570
+run 600
+swipe 400 300 80 300
+run 1500
+expect screen AgentDetail
+shot summary
+hold 370 760 1600
+run 800
+expect tx cmd {0: 19, 2: 21, 7: [2, 1]} id $form
+# result: ok false, err 1 (denied), a message, qi 0 (Framework)
+recv cbor {0: 9, 1: 210, 2: $form, 3: {0: false, 1: 1, 2: "bad option", 4: 0}}
+run 800
+expect model attentions.count == 1
+shot refused

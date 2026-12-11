@@ -13,6 +13,7 @@ scripts/sim list                     # list scenarios
 scripts/sim run                      # run all scenarios in parallel (not _smoke)
 scripts/sim run agentkeys/* -j 4     # names or globs; _smoke runs only when named
 scripts/sim run foo --update         # write goldens instead of comparing
+scripts/sim run --out /tmp/mine      # own output root, for runs from two sessions at once
 scripts/sim test                     # component tests (ctest), including runner_test
 ```
 
@@ -62,6 +63,7 @@ All coordinates are logical pixels, as in the saved PNG.
 | `recv hex <digits>` | Send raw envelope bytes. |
 | `expect screen <Activity>` | Top activity name, e.g. `AgentKeys`. |
 | `expect tx <type> [{pattern}]` | The device sent a message of this type (name or number) since the last matching `expect tx`, whose body (key 3) contains the pattern. Maps match as subsets, arrays by position. |
+| `expect tx <type> {pattern} id $c` | `$name` in a pattern captures the value there (`{0: $kid}`); a trailing `id $c` captures the envelope id. Later `recv cbor` and patterns use them: `recv cbor {0: 9, 1: 30, 2: $c, 3: {0: true}}`. Use them for ids the device picks (keyboard `kid`, cmd ids) instead of hard-coding. |
 | `expect no-tx <type> [{pattern}]` | No such message since the last `expect tx`. |
 | `expect model <path> <op> <value>` | Check the device's model (table below). Ops: `== != < <= > >=`; text also `contains`. |
 | `expect link up\|searching` | Link state. |
@@ -88,7 +90,7 @@ Sessions are indexed in display order (the order of the list on screen), from 0.
 | `sessions.count`, `attentions.count`, `attentions.overflow` | numbers |
 | `link.state` | text: `up`, `searching`, `none` |
 | `sessions.<i>.sid`, `.state`, `.agent`, `.ctx`, `.n` | numbers (`state`: 0 start, 1 work, 2 input, 3 error, 4 done, 5 idle, 6 ended) |
-| `sessions.<i>.repo`, `.tool`, `.sum`, `.q`, `.br`, `.mdl`, `.er` | text |
+| `sessions.<i>.repo`, `.tool`, `.sum`, `.q`, `.qd`, `.br`, `.mdl`, `.er` | text |
 | `attentions.<i>.rid`, `.sid`, `.kind`, `.questions`, `.opts` | numbers (`kind`: 0 approval, 1 question, 2 error, 3 done) |
 | `attentions.<i>.title`, `.text` | text |
 

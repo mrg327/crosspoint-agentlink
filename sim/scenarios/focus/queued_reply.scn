@@ -1,0 +1,22 @@
+# Issue #8: a message queued from the PC (qd) must show on the open Focus Now leaf by itself,
+# with no button press or touch. Only urgent changes repaint alone (the cosmetic gate is off), so
+# qd has to be in urgentHash. The urgent repaint floor (3 s) has passed before qd arrives, so the
+# repaint must follow at once: 200 ms later the screen shows the queued row.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+tap 240 150
+run 800
+expect screen Agents
+tap 240 295
+run 3500
+expect screen AgentDetail
+shot before
+recv cbor {0: 4, 1: 90, 3: {0: 1, 2: 1, 35: "also run the lint step"}}
+run 200
+shot queued

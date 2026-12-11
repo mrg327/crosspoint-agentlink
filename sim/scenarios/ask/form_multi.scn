@@ -1,0 +1,35 @@
+# ask_user form with a single choice and a multi choice (base/attention_ask_questions, rid 21).
+# Picks Vue, then Router and Tests, and checks the answer cmd carries picks [2, 3].
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_questions
+run 1500
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot q1
+tap 240 649
+run 1500
+shot q2
+tap 240 570
+run 600
+tap 240 640
+run 600
+shot q2_picked
+swipe 400 300 80 300
+run 1500
+shot summary
+hold 370 760 1600
+run 800
+expect tx cmd {0: 19, 1: 3, 2: 21, 7: [2, 3]} id $form
+recv cbor {0: 9, 1: 210, 2: $form, 3: {0: true}}
+recv cbor {0: 7, 1: 211, 3: {0: 21, 1: 1}}
+run 1500
+expect model attentions.count == 0

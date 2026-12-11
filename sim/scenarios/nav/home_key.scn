@@ -1,0 +1,19 @@
+# From the Deck, the home key returns to Home (the Deck sits on Home).
+link script
+boot
+run 500
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 5000
+expect screen Home
+tap 240 130
+run 500
+expect screen AgentDetail
+tap 55 37
+run 500
+expect screen Agents
+press home
+run 500
+expect screen Home
+shot home_again

@@ -8,6 +8,7 @@
 """
 
 import argparse
+import fcntl
 import fnmatch
 import json
 import os
@@ -37,6 +38,14 @@ def sh(cmd, quiet=True):
 
 
 def build(target="crosspoint-sim"):
+    # Two sessions may share this checkout: one build at a time in the build dir.
+    BUILD.mkdir(parents=True, exist_ok=True)
+    with open(BUILD / ".sim-build.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return build_locked(target)
+
+
+def build_locked(target):
     if not (BUILD / "build.ninja").exists():
         if not sh(["cmake", "-S", "sim", "-B", str(BUILD), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug"]):
             return False
@@ -81,7 +90,7 @@ def core_bin():
 
 
 def run_one(name, path, args, core):
-    out = OUT / name
+    out = args.out / name
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     cmd = [str(EXE), "--scenario", str(path), "--out", str(out), "--name", name, "--golden-root", str(GOLDEN)]
@@ -113,6 +122,7 @@ def run_one(name, path, args, core):
 
 def cmd_run(args):
     chosen = select(args.names)
+    args.out = args.out.resolve()
     if not build():
         return 1
     core = core_bin() if any(uses_daemon(f) for f in chosen.values()) else None
@@ -128,7 +138,7 @@ def cmd_run(args):
             if not ok:
                 failed += 1
     print(f"{len(chosen) - failed}/{len(chosen)} passed in {time.monotonic() - start:.1f}s"
-          + (f"  (output: {OUT.relative_to(ROOT)}/<scenario>/)" if failed else ""))
+          + (f"  (output: {args.out}/<scenario>/)" if failed else ""))
     return 1 if failed else 0
 
 
@@ -144,6 +154,8 @@ def main():
     r.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     r.add_argument("--update", action="store_true", help="write goldens instead of comparing")
     r.add_argument("--echo", action="store_true", help="print the device log while running")
+    r.add_argument("--out", type=Path, default=OUT,
+                   help="output root (default build/sim/out); give each concurrent run its own")
     r.add_argument("--keep-going", action="store_true", help="accepted for compatibility: all scenarios always run")
     args = ap.parse_args()
 

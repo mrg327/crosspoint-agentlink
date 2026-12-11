@@ -182,7 +182,9 @@ class Interp {
     } else if (kind == "cbor") {
       CValue val;
       std::string err;
-      if (!parseDiag(arg, val, err)) return fatal(c, "bad CBOR: " + err);
+      std::string text;
+      if (!substVars(arg, false, text, err)) return fatal(c, err);
+      if (!parseDiag(text, val, err)) return fatal(c, "bad CBOR: " + err);
       env = encodeCbor(val);
     } else {
       return fatal(c, "usage: recv vector|cbor|hex ...");
@@ -237,35 +239,117 @@ class Interp {
   }
 
   bool txCond(const Cond& cd, bool negate, std::string& why, std::string& err) {
-    if (cd.words.size() < 2) return err = "usage: tx <type> [{pattern}]", false;
+    if (cd.words.size() < 2) return err = "usage: tx <type> [{pattern}] [id $name]", false;
     const int type = typeId(cd.words[1]);
     if (type < 0) return err = "unknown message type '" + cd.words[1] + "'", false;
+    std::string patText = afterWords(cd.rest, 1);
+    // A trailing `id $name` binds the envelope id (key 1), e.g. a cmd to answer with `re`.
+    std::string idVar;
+    const size_t idAt = patText.rfind("id $");
+    if (idAt != std::string::npos && (idAt == 0 || patText[idAt - 1] == ' ') &&
+        patText.find_first_of(" }\"", idAt + 4) == std::string::npos) {
+      idVar = patText.substr(idAt + 4);
+      patText.erase(idAt);
+      while (!patText.empty() && patText.back() == ' ') patText.pop_back();
+    }
     CValue pattern;
-    const std::string patText = afterWords(cd.rest, 1);
     const bool hasPattern = !patText.empty();
-    if (hasPattern && !parseDiag(patText, pattern, err)) return err = "bad pattern: " + err, false;
+    std::string patSubst;
+    if (hasPattern && !substVars(patText, true, patSubst, err)) return false;
+    if (hasPattern && !parseDiag(patSubst, pattern, err)) return err = "bad pattern: " + err, false;
     if (!wire_) return err = "no link to look at (link none)", false;
     drainTx();
     for (size_t i = txCursor_; i < txLog_.size(); ++i) {
       const CValue* t = mapGet(txLog_[i], 0);
       if (!t || t->kind != CValue::Kind::Int || t->i != type) continue;
       const CValue* body = mapGet(txLog_[i], 3);
-      if (hasPattern && (!body || !matchSubset(pattern, *body))) continue;
+      std::map<std::string, CValue> binds;
+      if (hasPattern && (!body || !matchBind(pattern, *body, binds))) continue;
       if (negate) {
         why = "unexpected tx " + typeName(type) + ": " + clip(toDiag(txLog_[i]));
         return false;
       }
+      if (!idVar.empty()) {
+        if (const CValue* id = mapGet(txLog_[i], 1)) binds[idVar] = *id;
+      }
+      for (auto& b : binds) vars_[b.first] = b.second;
       txCursor_ = i + 1;
       return true;
     }
     if (negate) return true;
-    why = "no tx '" + typeName(type) + "'" + (hasPattern ? " matching " + patText : std::string()) +
+    why = "no tx '" + typeName(type) + "'" + (hasPattern ? " matching " + patSubst : std::string()) +
           "; seen since the last check: ";
     if (txCursor_ >= txLog_.size()) why += "nothing";
     for (size_t i = txCursor_; i < txLog_.size() && i < txCursor_ + 6; ++i) {
       why += (i > txCursor_ ? "; " : "") + clip(toDiag(txLog_[i]), 120);
     }
     return false;
+  }
+
+  // Replaces each `$name` (outside quotes) with its bound value. An unbound name is an error in
+  // a message, and in a pattern becomes a capture marker that matchBind binds.
+  bool substVars(const std::string& in, bool pattern, std::string& out, std::string& err) {
+    out.clear();
+    bool quoted = false;
+    for (size_t i = 0; i < in.size(); ++i) {
+      const char ch = in[i];
+      if (ch == '"' && (i == 0 || in[i - 1] != '\\')) quoted = !quoted;
+      if (quoted || ch != '$') {
+        out += ch;
+        continue;
+      }
+      size_t j = i + 1;
+      while (j < in.size() && (isalnum(static_cast<unsigned char>(in[j])) || in[j] == '_')) ++j;
+      const std::string name = in.substr(i + 1, j - i - 1);
+      if (name.empty()) return err = "a `$` needs a name", false;
+      const auto it = vars_.find(name);
+      if (it != vars_.end()) {
+        out += toDiag(it->second);
+      } else if (pattern) {
+        out += "\"" + std::string(CAPTURE) + name + "\"";
+      } else {
+        return err = "$" + name + " is not bound (bind it in an earlier `expect tx` pattern)", false;
+      }
+      i = j - 1;
+    }
+    return true;
+  }
+
+  static constexpr const char* CAPTURE = "\x01$";
+
+  // matchSubset, plus capture markers: an unbound one takes the actual value, a repeated one must
+  // equal its first value.
+  static bool matchBind(const CValue& p, const CValue& a, std::map<std::string, CValue>& binds) {
+    if (p.kind == CValue::Kind::Text && p.s.rfind(CAPTURE, 0) == 0) {
+      const std::string name = p.s.substr(std::string(CAPTURE).size());
+      const auto it = binds.find(name);
+      if (it != binds.end()) return it->second.equals(a);
+      binds[name] = a;
+      return true;
+    }
+    if (p.kind == CValue::Kind::Map && a.kind == CValue::Kind::Map) {
+      for (const auto& pk : p.pairs) {
+        bool found = false;
+        for (const auto& ak : a.pairs) {
+          auto trial = binds;
+          if (pk.first.equals(ak.first) && matchBind(pk.second, ak.second, trial)) {
+            binds = std::move(trial);
+            found = true;
+            break;
+          }
+        }
+        if (!found) return false;
+      }
+      return true;
+    }
+    if (p.kind == CValue::Kind::Array && a.kind == CValue::Kind::Array) {
+      if (p.items.size() > a.items.size()) return false;
+      for (size_t k = 0; k < p.items.size(); ++k) {
+        if (!matchBind(p.items[k], a.items[k], binds)) return false;
+      }
+      return true;
+    }
+    return p.equals(a);
   }
 
   bool modelValue(const std::string& path, ModelValue& out, std::string& err) {
@@ -301,6 +385,7 @@ class Interp {
       if (field == "tool") return text(s.tool);
       if (field == "sum") return text(s.sum);
       if (field == "q") return text(s.q);
+      if (field == "qd") return text(s.qd);
       if (field == "br") return text(s.br);
       if (field == "mdl") return text(s.mdl);
       if (field == "er") return text(s.er);
@@ -525,6 +610,7 @@ class Interp {
   RunResult res_;
   std::vector<CValue> txLog_;
   size_t txCursor_ = 0;
+  std::map<std::string, CValue> vars_;  // `$name` captures from expect tx
   std::map<std::string, int> hooks_;
 };
 

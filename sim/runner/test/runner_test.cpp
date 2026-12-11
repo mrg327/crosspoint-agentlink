@@ -194,6 +194,17 @@ static void testInterpreter(const std::string& dir) {
   CHECK(fs::exists(dir + "/g/home.diff.png"));
   CHECK(sim::resultJson(r).find("\"ok\": false") != std::string::npos);
 
+  // Captures: `$s` binds body key 1, `id $c` the envelope id; later lines use them.
+  CHECK(runText("boot\nrecv cbor {0: 6}\nrun 10\nexpect tx cmd {0: 1, 1: $s} id $c\n"
+                "recv cbor {0: 9, 2: $c, 3: $s}\nrun 10\nexpect tx cmd {1: $s, 0: 1} id $c\n",
+                dir + "/c1", false, 0, r)
+            .empty());
+  for (const auto& f : r.failures) printf("  unexpected: %s\n", f.c_str());
+  CHECK(r.ok);
+  CHECK(runText("boot\nrecv cbor {0: 6}\nrun 10\nexpect tx cmd {0: $a, 1: $a}\n", dir + "/c2", false, 0, r).empty() &&
+        !r.ok);
+  CHECK(runText("boot\nrecv cbor {2: $nope}\n", dir + "/c3", false, 0, r).empty() && !r.ok);
+
   CHECK(runText("tap 1 x\n", dir + "/e", false, 0, r).empty() && !r.ok && r.failures.size() == 1);
   CHECK(runText("expect hook a exit 0\n", dir + "/e", false, 0, r).empty() && !r.ok);
 }
