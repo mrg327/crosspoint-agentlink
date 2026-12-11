@@ -51,4 +51,9 @@ struct WrapResult {
 WrapResult wrapText(const Canvas& canvas, Font font, const char* text, size_t len, int width, Wrap mode, LineSpan* out,
                     size_t cap, int hang = 16);
 
+// Copies `text` into `out` (`cap` bytes with its NUL). A longer text is cut after its last word
+// that fits, with an ellipsis; mid-word (on a character boundary) only when the first word does
+// not fit. Returns the bytes written, without the NUL.
+size_t cutAtWord(const char* text, char* out, size_t cap);
+
 }  // namespace agentui

@@ -172,3 +172,31 @@ TEST(WrapText, NeverSplitsACharacter) {
     EXPECT_TRUE(validUtf8(span(text, spans[i])));
   }
 }
+
+TEST(CutAtWord, KeepsATextThatFits) {
+  char out[16];
+  EXPECT_EQ(cutAtWord("Fast build", out, sizeof(out)), 10u);
+  EXPECT_STREQ(out, "Fast build");
+}
+
+TEST(CutAtWord, CutsAfterTheLastWholeWord) {
+  char out[16];
+  cutAtWord("Component library, shared", out, sizeof(out));
+  EXPECT_STREQ(out, "Component\xE2\x80\xA6");
+  cutAtWord("Use the beta channel", out, sizeof(out));
+  EXPECT_STREQ(out, "Use the beta\xE2\x80\xA6");
+}
+
+TEST(CutAtWord, CutsMidWordOnlyWhenTheFirstWordIsTooLong) {
+  char out[8];
+  cutAtWord("Supercalifragilistic", out, sizeof(out));
+  EXPECT_STREQ(out, "Supe\xE2\x80\xA6");
+  cutAtWord("日本語のテキスト", out, sizeof(out));
+  EXPECT_STREQ(out, "日\xE2\x80\xA6");
+}
+
+TEST(CutAtWord, KeepsNothingWithoutRoomForTheEllipsis) {
+  char out[1];
+  EXPECT_EQ(cutAtWord("Anything", out, sizeof(out)), 0u);
+  EXPECT_STREQ(out, "");
+}

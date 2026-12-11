@@ -187,4 +187,31 @@ WrapResult wrapText(const Canvas& canvas, const Font font, const char* text, siz
   return r;
 }
 
+size_t cutAtWord(const char* text, char* out, const size_t cap) {
+  if (cap == 0) return 0;
+  const size_t len = text ? strlen(text) : 0;
+  if (len < cap) {
+    memcpy(out, text, len);
+    out[len] = '\0';
+    return len;
+  }
+  const size_t ell = strlen(ELLIPSIS);
+  if (cap <= ell) {
+    out[0] = '\0';
+    return 0;
+  }
+  size_t end = cap - 1 - ell;
+  while (end > 0 && !isCharStart(text[end])) --end;
+  size_t word = end;
+  if (text[word] != ' ') {
+    while (word > 0 && text[word - 1] != ' ') --word;
+  }
+  // Drop the spaces and the punctuation the cut leaves before the ellipsis.
+  while (word > 0 && strchr(" ,;:.-", text[word - 1])) --word;
+  if (word > 0) end = word;
+  memcpy(out, text, end);
+  memcpy(out + end, ELLIPSIS, ell + 1);
+  return end + ell;
+}
+
 }  // namespace agentui

@@ -172,7 +172,7 @@ void focusRequestFrom(const Attention& a, const Session* s, const agentlink::Det
     copy(out.question, sizeof(out.question), q.text);
     out.qMulti = q.multi;
     for (uint8_t o = 0; o < agentlink::MAX_QUESTION_OPTS; ++o) {
-      copy(out.optDescs[o], sizeof(out.optDescs[o]), o < q.optCount ? q.descs[o] : "");
+      cutAtWord(o < q.optCount ? q.descs[o] : "", out.optDescs[o], sizeof(out.optDescs[o]));
     }
     out.content = FocusContent::None;
     setFocusExcerpt(out.excerpt, ReviewKind::Command, "", 0, false);
