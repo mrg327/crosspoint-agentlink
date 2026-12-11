@@ -183,8 +183,12 @@ inline freeink::ui::InputSnapshot touchSnapshotFrom(const MappedInputManager& ma
     snap.touchY = static_cast<int16_t>(ty);
   } else if (mappedInput.wasScreenTouchReleased()) {
     snap.touchReleased = true;
-    snap.touchX = -1;
-    snap.touchY = -1;
+    // A lift that still reports where the finger was (a drag's last point) keeps it: a slider
+    // reads touchX on that frame, and -1 put it at its left end (Go to % fell back to 0% on lift).
+    if (!snap.touchHeld) {
+      snap.touchX = -1;
+      snap.touchY = -1;
+    }
   }
   return snap;
 }
