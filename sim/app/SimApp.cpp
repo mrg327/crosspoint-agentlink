@@ -10,6 +10,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
@@ -141,6 +142,18 @@ void loopOnce() {
   agentlinksvc::tick(gUsbPower, &onAgentLinkLine, &remoteActed);
   AgentPairActivity::showIfPairing(renderer, mappedInputManager);
   AgentOtaActivity::showIfUpdating(renderer, mappedInputManager);
+  // As in src/main.cpp loop(): home-button actions and the USB plug repaint.
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight && Frontlight.present()) {
+    const bool lightOn = !Frontlight.isOn();
+    Frontlight.setOn(lightOn);
+    SETTINGS.frontlightOn = lightOn ? 1 : 0;
+  }
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
+      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
+       mappedInputManager.wasPowerSingleClick())) {
+    if (!activityManager.handleForcedRefresh()) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  }
+  if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) activityManager.requestUpdate();
   activityManager.loop();
   syncOrientation();
 }

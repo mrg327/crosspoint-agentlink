@@ -133,3 +133,10 @@ extern "C" uint32_t uzlib_crc32(const void* data, unsigned int length, uint32_t 
   }
   return crc;
 }
+
+// ---- The BLE page turner: no radio in the sim; the light panel's remote tile reads it as absent.
+#include <BlePageTurner.h>
+namespace bleturner {
+Status status() { return Status{}; }
+bool switchOff() { return true; }
+}  // namespace bleturner

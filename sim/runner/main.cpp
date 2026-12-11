@@ -42,17 +42,21 @@ class AppDaemon : public sim::DaemonControl {
   AppDaemon(sim::PtyPort& pty, const std::string& binDir, const fs::path& out) : pty_(pty) {
     // A unix socket path must stay short, so the daemon's home is not under the output dir.
     opts_.binDir = binDir;
-    opts_.homeDir = "/tmp/als" + std::to_string(getpid());
+    // Unique per run, and the "alsim-" prefix lets RealDaemon::stop() remove it.
+    // SIM_TMP: a parent dir scripts/sim removes even when it kills this process.
+    const char* parent = getenv("SIM_TMP");
+    std::string tmpl = std::string(parent && *parent ? parent : "/tmp") + "/alsim-XXXXXX";
+    if (mkdtemp(tmpl.data())) opts_.homeDir = tmpl;
     opts_.logPath = (out / "daemon.log").string();
   }
   ~AppDaemon() override {
     daemon_.stop();
     std::error_code ec;
-    fs::remove_all(opts_.homeDir, ec);
+    if (!opts_.homeDir.empty()) fs::remove_all(opts_.homeDir, ec);
   }
   bool start(std::string& err) override {
     if (opts_.binDir.empty()) return err = "no --core-bin given", false;
-    fs::create_directories(opts_.homeDir);
+    if (opts_.homeDir.empty()) return err = "mkdtemp failed", false;
     opts_.usbPort = pty_.slavePath();
     if (!daemon_.start(opts_)) return err = "see daemon.log", false;
     return true;

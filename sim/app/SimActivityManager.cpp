@@ -14,6 +14,7 @@
 #include "CrossPointSettings.h"
 #include "activities/agentlink/AgentHomeActivity.h"
 #include "agentlink/AgentLinkService.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "components/HeaderBackTapTarget.h"
 
 namespace sim::app {
@@ -66,6 +67,20 @@ void ActivityManager::loop() {
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) return;
       goHome();
+      return;
+    }
+    // Same as ActivityManager.cpp: the status-bar tap and top-edge swipe open the light panel.
+    bool statusBarTap = false;
+    if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
+                                   currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
+                                   currentActivity->name == "NetworkModeSelection")) {
+      int tx = 0;
+      int ty = 0;
+      statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
+    }
+    if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
+        (statusBarTap || mappedInput.wasLightPanelGesture())) {
+      pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       return;
     }
     currentActivity->loop();

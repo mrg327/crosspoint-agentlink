@@ -24,6 +24,8 @@ file(GLOB FW_SRC CONFIGURE_DEPENDS
 list(APPEND FW_SRC
   "${GEN}/I18n/I18nStrings.cpp"
   "${REPO}/src/activities/Activity.cpp"
+  "${REPO}/src/activities/util/FrontlightPanelActivity.cpp"
+  "${REPO}/src/util/ButtonNavigator.cpp"
   "${REPO}/src/MappedInputManager.cpp"
   "${REPO}/src/CrossPointSettings.cpp"
   "${REPO}/src/agentlink/AgentDay.cpp"

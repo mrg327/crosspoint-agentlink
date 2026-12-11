@@ -1,0 +1,12 @@
+# A tap on Home's status-bar band opens the light panel, as on the device
+# (ActivityManager.cpp status-bar tap).
+link script
+boot
+run 500
+recv vector base/welcome
+run 5000
+expect screen Home
+tap 300 20
+run 500
+expect screen FrontlightPanel
+shot panel
