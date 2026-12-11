@@ -1146,6 +1146,52 @@ TEST(Link, ARequestLeftForThePcIsRemembered) {
   EXPECT_FALSE(agentlink::waitsOnPc(*s, false));
 }
 
+// The bench: Allow on the reader, and the daemon kept the session in input until its next hook event.
+// A clear that says answered (here or on the PC) or withdrawn leaves nothing waiting on the PC.
+TEST(Link, AnAnsweredRequestLeavesNothingWaitingOnThePc) {
+  const auto clearWhy = [](Fixture& fx, const uint32_t rid, const uint8_t why) {
+    uint8_t buf[32];
+    CborWriter w(buf, sizeof(buf));
+    w.map(2);
+    w.uint(0);
+    w.uint(AL_MT_CLEAR);
+    w.uint(3);
+    w.map(2);
+    w.uint(0);
+    w.uint(rid);
+    w.uint(1);
+    w.uint(why);
+    const auto f = frameOf({buf, buf + w.size()});
+    fx.link->feed(f.data(), f.size(), fx.now);
+  };
+  for (const uint8_t why : {AL_CLEAR_WHY_ANSWERED_DEV, AL_CLEAR_WHY_ANSWERED_PC, AL_CLEAR_WHY_CANCELLED,
+                            AL_CLEAR_WHY_EXPIRED, AL_CLEAR_WHY_HANDED_BACK}) {
+    Fixture fx;
+    fx.linkUp();
+    fx.deliver("base/snapshot_two");
+    fx.sessionUpd(2, 2, nullptr, AL_SESS_STATE_INPUT);
+    fx.deliver("base/attention_window");  // rid 10, sid 2
+    const Model& m = fx.link->model();
+    const Session* s = nullptr;
+    for (size_t i = 0; i < m.sessionCount(); ++i) {
+      if (m.session(i).sid == 2) s = &m.session(i);
+    }
+    ASSERT_NE(s, nullptr);
+    const uint32_t before = m.shownHash();
+    clearWhy(fx, 10, why);
+    EXPECT_EQ(m.attentionFor(10), nullptr);
+    EXPECT_EQ(s->state, AL_SESS_STATE_INPUT) << "the daemon's state is kept as sent";
+    const bool left = why == AL_CLEAR_WHY_EXPIRED || why == AL_CLEAR_WHY_HANDED_BACK;
+    EXPECT_EQ(agentlink::waitsOnPc(*s, false), left) << static_cast<int>(why);
+    EXPECT_NE(m.shownHash(), before);
+    // the daemon's delta out of input; a later input (a request never held here) waits on the PC
+    fx.sessionUpd(2, 2, nullptr, AL_SESS_STATE_WORK);
+    EXPECT_FALSE(s->answered);
+    fx.sessionUpd(2, 2, nullptr, AL_SESS_STATE_INPUT);
+    EXPECT_TRUE(agentlink::waitsOnPc(*s, false));
+  }
+}
+
 TEST(LastMessage, FetchAssemblesFourChunks) {
   Fixture fx;
   fx.linkUp();

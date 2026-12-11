@@ -775,6 +775,39 @@ TEST(DeckUserTest, ARequestLeftForThePcIsMarked) {
   EXPECT_EQ(count(c, stateGlyph<48>(State::Work)), 1);
 }
 
+// The bench: after Allow on the reader the daemon kept the session in input with no request until
+// its next hook event, and Home showed Blot's "!" and "Answer on PC" for 14 minutes. A session whose
+// last request was answered (here or on the PC) or withdrawn waits on nothing: no PC mark, no alert.
+TEST(DeckUserTest, AnAnsweredRequestLeavesNothingForThePc) {
+  Model m;
+  fill(m, 2);
+  agentlink::Session* s = m.sessionFor(1, false, 0);
+  ASSERT_NE(s, nullptr);
+  s->state = AL_SESS_STATE_INPUT;
+  s->answered = true;  // the clear said answered: the input state is stale
+  DeckInputs in = liveInputs();
+  in.onPc = "Answer on PC";
+  DeckView v;
+  buildDeckView(&m, in, v);
+  ASSERT_TRUE(v.hasLead);
+  EXPECT_EQ(v.lead.sid, 1u);
+  EXPECT_FALSE(v.lead.onPc);
+  EXPECT_EQ(v.lead.state, State::Work);
+  EXPECT_NE(moodOf(m), Mood::Alert);
+  RecordCanvas c;
+  DeckLayout l;
+  layoutDeck(scenes::X4PRO_AREA, v, l);
+  drawDeck(c, l, v);
+  EXPECT_EQ(count(c, agentglyph::monitor24), 0);
+  const std::vector<std::string> texts = c.texts();
+  EXPECT_EQ(std::count(texts.begin(), texts.end(), std::string("Answer on PC")), 0);
+  // Never held here (or expired, handed back): it still waits on the PC.
+  s->answered = false;
+  buildDeckView(&m, in, v);
+  EXPECT_TRUE(v.lead.onPc);
+  EXPECT_EQ(moodOf(m), Mood::Alert);
+}
+
 TEST(DeckUserTest, TheLeadsFirstContentIsUrgentOnce) {
   Model m;
   fill(m, 2);

@@ -72,7 +72,12 @@ Mood moodOf(const agentlink::Model& model) {
   for (size_t i = 0; i < model.sessionCount(); ++i) {
     switch (model.session(i).state) {
       case AL_SESS_STATE_INPUT:
-        return Mood::Alert;
+        // Waiting on its terminal; with its last request answered here the input is stale: busy.
+        if (agentlink::waitsOnPc(model.session(i), model.attentionForSession(model.session(i).sid) != nullptr)) {
+          return Mood::Alert;
+        }
+        working = true;
+        break;
       case AL_SESS_STATE_ERROR:
         failed = true;
         break;
