@@ -21,6 +21,7 @@
 struct UiSliderDialogSpec {
   const char* title = nullptr;    // dialog caption
   const char* readout = nullptr;  // preformatted current-value text
+  const char* message = nullptr;  // optional detail line under the readout
   int value = 0;                  // slider position (0-based within max)
   int max = 1;                    // slider range
   // Range endpoints, drawn small over the slider band's ends ("0%" / "100%").
@@ -75,6 +76,7 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   static fui::OptionDialogProps props;
   props.title = spec.title;
   props.headline = spec.readout;
+  props.message = spec.message;
   props.options = touch ? options : nullptr;
   props.optionCount = touch ? 3 : 0;
   props.inputMask = fui::InputTouch;
@@ -84,6 +86,9 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   props.headlineText = theme.titleText;
   props.headlineText.bold = true;
   props.headlineText.align = fui::TextAlign::Center;
+  props.messageText = theme.smallText;
+  props.messageText.align = fui::TextAlign::Center;
+  props.messageText.maxLines = 1;  // one truncated line, so the dialog keeps its height
   props.buttonText = theme.bodyText;
   const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
   props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};

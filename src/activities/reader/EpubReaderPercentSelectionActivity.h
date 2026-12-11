@@ -7,9 +7,14 @@
 
 class EpubReaderPercentSelectionActivity final : public Activity, private UiAppHost {
  public:
-  // Slider-style percent selector for jumping within a book.
+  // Writes the label for a percent (the chapter there) into out. Runs on the
+  // render task when the shown percent changes.
+  using LabelFn = void (*)(void* ctx, int percent, char* out, size_t outSize);
+
+  // Slider-style percent selector for jumping within a book. labelFn, if set,
+  // labels the selected percent under the readout.
   explicit EpubReaderPercentSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                              int initialPercent);
+                                              int initialPercent, LabelFn labelFn = nullptr, void* labelCtx = nullptr);
 
   void onEnter() override;
   void onExit() override;
@@ -29,6 +34,12 @@ class EpubReaderPercentSelectionActivity final : public Activity, private UiAppH
 
   // Current percent value (0-100) shown on the slider.
   int percent = 0;
+
+  LabelFn labelFn = nullptr;
+  void* labelCtx = nullptr;
+  // Label for labelPercent; render task only.
+  char label[96] = {};
+  int labelPercent = -1;
 
   ButtonNavigator buttonNavigator;
 
