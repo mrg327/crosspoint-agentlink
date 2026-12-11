@@ -146,7 +146,7 @@ void RealDaemon::stop() {
   }
 }
 
-int RealDaemon::hook(const std::string& event, const std::string& json) {
+int RealDaemon::hook(const std::string& event, const std::string& json, const bool tty) {
   const std::string base = opts_.homeDir + "/hook" + std::to_string(hookSeq_++);
   {
     std::ofstream in(base + ".in", std::ios::binary);
@@ -157,10 +157,14 @@ int RealDaemon::hook(const std::string& event, const std::string& json) {
   h->done = base + ".done";
   // The sleep lets the shell exit first, so the hook's parent is init.
   const char* script =
-      "( sleep 0.2; \"$1\" copilot \"$2\" < \"$3\" > \"$4\" 2>/dev/null; echo $? > \"$5.tmp\"; mv \"$5.tmp\" \"$5\" )"
-      " >/dev/null 2>&1 &";
-  std::vector<std::string> args = {"/bin/sh",         "-c",    script, "sh", opts_.binDir + "/agentlink-hook",
-                                   event,             base + ".in", h->out, h->done};
+      tty ? "( sleep 0.2; /usr/bin/script -q /dev/null /bin/sh -c "
+            "'\"$0\" copilot \"$1\" < \"$2\" > \"$3\" 2>/dev/null; echo $? > \"$4.tmp\"; mv \"$4.tmp\" \"$4\"' "
+            "\"$1\" \"$2\" \"$3\" \"$4\" \"$5\" < /dev/null ) >/dev/null 2>&1 &"
+          : "( sleep 0.2; \"$1\" copilot \"$2\" < \"$3\" > \"$4\" 2>/dev/null; echo $? > \"$5.tmp\"; mv \"$5.tmp\" "
+            "\"$5\" )"
+            " >/dev/null 2>&1 &";
+  std::vector<std::string> args = {"/bin/sh", "-c",         script, "sh",   opts_.binDir + "/agentlink-hook",
+                                   event,     base + ".in", h->out, h->done};
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);

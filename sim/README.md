@@ -71,7 +71,7 @@ All coordinates are logical pixels, as in the saved PNG.
 | `shot <name>` | Save `<out>/<name>.png` and compare with `sim/golden/<scenario>/<name>.png`. |
 | `wait-until <condition> [timeout <ms>]` | Run the loop until a condition holds (`screen`, `link`, `tx`, `model`, `log`). Default timeout 5000 ms. |
 | `daemon start` | Mode B: start the real daemon. |
-| `hook <id> <event> @file.json\|{inline json}` | Mode B: run `agentlink-hook copilot <event>` in the background. `@file` is relative to the scenario. |
+| `hook <id> <event> [tty] @file.json\|{inline json}` | Mode B: run `agentlink-hook copilot <event>` in the background. `@file` is relative to the scenario. `tty` runs it on a pseudo-terminal, as from a Copilot terminal session. |
 | `wait-hook <id> [timeout_ms]` | Mode B: run the loop until the hook exits (wall clock; default 10000). |
 | `expect hook <id> exit <n> [stdout contains "text"]` | Mode B: check the hook result. |
 

@@ -33,7 +33,7 @@ class DaemonControl {
  public:
   virtual ~DaemonControl() = default;
   virtual bool start(std::string& err) = 0;
-  virtual int hook(const std::string& event, const std::string& json) = 0;
+  virtual int hook(const std::string& event, const std::string& json, bool tty) = 0;
   virtual bool hookDone(int handle) = 0;
   virtual int hookExit(int handle) = 0;
   virtual std::string hookStdout(int handle) = 0;

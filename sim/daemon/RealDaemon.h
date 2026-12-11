@@ -15,7 +15,7 @@ namespace sim {
 class PtyPort : public agentlink::LinkPort {
  public:
   ~PtyPort() override;
-  bool open();                                  // posix_openpt; false on failure
+  bool open();  // posix_openpt; false on failure
   const std::string& slavePath() const { return slave_; }
   size_t read(uint8_t* buf, size_t cap) override;  // non-blocking
   void write(const uint8_t* data, size_t len) override;
@@ -27,11 +27,11 @@ class PtyPort : public agentlink::LinkPort {
 };
 
 struct DaemonOptions {
-  std::string binDir;    // holds agentlinkd, agentlink-hook, agentlink (from scripts/sim's core build)
-  std::string homeDir;   // per-instance scratch; must be short (unix socket path limit)
-  std::string usbPort;   // the pty slave path
-  std::string logPath;   // daemon stdout+stderr
-  int answerWindowS = 0; // AGENTLINK_ANSWER_WINDOW_S (5-300) when nonzero; else the daemon's default
+  std::string binDir;     // holds agentlinkd, agentlink-hook, agentlink (from scripts/sim's core build)
+  std::string homeDir;    // per-instance scratch; must be short (unix socket path limit)
+  std::string usbPort;    // the pty slave path
+  std::string logPath;    // daemon stdout+stderr
+  int answerWindowS = 0;  // AGENTLINK_ANSWER_WINDOW_S (5-300) when nonzero; else the daemon's default
 };
 
 class RealDaemon {
@@ -44,7 +44,9 @@ class RealDaemon {
 
   // Runs `agentlink-hook copilot <event>` with `json` on stdin, in the background (an ask_user
   // pre-tool hook blocks until the device answers). Returns a handle for hookDone/hookResult.
-  int hook(const std::string& event, const std::string& json);
+  // tty: the hook runs on a pseudo-terminal, like one fired from a terminal session; core then
+  // treats the session as a terminal one.
+  int hook(const std::string& event, const std::string& json, bool tty = false);
   // Non-blocking: whether the hook exited; its exit code and stdout once it did.
   bool hookDone(int handle);
   int hookExit(int handle);

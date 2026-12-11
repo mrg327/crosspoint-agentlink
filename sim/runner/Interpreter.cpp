@@ -131,7 +131,7 @@ class Interp {
     t_.run(20);
     for (uint32_t i = 1; i <= steps; ++i) {
       setTouchLogical(true, static_cast<int>(v[0] + (v[2] - v[0]) * i / steps),
-                static_cast<int>(v[1] + (v[3] - v[1]) * i / steps));
+                      static_cast<int>(v[1] + (v[3] - v[1]) * i / steps));
       t_.run(stepMs);
     }
     setTouchLogical(false, static_cast<int>(v[2]), static_cast<int>(v[3]));
@@ -199,8 +199,10 @@ class Interp {
     for (const auto& raw : wire_->takeSent()) {
       CValue v;
       std::string err;
-      if (decodeCbor(raw.data(), raw.size(), v, err)) txLog_.push_back(std::move(v));
-      else res_.failures.push_back("device sent an undecodable envelope: " + err);
+      if (decodeCbor(raw.data(), raw.size(), v, err))
+        txLog_.push_back(std::move(v));
+      else
+        res_.failures.push_back("device sent an undecodable envelope: " + err);
     }
   }
 
@@ -412,22 +414,33 @@ class Interp {
     const std::string& op = w[2];
     bool r;
     if (mv.isText) {
-      if (op == "==") r = mv.s == w[3];
-      else if (op == "!=") r = mv.s != w[3];
-      else if (op == "contains") r = mv.s.find(w[3]) != std::string::npos;
-      else return err = "text values take ==, != or contains", false;
+      if (op == "==")
+        r = mv.s == w[3];
+      else if (op == "!=")
+        r = mv.s != w[3];
+      else if (op == "contains")
+        r = mv.s.find(w[3]) != std::string::npos;
+      else
+        return err = "text values take ==, != or contains", false;
       why = w[1] + " is \"" + mv.s + "\", expected " + op + " \"" + w[3] + "\"";
       return r;
     }
     long want;
     if (!toLong(w[3], want)) return err = "'" + w[3] + "' is not a number (" + w[1] + " is numeric)", false;
-    if (op == "==") r = mv.n == want;
-    else if (op == "!=") r = mv.n != want;
-    else if (op == "<") r = mv.n < want;
-    else if (op == "<=") r = mv.n <= want;
-    else if (op == ">") r = mv.n > want;
-    else if (op == ">=") r = mv.n >= want;
-    else return err = "unknown operator '" + op + "'", false;
+    if (op == "==")
+      r = mv.n == want;
+    else if (op == "!=")
+      r = mv.n != want;
+    else if (op == "<")
+      r = mv.n < want;
+    else if (op == "<=")
+      r = mv.n <= want;
+    else if (op == ">")
+      r = mv.n > want;
+    else if (op == ">=")
+      r = mv.n >= want;
+    else
+      return err = "unknown operator '" + op + "'", false;
     why = w[1] + " is " + std::to_string(mv.n) + ", expected " + op + " " + w[3];
     return r;
   }
@@ -490,7 +503,8 @@ class Interp {
   bool hook(const Command& c) {
     if (!daemon_) return fatal(c, "hook needs `link daemon`");
     const std::string id = c.args[0], event = c.args[1];
-    std::string json = afterWords(c.rest, 2);
+    const bool tty = c.args.size() > 2 && c.args[2] == "tty";
+    std::string json = afterWords(c.rest, tty ? 3 : 2);
     if (!json.empty() && json[0] == '@') {
       const fs::path file = fs::path(sc_.path).parent_path() / json.substr(1);
       std::ifstream f(file);
@@ -499,7 +513,7 @@ class Interp {
       ss << f.rdbuf();
       json = ss.str();
     }
-    hooks_[id] = daemon_->hook(event, json);
+    hooks_[id] = daemon_->hook(event, json, tty);
     return true;
   }
 
@@ -617,10 +631,14 @@ class Interp {
 std::string jsonString(const std::string& s) {
   std::string o = "\"";
   for (const char c : s) {
-    if (c == '"' || c == '\\') o += std::string("\\") + c;
-    else if (c == '\n') o += "\\n";
-    else if (static_cast<unsigned char>(c) < 0x20) o += ' ';
-    else o += c;
+    if (c == '"' || c == '\\')
+      o += std::string("\\") + c;
+    else if (c == '\n')
+      o += "\\n";
+    else if (static_cast<unsigned char>(c) < 0x20)
+      o += ' ';
+    else
+      o += c;
   }
   return o + "\"";
 }
@@ -634,14 +652,14 @@ RunResult runScenario(const Scenario& scenario, Target& target, Wire* wire, Daem
 }
 
 std::string resultJson(const RunResult& r) {
-  std::string o = "{\n  \"name\": " + jsonString(r.name) + ",\n  \"ok\": " + (r.ok ? "true" : "false") +
-                  ",\n  \"failures\": [";
+  std::string o =
+      "{\n  \"name\": " + jsonString(r.name) + ",\n  \"ok\": " + (r.ok ? "true" : "false") + ",\n  \"failures\": [";
   for (size_t i = 0; i < r.failures.size(); ++i) o += (i ? ", " : "") + jsonString(r.failures[i]);
   o += "],\n  \"shots\": [";
   for (size_t i = 0; i < r.shots.size(); ++i) {
     o += std::string(i ? ", " : "") + "{\"name\": " + jsonString(r.shots[i].name) +
-         ", \"status\": " + jsonString(r.shots[i].status) + ", \"diff_pixels\": " +
-         std::to_string(r.shots[i].diffPixels) + "}";
+         ", \"status\": " + jsonString(r.shots[i].status) +
+         ", \"diff_pixels\": " + std::to_string(r.shots[i].diffPixels) + "}";
   }
   o += "],\n  \"frames\": " + std::to_string(r.frames) + ",\n  \"duration_ms\": " + std::to_string(r.durationMs) +
        "\n}\n";

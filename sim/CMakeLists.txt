@@ -70,20 +70,24 @@ if(NOT arduinojson_POPULATED)
   FetchContent_Populate(ArduinoJson)
 endif()
 
-# ---- Generated sources (into the build dir; the repo's ignored outputs are left alone) ---------
+# ---- Generated sources ---------------------------------------------------------------------------
+# I18n: the same ignored files in lib/I18n that platformio's pre-script writes. lib/I18n/I18n.h
+# includes "I18nKeys.h" from its own directory, so a second copy elsewhere would mix two key
+# tables after a device build (which writes its own, stripped set). Made here only when missing
+# or older than the translations; a device build's newer set is used as it is.
 file(GLOB I18N_YAML "${REPO}/lib/I18n/translations/*.yaml")
+set(I18N_OUT "${REPO}/lib/I18n/I18nKeys.h" "${REPO}/lib/I18n/I18nStrings.h" "${REPO}/lib/I18n/I18nStrings.cpp")
 add_custom_command(
-  OUTPUT "${GEN}/I18n/I18nKeys.h" "${GEN}/I18n/I18nStrings.h" "${GEN}/I18n/I18nStrings.cpp"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GEN}/I18n"
-  COMMAND "${Python3_EXECUTABLE}" "${REPO}/scripts/gen_i18n.py" "${REPO}/lib/I18n/translations" "${GEN}/I18n"
+  OUTPUT ${I18N_OUT}
+  COMMAND "${Python3_EXECUTABLE}" "${REPO}/scripts/gen_i18n.py" "${REPO}/lib/I18n/translations" "${REPO}/lib/I18n"
   DEPENDS ${I18N_YAML} "${REPO}/scripts/gen_i18n.py"
-  COMMENT "gen_i18n.py -> build/gen/I18n")
-add_custom_target(sim_gen DEPENDS "${GEN}/I18n/I18nKeys.h")
+  COMMENT "gen_i18n.py -> lib/I18n")
+add_custom_target(sim_gen DEPENDS ${I18N_OUT})
 
 # ---- Include paths: sim shims first, so they win over any device header of the same name --------
 set(SIM_INCLUDES
   "${SIM}/shim" "${SIM}/input/shim" "${SIM}/hal/shim" "${SIM}/host" "${SIM}"
-  "${GEN}/I18n" "${arduinojson_SOURCE_DIR}/src"
+  "${arduinojson_SOURCE_DIR}/src"
   "${REPO}/src")
 file(GLOB LIB_DIRS LIST_DIRECTORIES true "${REPO}/lib/*")
 foreach(d IN LISTS LIB_DIRS)

@@ -61,7 +61,9 @@ class AppDaemon : public sim::DaemonControl {
     if (!daemon_.start(opts_)) return err = "see daemon.log", false;
     return true;
   }
-  int hook(const std::string& event, const std::string& json) override { return daemon_.hook(event, json); }
+  int hook(const std::string& event, const std::string& json, bool tty) override {
+    return daemon_.hook(event, json, tty);
+  }
   bool hookDone(int h) override { return daemon_.hookDone(h); }
   int hookExit(int h) override { return daemon_.hookExit(h); }
   std::string hookStdout(int h) override { return daemon_.hookStdout(h); }
@@ -86,9 +88,12 @@ bool parseArgs(int argc, char** argv, Args& a) {
     if (k == "--name" && next(a.name)) continue;
     if (k == "--golden-root" && next(a.goldenRoot)) continue;
     if (k == "--core-bin" && next(a.coreBin)) continue;
-    if (k == "--update") a.update = true;
-    else if (k == "--echo") a.echo = true;
-    else return fprintf(stderr, "bad argument: %s\n", k.c_str()), false;
+    if (k == "--update")
+      a.update = true;
+    else if (k == "--echo")
+      a.echo = true;
+    else
+      return fprintf(stderr, "bad argument: %s\n", k.c_str()), false;
   }
   if (a.scenario.empty() || a.out.empty()) {
     fprintf(stderr,

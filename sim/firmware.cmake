@@ -21,8 +21,9 @@ file(GLOB FW_SRC CONFIGURE_DEPENDS
   "${REPO}/src/components/themes/*.cpp"
   "${REPO}/src/components/themes/*/*.cpp"
 )
+list(FILTER FW_SRC EXCLUDE REGEX "/lib/I18n/I18nStrings\\.cpp$")
 list(APPEND FW_SRC
-  "${GEN}/I18n/I18nStrings.cpp"
+  "${REPO}/lib/I18n/I18nStrings.cpp"
   "${REPO}/src/activities/Activity.cpp"
   "${REPO}/src/activities/util/FrontlightPanelActivity.cpp"
   "${REPO}/src/util/ButtonNavigator.cpp"
@@ -44,7 +45,7 @@ list(APPEND FW_SRC
   "${SDK}/libs/hardware/FrontlightManager/src/FrontlightManager.cpp"
   "${SDK}/libs/hardware/MemoryManager/src/MemoryManager.cpp"
 )
-set_source_files_properties("${GEN}/I18n/I18nStrings.cpp" PROPERTIES GENERATED TRUE)
+set_source_files_properties("${REPO}/lib/I18n/I18nStrings.cpp" PROPERTIES GENERATED TRUE)
 
 # The packed built-in font tables, as platformio.ini's pre-script makes them.
 file(GLOB BUILTIN_FONT_HEADERS "${REPO}/lib/EpdFont/builtinFonts/*.h")
