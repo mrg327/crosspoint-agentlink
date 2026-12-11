@@ -1,12 +1,7 @@
 # Issue #9 checklist (4/6): a text answer typed on base/attention_ask_kinds's Note question
-# (rid 23) survives returning to the form page and navigating to a different question and back --
-# the Answer button keeps showing the draft preview (AgentDetailActivity.cpp:164, `hasDraft ?
-# draft->preview[q] : ...`). It also documents a real firmware nuance: tapping the row again always
-# calls openAnswerKeys() (AgentDetailActivity.cpp:617), which always opens a *fresh* AgentKeysActivity
-# (AgentKeysActivity.cpp:104-106, `hasLine`/`words` start empty and are populated only from a later
-# kb_cands in reply to an actual stroke -- see loop(), AgentKeysActivity.cpp:727-728). There is no
-# protocol message that asks the daemon to resend an existing draft into the editable text box, so
-# the keyboard itself opens blank even though the draft is intact; only the form row previews it.
+# (rid 23) survives returning to the form and moving to another question and back (the row
+# previews the draft, AgentDetailActivity.cpp:164). Reopening the keyboard shows the stored draft
+# again: the daemon sends it on the new kb_start (PROTOCOL.md, typed drafts).
 link script
 boot
 run 500
@@ -53,10 +48,13 @@ swipe 80 300 400 300
 run 1500
 expect screen AgentDetail
 shot p3_note_after_roundtrip
-# Reopen the same question's keyboard: a brand-new AgentKeysActivity (new kid), no draft-restore tx.
+# Reopen the same question's keyboard: a new AgentKeysActivity (new kid). The daemon answers the
+# kb_start with the stored draft as kb_cands seq 0 (line and tl, no cands; core 00f0910), and the
+# keyboard shows it.
 tap 240 649
 run 500
 expect screen AgentKeys
 expect tx kb_start {0: $kidReopen}
-# The daemon never echoes the old line unprompted; the box is empty until a fresh stroke lands.
-shot note_keys_reopened_blank
+recv cbor {0: 22, 1: 202, 3: {0: $kidReopen, 1: 0, 2: [], 5: "ship it", 6: 7}}
+run 800
+shot note_keys_reopened

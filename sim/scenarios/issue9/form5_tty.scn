@@ -42,6 +42,14 @@ tap 415 750
 run 2000
 expect screen AgentDetail
 shot q4_typed
+# Reopening the answer keyboard shows the stored draft (core sends it on kb_start); Done keeps it.
+tap 240 649
+run 2000
+expect screen AgentKeys
+shot q4_reopened
+tap 415 750
+run 2000
+expect screen AgentDetail
 swipe 400 300 80 300
 run 1500
 tap 240 649
