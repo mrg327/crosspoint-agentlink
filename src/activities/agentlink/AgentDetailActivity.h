@@ -228,8 +228,11 @@ class AgentDetailActivity final : public Activity {
   // now (leaf, request, tabs, pill, content box, every act's box and meaning), boardShown what the
   // last paint asked for. While they differ a touch acts on nothing and paints the screen; after a
   // paint that changed them, the guard keeps touches off until it is on the panel and settled.
+  // pressBoard is the board a held press began on: its held samples need only that board
+  // (agentlink::touchCounts), not a settle that a paint during the hold restarted.
   uint32_t boardNow = 0;
   uint32_t boardShown = 0;
+  uint32_t pressBoard = 0;
   agentlink::TouchGuard guard;
   bool touchLive() const;
 };

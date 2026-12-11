@@ -985,6 +985,31 @@ TEST(Repaint, TouchGuardIgnoresAPaintThatBeganBeforeTheArm) {
   EXPECT_FALSE(g.live(9000));
 }
 
+TEST(Repaint, AHoldKeepsItsButtonThroughItsOwnArmedPaint) {
+  // A typed form's Send, held: the press starts on a settled board.
+  TouchGuard g;
+  const uint32_t board = 0xB0A2Du;
+  g.shown(g.drawing(), 1000);
+  EXPECT_TRUE(touchCounts(false, 0, board, board, g.live(2000)));
+  const uint32_t pressBoard = board;  // Down at 2.0 s
+  // Armed at 3.0 s with no motor: the button inverts (one paint, the board unchanged), on the
+  // panel at 3.3 s. The finger lifts at 3.5 s, inside the settle wait that paint started.
+  g.shown(g.drawing(), 3300);
+  EXPECT_FALSE(g.live(3500));
+  EXPECT_TRUE(touchCounts(true, pressBoard, board, board, g.live(3500)));  // the release sends
+  // A new press there and then still waits for the settle.
+  EXPECT_FALSE(touchCounts(false, 0, board, board, g.live(3500)));
+  EXPECT_TRUE(touchCounts(false, 0, board, board, g.live(3800)));
+  // The board changed under the hold (the request went, the answers moved): the button goes,
+  // painted or not, settled or not.
+  const uint32_t moved = 0x5EEDu;
+  EXPECT_FALSE(touchCounts(true, pressBoard, moved, board, g.live(9000)));
+  g.arm();
+  g.shown(g.drawing(), 10000);
+  EXPECT_FALSE(touchCounts(true, pressBoard, moved, moved, g.live(11000)));
+  EXPECT_TRUE(touchCounts(false, 0, moved, moved, g.live(11000)));
+}
+
 TEST(Repaint, ALinkThatFlapsShowsLostRarely) {
   LinkShown l;
   EXPECT_FALSE(l.lost(true, 1000));
