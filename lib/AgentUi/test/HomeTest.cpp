@@ -612,6 +612,30 @@ TEST(Home, UrgentIsTheLinkTheLeadAndThePips) {
   EXPECT_EQ(allHash(a), allHash(b));
 }
 
+TEST(Home, AnExpiredRequestsAlertGoesWithItsInput) {
+  const HomeShelf shelf = shelfOf(2);
+  const HomeInputs in = liveInputs(&shelf);
+  Model m;
+  HomeView v;
+  scenes::addSession(m, 2, "kite", AL_SESS_STATE_INPUT, 5);
+  request(m, 700, 2);
+  buildHomeView(&m, in, v);
+  EXPECT_EQ(v.mood, Mood::Alert);
+  const uint32_t asks = urgentHash(v);
+
+  // The daemon's clear first: the session still in input, nothing held here.
+  m.clearAttention(700);
+  buildHomeView(&m, in, v);
+  const uint32_t cleared = urgentHash(v);
+  EXPECT_NE(cleared, asks);
+
+  // Then its delta out of input: the lead looks the same, but Blot's "!" goes, so it repaints.
+  scenes::addSession(m, 2, "kite", AL_SESS_STATE_WORK, 5);
+  buildHomeView(&m, in, v);
+  EXPECT_NE(v.mood, Mood::Alert);
+  EXPECT_NE(urgentHash(v), cleared);
+}
+
 TEST(Home, ThePetsTouchesAreInNeitherHash) {
   const auto sc = scenes::makeHomeScene("home-working");
   ASSERT_TRUE(sc);

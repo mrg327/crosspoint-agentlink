@@ -140,6 +140,9 @@ uint32_t urgentHash(const HomeView& v) {
   }
   h.byte(v.pipCount);
   for (int i = 0; i < v.pipCount; ++i) h.byte(static_cast<uint8_t>(v.pips[i]));
+  // Blot's "!": a request expiring clears it in two steps (the clear, then the session leaving
+  // input) and only the first changes the lead, so his alert must ask for its own paint.
+  h.byte(v.mood == Mood::Alert ? 1 : 0);
   return h.value();
 }
 
