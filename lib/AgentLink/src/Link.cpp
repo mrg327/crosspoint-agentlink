@@ -25,6 +25,9 @@ constexpr uint8_t MT_POWER = 27;
 // protocol/ext/usage.cddl and graph.cddl.
 constexpr uint8_t MT_USAGE = 23;
 constexpr uint8_t MT_GRAPH = 28;
+// A full OTA window of chunks must drain in one pass, or acking them waits extra ticks for no
+// reason; OTA_PENDING_MAX is the daemon's own cap on what it will send unanswered.
+constexpr int FRAMES_PER_TICK = OTA_PENDING_MAX;
 
 // Presence bits for a session delta.
 enum : uint32_t {
@@ -240,7 +243,7 @@ void Link::tick(const uint32_t nowMs) {
   now = nowMs;
   if (port.messageFramed()) {
     // Whole envelopes; chunkBuf (the COBS chunk, unused here) holds one. Bounded per pass.
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < FRAMES_PER_TICK; ++i) {
       const size_t n = port.read(chunkBuf, MAX_PAYLOAD);
       if (n == 0) break;
       handleFrame(chunkBuf, n);
@@ -986,12 +989,12 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
   }
 }
 
-bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) {
+bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re, const uint8_t win) {
   if (linkState != LinkState::Linked) return false;
   uint8_t body[OTA_MSG_MAX + 24];
   CborWriter w(body, sizeof(body));
   const bool hasMsg = msg && msg[0];
-  w.map(hasMsg ? 3 : 2);
+  w.map((hasMsg ? 1 : 0) + (win ? 1 : 0) + 2);
   w.uint(0);
   w.uint(static_cast<uint8_t>(st));
   w.uint(1);
@@ -999,6 +1002,10 @@ bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, co
   if (hasMsg) {
     w.uint(2);
     w.text(msg, strnlen(msg, OTA_MSG_MAX));
+  }
+  if (win) {
+    w.uint(3);
+    w.uint(win);
   }
   if (!w.ok()) return false;
   uint32_t id = 0;

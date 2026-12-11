@@ -13,6 +13,7 @@ void copyMsg(char* dst, const size_t cap, const char* src) {
   if (!src) src = "";
   snprintf(dst, cap, "%s", src);
 }
+size_t clampWin(const size_t w) { return w < 1 ? 1 : (w > OTA_PENDING_MAX ? OTA_PENDING_MAX : w); }
 }  // namespace
 
 Ota::Ota(OtaHal& hal, FwAckSink& sink) : hal(hal), sink(sink) {}
@@ -24,6 +25,7 @@ void Ota::releaseBuffers() {
     if (*p) hal.release(*p);
     *p = nullptr;
   }
+  pend = nullptr;
 }
 
 void Ota::boot(const uint32_t nowMs, const bool unconfirmed, const bool fromLink) {
@@ -44,12 +46,20 @@ bool Ota::restartDue(const uint32_t nowMs) const {
 
 uint32_t Ota::received() const {
   uint32_t r = nextOff;
-  for (size_t i = 0; i < pendCount; ++i) r += pend[(pendHead + i) % OTA_PENDING].len;
+  for (size_t i = 0; i < pendCount; ++i) r += pend[(pendHead + i) % cap].len;
   return r;
 }
 
+// Every go while receiving carries `win`: the daemon reads it from the first go after its fw_begin,
+// and after a resync hello that can be a cumulative ack still in flight, not the begin's answer.
 void Ota::ack(const FwStatus s, const char* msg, const uint32_t re) {
-  sink.fwAck(s, st == OtaPhase::Idle ? 0 : nextOff, msg, re);
+  const uint8_t win = s == FwStatus::Go && st == OtaPhase::Receiving ? ackWindow() : 0;
+  sink.fwAck(s, st == OtaPhase::Idle ? 0 : nextOff, msg, re, win);
+}
+
+uint8_t Ota::ackWindow() const {
+  const size_t w = clampWin(hal.window());
+  return static_cast<uint8_t>(psize ? w : (w < cap ? w : cap));
 }
 
 // Ends the transfer (the slot is already dropped or finished) and gives the radio and the buffers
@@ -69,13 +79,13 @@ void Ota::close(const OtaEnd why, const char* msg) {
 void Ota::stop(const OtaEnd why, const bool tell) {
   hal.abort();
   // `next` as it stood: the ack goes before the state is dropped.
-  if (tell) sink.fwAck(FwStatus::Stopped, nextOff, nullptr, 0);
+  if (tell) sink.fwAck(FwStatus::Stopped, nextOff, nullptr, 0, 0);
   close(why, nullptr);
 }
 
 void Ota::failTransfer(const FwStatus s, const char* msg, const uint32_t re) {
   hal.abort();
-  sink.fwAck(s, nextOff, msg, re);
+  sink.fwAck(s, nextOff, msg, re, 0);
   close(OtaEnd::Failed, msg);
 }
 
@@ -90,7 +100,7 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
   if (b.size == 0) {
     if (st == OtaPhase::Receiving) {
       hal.abort();
-      sink.fwAck(FwStatus::Stopped, nextOff, nullptr, id);
+      sink.fwAck(FwStatus::Stopped, nextOff, nullptr, id, 0);
       close(OtaEnd::Stopped, nullptr);
     } else {
       if (st == OtaPhase::Idle) hal.abort();
@@ -145,7 +155,14 @@ void Ota::fwBegin(const FwBegin& b, const uint32_t id, const uint32_t nowMs) {
       return;
     }
   } else {
-    pendBuf = hal.alloc(OTA_PENDING * OTA_CHUNK_MAX);
+    cap = clampWin(hal.window());
+    static_assert(OTA_CHUNK_MAX % alignof(Pending) == 0, "pend follows the chunk data");
+    pendBuf = hal.alloc(cap * (OTA_CHUNK_MAX + sizeof(Pending)));
+    if (!pendBuf && cap > OTA_PENDING_DEFAULT) {
+      cap = OTA_PENDING_DEFAULT;
+      pendBuf = hal.alloc(cap * (OTA_CHUNK_MAX + sizeof(Pending)));
+    }
+    pend = pendBuf ? reinterpret_cast<Pending*>(pendBuf + cap * OTA_CHUNK_MAX) : nullptr;
     if (!pendBuf) {
       ack(FwStatus::Fail, "Out of memory", id);
       return;
@@ -197,7 +214,7 @@ void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, con
   const uint32_t want = received();
   // A duplicate or a gap: not kept; the ack's `next` (what is written) is where the daemon resends
   // from. A full queue is the same: the daemon sent more than it may have unanswered.
-  if (off != want || pendCount == OTA_PENDING) {
+  if (off != want || pendCount == cap) {
     ack(FwStatus::Go, nullptr, id);
     return;
   }
@@ -216,7 +233,7 @@ void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, con
     ack(FwStatus::Go, nullptr, id);
     return;
   }
-  const size_t slot = (pendHead + pendCount) % OTA_PENDING;
+  const size_t slot = (pendHead + pendCount) % cap;
   memcpy(pendBuf + slot * OTA_CHUNK_MAX, data, len);
   pend[slot].off = off;
   pend[slot].len = static_cast<uint32_t>(len);
@@ -227,7 +244,7 @@ void Ota::fwChunk(const uint32_t off, const uint8_t* data, const size_t len, con
 bool Ota::writeOne(const uint32_t nowMs) {
   const Pending p = pend[pendHead];
   const uint8_t* data = pendBuf + pendHead * OTA_CHUNK_MAX;
-  pendHead = (pendHead + 1) % OTA_PENDING;
+  pendHead = (pendHead + 1) % cap;
   --pendCount;
   const OtaResult r = hal.write(data, p.len);
   if (r != OtaResult::Ok) {
@@ -241,7 +258,6 @@ bool Ota::writeOne(const uint32_t nowMs) {
     finish(nowMs, p.id);
     return false;
   }
-  ack(FwStatus::Go, nullptr, p.id);
   return true;
 }
 
@@ -399,8 +415,18 @@ void Ota::cancel(const uint32_t nowMs) {
 
 void Ota::tick(const uint32_t nowMs) {
   applyStep(nowMs);
-  for (size_t i = 0; i < OTA_WRITES_PER_TICK && st == OtaPhase::Receiving && pendCount > 0; ++i) {
-    if (!writeOne(nowMs)) break;
+  if (st == OtaPhase::Receiving && pendCount > 0) {
+    const uint32_t t0 = hal.clockMs();
+    uint32_t lastId = 0;
+    bool wrote = false;
+    do {
+      const uint32_t id = pend[pendHead].id;
+      if (!writeOne(nowMs)) break;  // a failure or the last chunk: already acked
+      lastId = id;
+      wrote = true;
+    } while (pendCount > 0 && hal.clockMs() - t0 < OTA_WRITE_SLICE_MS);
+    // One cumulative go for everything written this pass; `re` is the last chunk's id.
+    if (wrote && st == OtaPhase::Receiving) ack(FwStatus::Go, nullptr, lastId);
   }
   if (st == OtaPhase::Receiving && nowMs - lastMs >= OTA_IDLE_TIMEOUT_MS) stop(OtaEnd::TimedOut, true);
   if (notConfirmed) {

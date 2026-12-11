@@ -80,7 +80,7 @@ class NoFlash final : public agentlink::OtaHal {
 };
 class NoAck final : public agentlink::FwAckSink {
  public:
-  void fwAck(agentlink::FwStatus, uint32_t, const char*, uint32_t) override {}
+  void fwAck(agentlink::FwStatus, uint32_t, const char*, uint32_t, uint8_t) override {}
 };
 }  // namespace
 void begin() {}

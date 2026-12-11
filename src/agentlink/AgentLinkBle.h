@@ -36,6 +36,8 @@ bool send(const uint8_t* msg, size_t len);
 size_t readMessage(uint8_t* buf, size_t cap);
 // Whether a message was lost (broken reassembly, full queue) since the last call.
 bool takeLoss();
+// How many firmware chunks the receive ring holds: the update window this link announces.
+size_t otaWindow();
 // A firmware update runs (true): ask the central for the 7.5 ms interval, then 15-30 ms again with
 // the 4 s supervision timeout (false). Never asked while the link's encryption is starting.
 void setBulk(bool on);

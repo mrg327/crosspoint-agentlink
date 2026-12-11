@@ -104,7 +104,7 @@ class FakeHal : public OtaHal {
   int liveAllocs = 0;
   std::vector<uint8_t> running;  // the running slot: a patch's base
   uint32_t clock = 0;
-  uint32_t clockStep = 1;  // per clockMs() call: 1 makes a slice about 40 feeds
+  uint32_t clockStep = 1;  // per clockMs() call: 1 makes a slice about 100 feeds
 
   OtaResult begin(const uint32_t size) override {
     err.clear();
@@ -147,9 +147,11 @@ class FakeHal : public OtaHal {
   OtaPower power() override { return pw; }
   const char* blocker() override { return block; }
   uint8_t* alloc(const size_t len) override {
+    if (len > allocMax) return nullptr;
     ++liveAllocs;
     return new uint8_t[len];
   }
+  size_t allocMax = SIZE_MAX;  // a bigger request fails, as with no PSRAM
   void release(uint8_t* p) override {
     --liveAllocs;
     delete[] p;
@@ -167,6 +169,8 @@ class FakeHal : public OtaHal {
   uint32_t clockMs() override { return clock += clockStep; }
   void confirm() override { ++confirms; }
   void rollback() override { ++rollbacks; }
+  size_t win = OTA_PENDING_DEFAULT;  // the transport's window, as a real HAL would report it
+  size_t window() override { return win; }
 };
 
 struct Ack {
@@ -174,13 +178,14 @@ struct Ack {
   uint32_t next;
   std::string msg;
   uint32_t re;
+  uint8_t win;
 };
 
 class FakeSink : public FwAckSink {
  public:
   std::vector<Ack> acks;
-  void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) override {
-    acks.push_back({st, next, msg ? msg : "", re});
+  void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re, const uint8_t win) override {
+    acks.push_back({st, next, msg ? msg : "", re, win});
   }
   std::vector<Ack> take() {
     auto out = acks;
@@ -362,15 +367,11 @@ TEST(Ota, WholeImageArrivesIsCheckedAndRestarts) {
   EXPECT_TRUE(r.ota.working());
   r.ota.tick(r.now);
   acks = r.sink.take();
-  ASSERT_EQ(acks.size(), OTA_WRITES_PER_TICK);
-  EXPECT_EQ(acks[0].next, 2048u);
-  EXPECT_EQ(acks[0].re, r.id - 3);  // each ack answers its own chunk
-  EXPECT_EQ(acks[1].next, 4096u);
-  EXPECT_EQ(r.ota.percent(), 40);
-  r.ota.tick(r.now);
-  acks = r.sink.take();
-  ASSERT_EQ(acks.size(), 2u);
-  EXPECT_EQ(acks[1].next, 8192u);
+  // One cumulative ack for everything the slice wrote (the default window is 4, so all of it).
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].next, 8192u);
+  EXPECT_EQ(acks[0].re, r.id);  // re is the last written chunk's id
+  EXPECT_EQ(r.ota.percent(), 81);
   EXPECT_FALSE(r.ota.working());
 
   r.chunk(8192);  // the last 1808 bytes
@@ -393,12 +394,83 @@ TEST(Ota, DaemonWindowRunsToTheEnd) {
   Rig r;
   r.img = image(100 * 1024 + 17);
   r.begin();
-  r.sink.take();
+  auto begun = r.sink.take();
+  ASSERT_EQ(begun.size(), 1u);
+  EXPECT_EQ(begun[0].win, OTA_PENDING_DEFAULT);  // no hal.win override: the old-daemon default
   r.transfer();
   EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
   EXPECT_EQ(r.hal.slot, r.img);
   ASSERT_FALSE(r.last.empty());
   EXPECT_EQ(r.last.back().st, FwStatus::Done);
+}
+
+TEST(Ota, BeginAckAnnouncesTheHalWindowClampedByCapacity) {
+  Rig r;
+  r.hal.win = 16;
+  r.begin();
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].win, 16u);  // the pending ring was sized to match
+  // Every go while receiving repeats it: after a resync hello the daemon may take any of them for
+  // the begin's answer.
+  r.chunk(0);
+  r.ota.tick(r.now);
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].win, 16u);
+}
+
+TEST(Ota, NoRoomForTheBigQueueFallsBackToTheDefaultWindow) {
+  Rig r;
+  r.hal.win = OTA_PENDING_MAX;
+  r.hal.allocMax = OTA_PENDING_DEFAULT * (OTA_CHUNK_MAX + 16);
+  r.begin();
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].win, OTA_PENDING_DEFAULT);
+  r.transfer();
+  EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
+  EXPECT_EQ(r.hal.slot, r.img);
+}
+
+TEST(Ota, OneTickWritesSeveralQueuedChunksAndSendsOneCumulativeAck) {
+  Rig r;
+  r.hal.win = 8;
+  r.img = image(8 * OTA_CHUNK_MAX);
+  r.begin();
+  r.sink.take();
+  for (uint32_t off = 0; off < 6 * OTA_CHUNK_MAX; off += OTA_CHUNK_MAX) r.chunk(off);
+  const uint32_t lastChunkId = r.id;
+  EXPECT_TRUE(r.sink.acks.empty());  // nothing written yet
+  r.ota.tick(r.now);
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);  // one go for all six chunks this pass wrote
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].next, 6 * OTA_CHUNK_MAX);
+  EXPECT_EQ(acks[0].re, lastChunkId);
+  EXPECT_EQ(acks[0].win, 8u);
+}
+
+TEST(Ota, AChunkBeyondTheWindowIsNotQueuedAndGetsTheCurrentNext) {
+  Rig r;
+  r.hal.win = 2;
+  r.img = image(8 * OTA_CHUNK_MAX);
+  r.begin();
+  r.sink.take();
+  r.chunk(0);
+  r.chunk(OTA_CHUNK_MAX);  // the ring (cap 2) is now full; neither has been written
+  EXPECT_TRUE(r.sink.acks.empty());
+  r.chunk(2 * OTA_CHUNK_MAX);  // the daemon sent a third chunk past its own window: rewind it
+  auto acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);
+  EXPECT_EQ(acks[0].st, FwStatus::Go);
+  EXPECT_EQ(acks[0].next, 0u);  // nothing written yet
+  r.ota.tick(r.now);
+  acks = r.sink.take();
+  ASSERT_EQ(acks.size(), 1u);  // the two queued chunks are written and acked together
+  EXPECT_EQ(acks[0].next, 2 * OTA_CHUNK_MAX);
 }
 
 TEST(Ota, ALostChunkIsSentAgainAndTheImageCompletes) {
@@ -446,20 +518,39 @@ TEST(Ota, ResumesAfterTheLinkDropsWithin30s) {
   r.ota.fwLinked(false, r.now);
   EXPECT_TRUE(r.ota.waiting());
   r.now += OTA_IDLE_TIMEOUT_MS - 1;
-  r.ota.tick(r.now);  // writes two of the three; acks go nowhere useful
+  r.ota.tick(r.now);  // writes all three queued chunks; acks go nowhere useful
   r.sink.take();
   r.ota.fwLinked(true, r.now);
   r.begin();  // the same image: carry on
   auto acks = r.sink.take();
   ASSERT_FALSE(acks.empty());
   EXPECT_EQ(acks.back().st, FwStatus::Go);
-  EXPECT_EQ(acks.back().next, 6144u);  // the waiting chunk was written first
+  EXPECT_EQ(acks.back().next, 6144u);               // the waiting chunk was written first
+  EXPECT_EQ(acks.back().win, OTA_PENDING_DEFAULT);  // the resume go carries win too
   EXPECT_FALSE(r.ota.waiting());
   EXPECT_EQ(r.hal.aborts, 0);
   r.last.clear();
   r.transfer(6144);
   EXPECT_EQ(r.ota.phase(), OtaPhase::Restart);
   EXPECT_EQ(r.hal.slot, r.img);
+}
+
+TEST(Ota, ResumeGoCoversWhatWasFlushedAndAnnouncesTheCurrentTransportWindow) {
+  Rig r;
+  r.hal.win = 16;  // e.g. BLE: a bigger window than the USB fallback it began on
+  r.begin();
+  r.sink.take();
+  r.chunk(0);
+  r.chunk(OTA_CHUNK_MAX);
+  r.chunk(2 * OTA_CHUNK_MAX);  // all three still waiting
+  r.ota.fwLinked(false, r.now);
+  r.ota.fwLinked(true, r.now);
+  r.begin();  // resume: flushPending writes the three queued chunks, then one go covers them
+  auto acks = r.sink.take();
+  ASSERT_FALSE(acks.empty());
+  EXPECT_EQ(acks.back().st, FwStatus::Go);
+  EXPECT_EQ(acks.back().next, 3 * OTA_CHUNK_MAX);
+  EXPECT_EQ(acks.back().win, 16u);
 }
 
 TEST(Ota, ThirtySecondsWithoutAChunkStops) {
@@ -841,6 +932,16 @@ TEST(OtaLink, AcksEncodeLikeTheVectors) {
   EXPECT_FALSE(down.link->sendFwAck(FwStatus::Go, 0, nullptr, 0));
 }
 
+TEST(OtaLink, BeginGoWithWinEncodesLikeTheVector) {
+  LinkRig r;
+  r.up();
+  ASSERT_TRUE(r.link->sendFwAck(FwStatus::Go, 0, nullptr, 30, 16));
+  uint64_t type = 0, re = 0;
+  EXPECT_EQ(bodyOf(r.port.out[0], &type, &re), bodyOf(unhex(vec("ext/fw/fw_ack_go_win").hex)));
+  EXPECT_EQ(type, 26u);
+  EXPECT_EQ(re, 30u);
+}
+
 TEST(OtaLink, LosingTheLinkTellsTheHandler) {
   LinkRig r;
   r.up();
@@ -853,8 +954,8 @@ TEST(OtaLink, TheEngineBehindALinkUpdatesEndToEnd) {
   // The engine as the handler, acks back through the link.
   struct LinkSink : FwAckSink {
     Link* link = nullptr;
-    void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re) override {
-      link->sendFwAck(st, next, msg, re);
+    void fwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re, const uint8_t win) override {
+      link->sendFwAck(st, next, msg, re, win);
     }
   } sink;
   FakeHal hal;
@@ -945,6 +1046,9 @@ TEST(OtaDelta, BothFixturePatchesRebuildTheImage) {
 
 TEST(OtaDelta, PatchChunksAreAckedAtOnceThenRebuiltInSlicesWithKeepalives) {
   DeltaRig r;
+  // The fixture patch is tiny; advance the fake clock faster so OTA_SLICE_MS still spans
+  // several ticks here, the way a real multi-megabyte patch would.
+  r.hal.clockStep = 5;
   r.beginDelta();
   r.sink.take();
   const auto psize = static_cast<uint32_t>(r.img.size());

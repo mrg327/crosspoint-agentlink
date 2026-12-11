@@ -29,23 +29,27 @@ constexpr uint8_t OTA_MIN_BATTERY = 15;  // percent; below it, and not charging:
 constexpr size_t OTA_CHUNK_MAX = 2048;   // fw_chunk.data (ext/fw.cddl)
 constexpr size_t OTA_MSG_MAX = 48;       // fw_ack.msg
 constexpr size_t OTA_VER_MAX = 32;       // fw_begin.ver
-// Chunks taken off the link and not yet written: the daemon keeps at most 4 unanswered, so up to
-// 4 wait here while the flash is busy. Taking them off the transport at once keeps the USB RX queue
-// and the BLE ring from overflowing while a write blocks the main loop.
-constexpr size_t OTA_PENDING = 4;
-// Chunks written per tick: each one acked lets the daemon send another, so this bounds what arrives
-// while the next writes block.
-constexpr size_t OTA_WRITES_PER_TICK = 2;
+// Chunks taken off the link and not yet written: the daemon keeps at most `win` unanswered (the go
+// answering fw_begin announces it), so up to that many wait here while the flash is busy. Taking
+// them off the transport at once keeps the USB RX queue and the BLE ring from overflowing while a
+// write blocks the main loop. OTA_PENDING_DEFAULT is the window over USB or a small BLE ring, and
+// what a daemon assumes without `win`; OTA_PENDING_MAX is the daemon's own clamp (BLE with its
+// bigger ring).
+constexpr size_t OTA_PENDING_DEFAULT = 4;
+constexpr size_t OTA_PENDING_MAX = 32;
+// A tick writes queued chunks for about this long before sending one cumulative ack, so a big
+// window does not need a pass per chunk.
+constexpr uint32_t OTA_WRITE_SLICE_MS = 40;
 
 // Delta updates (fw_begin.patch, proto 0.21): one 2 KB patch chunk can rebuild hundreds of KB of
 // image, many seconds of flash writes. So the patch is kept whole (PSRAM) and acked as it arrives,
 // like an image; once all of it is in, the decoder gets it OTA_FEED bytes at a time for about
-// OTA_SLICE_MS per main-loop pass, which keeps the screen, the buttons and the link running, and a
-// `go` repeating `next` every OTA_KEEPALIVE_MS keeps the daemon's 10 s ack timeout from firing.
-// Decoding starts once the patch is in, so nothing the daemon sends waits on a slice (the USB RX
-// queue and the BLE ring stay below their size).
+// OTA_SLICE_MS per main-loop pass, which keeps the screen and the buttons running between slices,
+// and a `go` repeating `next` every OTA_KEEPALIVE_MS keeps the daemon's 10 s ack
+// timeout from firing. Decoding starts once the patch is in, so nothing the daemon sends waits on
+// a slice (the USB RX queue and the BLE ring stay below their size).
 constexpr uint32_t OTA_PATCH_MAX = 1024u * 1024u;  // a bigger patch is refused: the image follows
-constexpr uint32_t OTA_SLICE_MS = 40;
+constexpr uint32_t OTA_SLICE_MS = 100;
 constexpr size_t OTA_FEED = 16;        // a heatshrink back-reference rebuilds at most 1 KB
 constexpr size_t OTA_FEEDS_MAX = 256;  // per slice, when the clock does not move (host tests)
 constexpr uint32_t OTA_KEEPALIVE_MS = 3000;
@@ -92,7 +96,8 @@ class FwAckSink {
  public:
   virtual ~FwAckSink() = default;
   // `msg` may be nullptr; `re` 0 when the ack answers nothing (a timeout, a cancel, a keepalive).
-  virtual void fwAck(FwStatus st, uint32_t next, const char* msg, uint32_t re) = 0;
+  // `win` is the chunks the daemon may keep unanswered: set on every go while receiving, else 0.
+  virtual void fwAck(FwStatus st, uint32_t next, const char* msg, uint32_t re, uint8_t win) = 0;
 };
 
 class OtaHal {
@@ -110,12 +115,16 @@ class OtaHal {
   virtual OtaPower power() = 0;
   // Why an update cannot start now apart from the battery ("USB drive on"), or nullptr.
   virtual const char* blocker() = 0;
-  // A buffer for the chunks between the link and the flash (OTA_PENDING × OTA_CHUNK_MAX), off the
-  // internal RAM where there is PSRAM; nullptr when there is no room.
+  // A buffer for the chunks between the link and the flash (window(), capped at OTA_PENDING_MAX,
+  // × 2 KB and their offsets) or for a patch, off the internal RAM where there is PSRAM; nullptr
+  // when there is no room.
   virtual uint8_t* alloc(size_t len) = 0;
   virtual void release(uint8_t* p) = 0;
   // The transfer runs (true) or ended (false): BLE asks for its shortest connection interval.
   virtual void bulk(bool on) { (void)on; }
+  // How many framed chunks this transport's receive ring holds: announced to the daemon as `win`.
+  // Clamped to [1, OTA_PENDING_MAX].
+  virtual size_t window() { return OTA_PENDING_DEFAULT; }
   // The running app slot, the base a patch rebuilds from: its size (0: no patches) and its bytes.
   virtual uint32_t baseSize() { return 0; }
   virtual OtaResult baseRead(uint32_t off, uint8_t* buf, size_t len) {
@@ -185,7 +194,11 @@ class Ota final : public FwHandler {
   void stop(OtaEnd why, bool tell);
   void failTransfer(FwStatus s, const char* msg, uint32_t re);
   void failFromHal(OtaResult r, const char* fallbackBad, uint32_t re);
-  // Writes the oldest waiting chunk and acks it; false when the transfer ended.
+  // The `win` to announce: the transport's window, capped by the pending ring for a full image (a
+  // patch has no ring, so only the transport caps it).
+  uint8_t ackWindow() const;
+  // Writes the oldest waiting chunk; false when the transfer ended (failure or finish, already
+  // acked). Does not ack by itself: the caller sends one cumulative ack for what it wrote.
   bool writeOne(uint32_t nowMs);
   void flushPending(uint32_t nowMs);
   void finish(uint32_t nowMs, uint32_t re);
@@ -221,10 +234,13 @@ class Ota final : public FwHandler {
   uint32_t restartAt = 0;
   bool linkDown = false;
 
-  uint8_t* pendBuf = nullptr;  // OTA_PENDING × OTA_CHUNK_MAX
-  Pending pend[OTA_PENDING];
+  // cap × OTA_CHUNK_MAX of data, then `pend`: cap × Pending in the same allocation (PSRAM), so a
+  // big window costs no static RAM.
+  uint8_t* pendBuf = nullptr;
+  Pending* pend = nullptr;
   size_t pendHead = 0;
   size_t pendCount = 0;
+  size_t cap = OTA_PENDING_DEFAULT;  // pendBuf's capacity: hal.window() clamped, set at begin
 
   // A delta update: psize 0 = a whole image. `nextOff` then counts patch bytes received, `applied`
   // decoded, `out` image bytes rebuilt.

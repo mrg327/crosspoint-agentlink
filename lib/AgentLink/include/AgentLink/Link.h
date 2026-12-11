@@ -421,8 +421,9 @@ class Link {
   // Firmware update (ext/fw.cddl): fw_begin and fw_chunk go to `handler` (none: ignored), and so do
   // the welcome and the link's loss. Kept across reset().
   void setFwHandler(FwHandler* handler) { fwHandler = handler; }
-  // fw_ack; false when not linked or not sent.
-  bool sendFwAck(FwStatus st, uint32_t next, const char* msg, uint32_t re);
+  // fw_ack; false when not linked or not sent. `win` is the chunks the daemon may keep unanswered;
+  // 0 omits key 3.
+  bool sendFwAck(FwStatus st, uint32_t next, const char* msg, uint32_t re, uint8_t win = 0);
 
  private:
   static void onFrame(const uint8_t* payload, size_t len, void* ctx);

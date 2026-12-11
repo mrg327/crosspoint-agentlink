@@ -927,7 +927,14 @@ same field from the image it sends to tell an update from a rollback.
 - `fw_begin`: the size, the image's SHA-256 and its version. For a delta, `patch {psize, base,
   bsize}`, where `base` is the SHA-256 of the first `bsize` bytes of the image now running, as the
   device reports it in `dev.fw`.
-- `fw_chunk`: at most 2048 bytes each and at most 4 unanswered, resent from each ack's `next`.
+- `fw_chunk`: at most 2048 bytes each, resent from each ack's `next`. At most `win` unanswered:
+  every `go` while a transfer is receiving carries `win` (fw_ack key 3). The daemon reads it from
+  the `go` that answers its `fw_begin` and uses it clamped to 1-32, or 4 when it is absent (core
+  09778ba, `ota.rs`). Every `go` carries it because, after a resync hello, the daemon's new
+  `fw_begin` may be answered first by a cumulative `go` already on its way. The reader sends 32
+  over BLE when its 72 KB PSRAM ring exists and the 64 KB queue fits in PSRAM, else 4. Acks are cumulative: one `go` per main-loop
+  pass covers every chunk written in it, `re` naming the last one. An older daemon ignores key 3
+  and keeps 4, which still works.
 - A `fw_begin` naming the same image (and the same patch) within 30 s of a drop resumes.
 - `bad` on a patch ("Base mismatch", "Patch too big", "Bad patch", "Out of memory") means the PC
   sends the whole image.
@@ -953,9 +960,23 @@ same field from the image it sends to tell an update from a rollback.
 
 **Flow.**
 
-- Chunks are taken off the link at once into a 4 × 2 KB PSRAM queue. At most 2 are written and
-  acked per main-loop pass, so the USB RX queue (6 KB) and the BLE ring (12 KB, up from 8) never
-  fill while the flash blocks.
+- Chunks are taken off the link at once into a `win` × 2 KB PSRAM queue (up to 32 BLE messages per
+  pass; a 4-chunk queue, in internal RAM if need be, when the big one does not fit). Each main-loop
+  pass writes queued chunks, starting new ones until 40 ms have passed, then sends one `go` for all
+  of them, so the USB RX queue (6 KB) and the BLE ring (72 KB in PSRAM, 32 framed chunks; 12 KB in
+  internal RAM if that allocation fails, with `win` 4) never fill while the flash blocks.
+- **Flash writes skip what is already there.** The slot is opened with only its first sector
+  erased. Writes collect in a 64 KB PSRAM stage (a 4 KB stage when PSRAM has no room for 64 KB or
+  the slot is not 64 KB aligned; internal RAM only when PSRAM fails). Each full stage is compared,
+  4 KB at a time, with what the spare slot already holds (usually the image before the running one, so a patch rebuild repeats much of it).
+  Unchanged sectors are skipped and blank ones only written. When 4 or more sectors of a block
+  need an erase (neither unchanged nor blank), the block gets one 64 KB erase, else each such
+  sector gets a 4 KB erase. Sectors are programmed from a 4 KB internal-RAM buffer, because IDF
+  copies a PSRAM source to flash 32 bytes at a time. A flush may block the loop for about 0.5 s
+  (an estimate); the ring holds the whole window meanwhile. One line per successful transfer logs
+  it: `flash: N KB, sectors same S blank B dirty D, block erases E, erase N ms write N ms read N ms,
+  begin->end N ms, verify N ms`. The old path, `OTA_WITH_SEQUENTIAL_WRITES`, erased each of the
+  ~1,360 sectors on its own (30-50 ms each).
 - `done` goes out after the SHA-256, `esp_ota_end` and `esp_ota_set_boot_partition`. The reader
   restarts once the screen has shown the check, or after 4 s at most.
 - The stall guard is fed around `esp_ota_end`.
@@ -967,7 +988,7 @@ same field from the image it sends to tell an update from a rollback.
 - The first `bsize` bytes of the running slot are hashed against `base` before anything is opened.
   This reads about 5 MB and blocks the loop for well under a second.
 - The patch, at most 1 MB, is kept whole in PSRAM and acked as it arrives.
-- Once all of it is in, it is decoded 16 bytes at a time for about 40 ms per main-loop pass. The
+- Once all of it is in, it is decoded 16 bytes at a time for about 100 ms per main-loop pass. The
   rebuilt image goes to flash in 4 KB pieces through the same checks as a whole image.
 - Decoding waits for the whole patch, so nothing the PC sends waits on a slice.
 - While it rebuilds, a `go` repeating `next` every 3 s keeps the daemon's 10 s ack timeout from
@@ -1017,16 +1038,21 @@ asks for 15-30 ms with the 4 s supervision timeout again. Each connection starts
 | 7.5 ms BLE interval (`dfc297b`) | 114 892 B | 5 457 214 B |
 | updating screen and glyphs (`e2277dc`) | 114 892 B | 5 461 146 B |
 | delta updates (`3441166`) | 114 980 B | 5 464 758 B (83.4%, +15 156 in all) |
+| `win` window, skip-unchanged flash (from `8c139722`: 118 036 B, 5 578 102 B) | 118 052 B (+16) | 5 580 242 B (85.1%, +2 140) |
 
-Heap while a transfer runs, in PSRAM: 8 KB of chunk queue. A delta adds the patch (at most 1 MB),
-the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the transfer ends.
+Heap while a transfer runs: the chunk queue (`win` × 2 KB plus 12 B each; 64 KB at `win` 32, in
+PSRAM, or window 4 when that fails), the 64 KB flash stage (PSRAM) and a 4 KB compare and program
+buffer (internal RAM). A delta adds the patch (at most
+1 MB), the 2.3 KB decoder state and a 4 KB output buffer, and has no chunk queue. All of it is
+freed when the transfer ends. The 72 KB BLE ring is taken once at BLE start, in PSRAM.
 
 **Untested on hardware.** Nothing here has run on a device yet. Test plan, driven from core's daemon
 (its update command, or `daemon/tools/ota_e2e.py` against the reader):
 
 1. **Whole image over USB, then BLE.** Expect `done`, a restart, the new `dev.fw` in hello and
    "kept" in the log on the welcome. Time both transports, and check `ble params asked: interval
-   7.5 ms` in the log.
+   7.5 ms` in the log. Record the `rate:` lines (tag `OTA`) and the `flash:` line (sectors same/blank/dirty,
+   erase/write ms, verify ms). With core 09778ba or later, the daemon log shows window 32 over BLE.
 2. **Link drop mid-transfer.** Unplug USB, or turn the PC's Bluetooth off, at about 40%. The screen
    shows the crossed-out PC. Reconnect within 20 s: it resumes at the same `next`. Wait over 30 s
    instead: an hourglass, `stopped`, the old image still runs, and a new transfer starts at 0.
@@ -1043,7 +1069,8 @@ the 2.3 KB decoder state and a 4 KB output buffer. All of it is freed when the t
    it rolls back too.
 8. **Delta.** With core's default policy, patches go to proto 0.27. Expect "Base mismatch" and then
    the whole image when the running image differs from the PC's base. A matching base gives a
-   rebuild with a `go` every 3 s and `done`. Log the hashing time of the base.
+   rebuild with a `go` every 3 s and `done`. Log the hashing time of the base, the total time and
+   the `flash:` line.
 9. **Sleep.** The reader stays awake during a transfer and while an updated image is on trial.
 
 ## Sizes

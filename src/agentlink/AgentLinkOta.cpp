@@ -11,6 +11,7 @@
 #include <esp_app_desc.h>
 #include <esp_app_format.h>
 #include <esp_heap_caps.h>
+#include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <sdkconfig.h>
@@ -75,6 +76,28 @@ constexpr const char* PREFS_FROM_LINK = "otanew";
 constexpr uint32_t RESTART_WAIT_MS = 4000;
 constexpr size_t HEAD_LEN = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
 
+// Flash geometry for the staged write (EspOtaHal::flush): every app partition erases in 4 KB
+// sectors, and on these boards the slot itself is 64 KB aligned, so a 64 KB stage lines up with one
+// erase block.
+constexpr uint32_t SECTOR_SIZE = 4096;
+constexpr uint32_t STAGE_BLOCK = 0x10000;
+constexpr uint32_t SECTORS_PER_BLOCK = STAGE_BLOCK / SECTOR_SIZE;
+// One 64 KB block erase costs about as much as 4 sector erases on this class of SPI NOR flash, so
+// erasing the whole block is cheaper once at least this many of its sectors need an erase.
+constexpr uint32_t BLOCK_ERASE_MIN = 4;
+// EspOtaHal::begin relies on IDF 5.x esp_ota_begin with a small size erasing only sector 0 and
+// clearing need_erase, which esp_ota_write_with_offset asserts on: check esp_ota_ops.c on a bump.
+static_assert(ESP_IDF_VERSION_MAJOR == 5, "re-check esp_ota_begin/esp_ota_write_with_offset use");
+
+size_t alignUp16(const size_t n) { return (n + 15) & ~static_cast<size_t>(15); }
+
+bool allFF(const uint8_t* buf, const size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    if (buf[i] != 0xFF) return false;
+  }
+  return true;
+}
+
 void setFromLink(const bool on) {
   Preferences prefs;
   if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
@@ -134,7 +157,15 @@ struct Rate {
 };
 Rate rate;
 
-// The spare app slot through esp_ota_*, erased sector by sector as the image arrives.
+// The spare app slot through esp_ota_*. The image is staged (PSRAM, a 64 KB erase block at a time)
+// and read back sector by sector before it is written: a sector identical to what is already there
+// is skipped outright, one that is already blank (0xFF) is written with no erase, and only a sector
+// whose flash bits must actually change is erased first. Four or more dirty sectors in one aligned
+// 64 KB block erase the whole block instead (one block erase costs about as much as ~4 sector
+// erases), which also makes the unwritten "same" sectors of that block blank again. A fresh image
+// over a fresh image, or one unlike the one it replaces, still erases every sector once; an image
+// that differs only in a few places (most delta rebuilds, and reflashing the same build) erases far
+// fewer.
 class EspOtaHal final : public agentlink::OtaHal {
  public:
   agentlink::OtaResult begin(const uint32_t size) override {
@@ -147,7 +178,12 @@ class EspOtaHal final : public agentlink::OtaHal {
       return fail(agentlink::OtaResult::Bad, size < HEAD_LEN ? "Image too small" : "Image too big",
                   ESP_ERR_INVALID_SIZE);
     }
-    const esp_err_t e = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);
+    // A size other than OTA_WITH_SEQUENTIAL_WRITES erases only ALIGN_UP(size, erase_size) at offset
+    // 0 (esp_ota_ops.c) -- sector 0, not the whole slot -- and clears need_erase, which
+    // esp_ota_write_with_offset (flush() below) asserts on. Sector 0 therefore always comes back
+    // from begin() erased, and an image's first byte (0xE9, the esp_image_header_t magic) is never
+    // 0xFF, so flush() always writes it: esp_ota_end never sees a zero wrote_size.
+    const esp_err_t e = esp_ota_begin(part, 1, &handle);
     if (e != ESP_OK) {
       part = nullptr;
       handle = 0;
@@ -155,11 +191,34 @@ class EspOtaHal final : public agentlink::OtaHal {
       return e == ESP_ERR_OTA_ROLLBACK_INVALID_STATE ? fail(agentlink::OtaResult::Bad, "Not confirmed yet", e)
                                                      : fail(agentlink::OtaResult::Fail, "Flash error", e);
     }
+    // Stage a whole 64 KB erase block in PSRAM so a mostly-unchanged block can be judged as one
+    // (dirtyCount against BLOCK_ERASE_MIN). A slot that is not 64 KB aligned, or no PSRAM room for
+    // 64 KB, stages one 4 KB sector (PSRAM first, then internal RAM): unchanged and blank sectors
+    // are still skipped, but there is no block erase.
+    blockMode = part->address % STAGE_BLOCK == 0;
+    stageCap = blockMode ? STAGE_BLOCK : SECTOR_SIZE;
+    stage = static_cast<uint8_t*>(heap_caps_malloc(stageCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!stage && blockMode) {
+      blockMode = false;
+      stageCap = SECTOR_SIZE;
+    }
+    if (!stage) stage = static_cast<uint8_t*>(heap_caps_malloc(stageCap, MALLOC_CAP_8BIT));
+    // The read-back and program buffer: one sector of internal RAM. esp_flash_write copies a
+    // PSRAM source through a 32-byte bounce buffer, one flash op each; from internal RAM a sector
+    // is one op of 16 page programs.
+    cmp = static_cast<uint8_t*>(heap_caps_malloc(SECTOR_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (!stage || !cmp) return fail(agentlink::OtaResult::Fail, "Out of memory", ESP_ERR_NO_MEM);
+    stageLen = 0;
+    stageBase = 0;
     total = size;
     written = 0;
+    sectorsSame = sectorsBlank = sectorsDirty = blockErases = 0;
+    eraseUs = writeUs = readUs = 0;
+    beginAtMs = millis();
     tag = board_tag::Scanner();
     marker.reset();
-    LOG_INF("OTA", "begin %u B into %s", static_cast<unsigned>(size), part->label);
+    LOG_INF("OTA", "begin %u B into %s (%s)", static_cast<unsigned>(size), part->label,
+            blockMode ? "64 KB blocks" : "4 KB sectors");
     return agentlink::OtaResult::Ok;
   }
 
@@ -181,13 +240,29 @@ class EspOtaHal final : public agentlink::OtaHal {
       return fail(agentlink::OtaResult::Bad, "Built for another board", ESP_ERR_INVALID_ARG);
     }
     marker.feed(data, len);
+    // Buffers into the stage and flushes a full block as it fills: `rate`'s flash time is mostly
+    // memcpy, plus a whole flush on the call that fills the stage.
     const uint32_t t0 = micros();
-    const esp_err_t e = esp_ota_write(handle, data, len);
-    rate.wrote(micros() - t0);
-    if (e != ESP_OK) {
-      return e == ESP_ERR_OTA_VALIDATE_FAILED ? fail(agentlink::OtaResult::Bad, "Not an app image", e)
-                                              : fail(agentlink::OtaResult::Fail, "Flash error", e);
+    const uint8_t* p = data;
+    size_t left = len;
+    while (left > 0) {
+      const uint32_t room = stageCap - stageLen;
+      const size_t n = left < room ? left : room;
+      memcpy(stage + stageLen, p, n);
+      stageLen += static_cast<uint32_t>(n);
+      p += n;
+      left -= n;
+      if (stageLen == stageCap) {
+        const agentlink::OtaResult r = flush(stageLen);
+        if (r != agentlink::OtaResult::Ok) {
+          rate.wrote(micros() - t0);
+          return r;
+        }
+        stageBase += stageCap;
+        stageLen = 0;
+      }
     }
+    rate.wrote(micros() - t0);
     written += len;
     return agentlink::OtaResult::Ok;
   }
@@ -196,9 +271,17 @@ class EspOtaHal final : public agentlink::OtaHal {
     if (!handle) return fail(agentlink::OtaResult::Fail, "No update open", ESP_ERR_INVALID_STATE);
     if (written != total) return fail(agentlink::OtaResult::Bad, "Image incomplete", ESP_ERR_INVALID_SIZE);
     if (!marker.found()) return fail(agentlink::OtaResult::Bad, "Not agentlink firmware", ESP_ERR_INVALID_ARG);
+    if (stageLen > 0) {
+      const agentlink::OtaResult r = flush(stageLen);
+      if (r != agentlink::OtaResult::Ok) return r;
+      stageBase += stageLen;
+      stageLen = 0;
+    }
+    const uint32_t flashMs = millis() - beginAtMs;
     // Verifies the image (segments, checksum, the appended SHA-256); frees the handle either way.
     // It reads the whole slot back (about a second for 5 MB): the stall guard hears a beat on each
     // side, though it would take two minutes to trip.
+    const uint32_t verifyT0 = millis();
     stallguard::beat();
     esp_err_t e = esp_ota_end(handle);
     stallguard::beat();
@@ -214,7 +297,17 @@ class EspOtaHal final : public agentlink::OtaHal {
       return fail(e == ESP_ERR_OTA_VALIDATE_FAILED ? agentlink::OtaResult::Bad : agentlink::OtaResult::Fail,
                   e == ESP_ERR_OTA_VALIDATE_FAILED ? "Image check failed" : "Flash error", e);
     }
+    const uint32_t verifyMs = millis() - verifyT0;
+    LOG_INF("OTA",
+            "flash: %u KB, sectors same %u blank %u dirty %u, block erases %u, erase %u ms write %u ms "
+            "read %u ms, begin->end %u ms, verify %u ms",
+            static_cast<unsigned>(total / 1024), static_cast<unsigned>(sectorsSame),
+            static_cast<unsigned>(sectorsBlank), static_cast<unsigned>(sectorsDirty),
+            static_cast<unsigned>(blockErases), static_cast<unsigned>(eraseUs / 1000),
+            static_cast<unsigned>(writeUs / 1000), static_cast<unsigned>(readUs / 1000), static_cast<unsigned>(flashMs),
+            static_cast<unsigned>(verifyMs));
     LOG_INF("OTA", "image verified, boots next from %s", part->label);
+    freeBuffers();
     part = nullptr;
     setFromLink(true);
     return agentlink::OtaResult::Ok;
@@ -225,6 +318,7 @@ class EspOtaHal final : public agentlink::OtaHal {
     handle = 0;
     part = nullptr;
     total = written = 0;
+    freeBuffers();
   }
 
   const char* error() const override { return err; }
@@ -246,9 +340,14 @@ class EspOtaHal final : public agentlink::OtaHal {
     return nullptr;
   }
 
+  // Internal RAM only as a fallback for buffers up to a default chunk queue: a 32-chunk queue
+  // (66 KB) there would starve NimBLE, so the engine retries with the default window instead.
   uint8_t* alloc(const size_t len) override {
     void* p = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return static_cast<uint8_t*>(p ? p : heap_caps_malloc(len, MALLOC_CAP_8BIT));
+    if (!p && len <= agentlink::OTA_PENDING_DEFAULT * (agentlink::OTA_CHUNK_MAX + 16)) {
+      p = heap_caps_malloc(len, MALLOC_CAP_8BIT);
+    }
+    return static_cast<uint8_t*>(p);
   }
 
   void release(uint8_t* p) override { heap_caps_free(p); }
@@ -273,6 +372,15 @@ class EspOtaHal final : public agentlink::OtaHal {
 #else
     (void)on;
 #endif
+  }
+
+  // How many chunks the engine may keep unacked: as many as the transport's own receive ring, so a
+  // flush that blocks the main loop for a block erase does not starve it.
+  size_t window() override {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+    if (agentlinksvc::transport() == agentlink::Transport::Ble) return agentlinkble::otaWindow();
+#endif
+    return agentlink::OTA_PENDING_DEFAULT;
   }
 
   void confirm() override {
@@ -315,6 +423,103 @@ class EspOtaHal final : public agentlink::OtaHal {
     return agentlink::OtaResult::Ok;
   }
 
+  enum class SectorKind : uint8_t { Same, Blank, Dirty };
+
+  // The last sector's valid bytes, rounded up to 16 (esp_ota_write_with_offset's flash-encryption
+  // alignment rule, harmless here since it is off, but cheap to honor). The stage's own unused tail
+  // past `clen` is filled with 0xFF, which flash accepts as a no-op write regardless of what is
+  // already there.
+  uint32_t padTail(uint8_t* const sector, const uint32_t clen) {
+    if (clen == SECTOR_SIZE) return SECTOR_SIZE;
+    const uint32_t padded = static_cast<uint32_t>(alignUp16(clen));
+    memset(sector + clen, 0xFF, padded - clen);
+    return padded;
+  }
+
+  // One staged block of `n` valid image bytes at partition offset `stageBase`: read every sector it
+  // covers back from flash, classify it Same/Blank/Dirty against the incoming data, then erase only
+  // what must be erased and write only what is not already there.
+  agentlink::OtaResult flush(const uint32_t n) {
+    if (n == 0) return agentlink::OtaResult::Ok;
+    stallguard::beat();
+    const uint32_t sectors = (n + SECTOR_SIZE - 1) / SECTOR_SIZE;
+    SectorKind kind[SECTORS_PER_BLOCK];
+    uint32_t clen[SECTORS_PER_BLOCK];
+    uint32_t dirtyCount = 0;
+    for (uint32_t s = 0; s < sectors; ++s) {
+      const uint32_t off = s * SECTOR_SIZE;
+      clen[s] = (n - off) < SECTOR_SIZE ? (n - off) : SECTOR_SIZE;
+      const uint32_t t0 = micros();
+      const esp_err_t e = esp_partition_read(part, stageBase + off, cmp, clen[s]);
+      readUs += micros() - t0;
+      if (e != ESP_OK) return fail(agentlink::OtaResult::Fail, "Flash error", e);
+      if (memcmp(cmp, stage + off, clen[s]) == 0) {
+        kind[s] = SectorKind::Same;
+        ++sectorsSame;
+      } else if (allFF(cmp, clen[s])) {
+        kind[s] = SectorKind::Blank;
+        ++sectorsBlank;
+      } else {
+        kind[s] = SectorKind::Dirty;
+        ++sectorsDirty;
+        ++dirtyCount;
+      }
+    }
+
+    if (blockMode && n == stageCap && dirtyCount >= BLOCK_ERASE_MIN) {
+      const uint32_t t0 = micros();
+      const esp_err_t e = esp_partition_erase_range(part, stageBase, stageCap);
+      eraseUs += micros() - t0;
+      if (e != ESP_OK) return fail(agentlink::OtaResult::Fail, "Flash error", e);
+      ++blockErases;
+      // Same sectors are erased too now: rewrite every sector whose image bytes are not all 0xFF
+      // (one that is already all 0xFF needs no write after an erase).
+      for (uint32_t s = 0; s < sectors; ++s) {
+        const uint32_t off = s * SECTOR_SIZE;
+        if (allFF(stage + off, clen[s])) continue;
+        const agentlink::OtaResult r = writeSector(off, padTail(stage + off, clen[s]));
+        if (r != agentlink::OtaResult::Ok) return r;
+      }
+    } else {
+      for (uint32_t s = 0; s < sectors; ++s) {
+        if (kind[s] == SectorKind::Same) continue;
+        const uint32_t off = s * SECTOR_SIZE;
+        if (kind[s] == SectorKind::Dirty) {
+          const uint32_t t0 = micros();
+          const esp_err_t e = esp_partition_erase_range(part, stageBase + off, SECTOR_SIZE);
+          eraseUs += micros() - t0;
+          if (e != ESP_OK) return fail(agentlink::OtaResult::Fail, "Flash error", e);
+        }
+        const agentlink::OtaResult r = writeSector(off, padTail(stage + off, clen[s]));
+        if (r != agentlink::OtaResult::Ok) return r;
+      }
+    }
+    stallguard::beat();
+    return agentlink::OtaResult::Ok;
+  }
+
+  // Programs from `cmp` (internal RAM, see begin()); its read-back contents are no longer needed.
+  agentlink::OtaResult writeSector(const uint32_t off, const uint32_t wlen) {
+    memcpy(cmp, stage + off, wlen);
+    const uint32_t t0 = micros();
+    const esp_err_t e = esp_ota_write_with_offset(handle, cmp, wlen, stageBase + off);
+    writeUs += micros() - t0;
+    if (e != ESP_OK) {
+      return e == ESP_ERR_OTA_VALIDATE_FAILED ? fail(agentlink::OtaResult::Bad, "Not an app image", e)
+                                              : fail(agentlink::OtaResult::Fail, "Flash error", e);
+    }
+    return agentlink::OtaResult::Ok;
+  }
+
+  void freeBuffers() {
+    if (stage) heap_caps_free(stage);
+    if (cmp) heap_caps_free(cmp);
+    stage = nullptr;
+    cmp = nullptr;
+    stageCap = stageLen = stageBase = 0;
+    blockMode = false;
+  }
+
   const esp_partition_t* part = nullptr;
   esp_ota_handle_t handle = 0;
   uint32_t total = 0;
@@ -323,19 +528,38 @@ class EspOtaHal final : public agentlink::OtaHal {
   board_tag::Scanner tag;
   agentlink::Needle marker{reinterpret_cast<const uint8_t*>(AGENTLINK_OTA_MARKER), sizeof(AGENTLINK_OTA_MARKER) - 1};
   char err[agentlink::OTA_MSG_MAX + 1] = {};
+
+  // The staged flush buffer and its read-back scratch (EspOtaHal::flush), the only allocations
+  // beyond the fixed members above: one lives for a whole transfer, sized at begin() from the
+  // partition's alignment and PSRAM's availability, freed in freeBuffers() (abort(), finish() on success).
+  uint8_t* stage = nullptr;
+  uint32_t stageCap = 0;   // STAGE_BLOCK (PSRAM, 64 KB aligned slot) or SECTOR_SIZE otherwise
+  uint32_t stageLen = 0;   // valid image bytes buffered so far
+  uint32_t stageBase = 0;  // partition offset of the buffered block's first byte
+  bool blockMode = false;  // stageCap == STAGE_BLOCK and whole-block erase is possible
+  uint8_t* cmp = nullptr;  // one sector of internal RAM: read-back compare, then program source
+  uint32_t sectorsSame = 0;
+  uint32_t sectorsBlank = 0;
+  uint32_t sectorsDirty = 0;
+  uint32_t blockErases = 0;
+  uint32_t eraseUs = 0;
+  uint32_t writeUs = 0;
+  uint32_t readUs = 0;
+  uint32_t beginAtMs = 0;
 };
 
 // Acks go to whichever link is up; with none they are lost, and the daemon's begin on the next link
 // resumes the transfer.
 class LinkSink final : public agentlink::FwAckSink {
  public:
-  void fwAck(const agentlink::FwStatus st, const uint32_t next, const char* msg, const uint32_t re) override {
+  void fwAck(const agentlink::FwStatus st, const uint32_t next, const char* msg, const uint32_t re,
+             const uint8_t win) override {
     agentlink::Link* l = agentlinksvc::link();
     if (st != agentlink::FwStatus::Go) {
       LOG_INF("OTA", "ack st %u next %u%s%s", static_cast<unsigned>(st), static_cast<unsigned>(next), msg ? ": " : "",
               msg ? msg : "");
     }
-    if (l) l->sendFwAck(st, next, msg, re);
+    if (l) l->sendFwAck(st, next, msg, re, win);
   }
 };
 

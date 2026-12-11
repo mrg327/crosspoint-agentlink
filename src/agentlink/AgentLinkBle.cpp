@@ -2,6 +2,7 @@
 #include "AgentLinkBle.h"
 
 #include <AgentLink/BleFrag.h>
+#include <AgentLink/Ota.h>
 #include <Arduino.h>
 #include <Logging.h>
 #include <NimBLEDevice.h>
@@ -27,8 +28,11 @@ constexpr const char* TX_UUID = "a9e1f002-7c3b-4d52-9e18-b06a35c4d2f1";
 // 247 + 4 (L2CAP) = 251: one ATT packet per long link-layer packet (the StopWatch's choice).
 constexpr uint16_t PREFERRED_MTU = 247;
 constexpr uint16_t DATA_LEN_OCTETS = 251;
-// Received whole messages wait here for the main loop (PSRAM): two snapshots' worth, or the four
-// 2 KB chunks a firmware update keeps in flight with room to spare while a flash write blocks.
+// Received whole messages wait here for the main loop. With PSRAM the ring holds a firmware
+// update's whole window (otaWindow) while a flash erase blocks the loop: 32 fw_chunk envelopes of
+// at most CHUNK_MSG_BYTES each. Without PSRAM it stays at two snapshots' worth, the default window.
+constexpr size_t CHUNK_MSG_BYTES = 2304;  // 2 KB data + CBOR, envelope and the ring's length prefix
+constexpr size_t RING_BYTES_BIG = agentlink::OTA_PENDING_MAX * CHUNK_MSG_BYTES;
 constexpr size_t RING_BYTES = 12288;
 // Advertising: every 100-150 ms for 30 s after a start or a disconnect, so a daemon finds the
 // reader at once; then every 1-1.5 s (0.625 ms units).
@@ -127,6 +131,7 @@ uint32_t rasmDrops = 0;
 // Shared: whole messages for the main loop.
 SemaphoreHandle_t ringLock = nullptr;
 uint8_t* ringBuf = nullptr;
+size_t ringBytes = 0;
 agentlink::MsgRing ringObj{nullptr, 0};
 agentlink::MsgRing* ring = nullptr;
 
@@ -375,15 +380,20 @@ bool begin() {
   if (up) return true;
   if (!ringLock) ringLock = xSemaphoreCreateMutex();
   rasmBuf = static_cast<uint8_t*>(bigAlloc(agentlink::MAX_PAYLOAD));
-  ringBuf = static_cast<uint8_t*>(bigAlloc(RING_BYTES));
+  ringBytes = RING_BYTES_BIG;
+  ringBuf = static_cast<uint8_t*>(heap_caps_malloc(ringBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!ringBuf) {
+    ringBytes = RING_BYTES;
+    ringBuf = static_cast<uint8_t*>(bigAlloc(ringBytes));
+  }
   if (!ringLock || !rasmBuf || !ringBuf) {
-    LOG_ERR("ALINK", "OOM: ble buffers (%u bytes)", static_cast<unsigned>(agentlink::MAX_PAYLOAD + RING_BYTES));
+    LOG_ERR("ALINK", "OOM: ble buffers (%u bytes)", static_cast<unsigned>(agentlink::MAX_PAYLOAD + ringBytes));
     freeBuffers();
     return false;
   }
   rasmObj = agentlink::FragAssembler(rasmBuf, agentlink::MAX_PAYLOAD);
   rasm = &rasmObj;
-  ringObj = agentlink::MsgRing(ringBuf, RING_BYTES);
+  ringObj = agentlink::MsgRing(ringBuf, ringBytes);
   ring = &ringObj;
   resetState();
 
@@ -624,6 +634,10 @@ size_t readMessage(uint8_t* buf, const size_t cap) {
 }
 
 bool takeLoss() { return lost.exchange(false); }
+
+size_t otaWindow() {
+  return ringBytes >= RING_BYTES_BIG ? ringBytes / CHUNK_MSG_BYTES : agentlink::OTA_PENDING_DEFAULT;
+}
 
 void setBulk(const bool on) {
   if (on == bulkWanted) return;
