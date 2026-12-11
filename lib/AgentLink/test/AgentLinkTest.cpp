@@ -1652,6 +1652,43 @@ TEST(DoneBanner, HushHoldsForItsFinishOnly) {
   EXPECT_NE(sessionOf(m, 3)->finished, 0u);
 }
 
+TEST(Snapshot, MoreSessionsThanSlotsKeepsTheNewestAndUrgent) {
+  Fixture fx;
+  fx.linkUp();
+  // The daemon sends up to 32 sessions, newest (highest tst) first; the oldest one waits on the user.
+  constexpr uint32_t N = 32;
+  uint8_t buf[2048];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(AL_MT_SNAPSHOT);
+  w.uint(3);
+  w.map(1);
+  w.uint(0);
+  w.array(N);
+  for (uint32_t i = 0; i < N; ++i) {
+    w.map(3);
+    w.uint(0);
+    w.uint(100 + i);
+    w.uint(2);
+    w.uint(i == N - 1 ? AL_SESS_STATE_INPUT : AL_SESS_STATE_IDLE);
+    w.uint(8);
+    w.uint(1000 - i);
+  }
+  ASSERT_TRUE(w.ok());
+  const auto f = frameOf({buf, buf + w.size()});
+  fx.link->feed(f.data(), f.size(), fx.now);
+
+  const Model& m = fx.link->model();
+  ASSERT_EQ(m.sessionCount(), MAX_SESSIONS);
+  EXPECT_NE(sessionOf(m, 100 + N - 1), nullptr);  // the waiting one displaced an idle one
+  for (uint32_t i = 0; i < MAX_SESSIONS - 1; ++i) EXPECT_NE(sessionOf(m, 100 + i), nullptr) << i;
+  for (uint32_t i = MAX_SESSIONS; i < N - 1; ++i) EXPECT_EQ(sessionOf(m, 100 + i), nullptr) << i;
+  // The link still decodes the next frame.
+  fx.finishUpd(100, AL_SESS_STATE_WORK);
+  EXPECT_EQ(sessionOf(m, 100)->state, AL_SESS_STATE_WORK);
+}
+
 TEST(DoneBanner, SessionsFirstSeenFinishedAreNotFinishes) {
   Fixture fx;
   fx.linkUp();
