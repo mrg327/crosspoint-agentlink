@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+#if defined(CROSSPOINT_AGENTLINK)
+#include <AgentUi/Glyphs.h>
+#endif
+
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "components/icons/blocks.h"
@@ -59,6 +63,10 @@ const uint8_t* iconForName(UIIcon icon) {
       return BookmarkIcon;
     case UIIcon::Blocks:
       return BlocksIcon;
+#if defined(CROSSPOINT_AGENTLINK)
+    case UIIcon::Agents:
+      return agentglyph::spark32.bits;  // 32 px, the same 1 bpp layout (bit 0 = ink)
+#endif
     default:
       return nullptr;
   }

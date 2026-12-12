@@ -18,7 +18,18 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
+enum class HomeMenuItem {
+  NONE,
+  FILE_BROWSER,
+  LIBRARY,
+  PLUGINS,
+  OPDS_BROWSER,
+  FILE_TRANSFER,
+  SETTINGS_MENU,
+#if defined(CROSSPOINT_AGENTLINK)
+  AGENTS,
+#endif
+};
 
 /**
  * ActivityManager
@@ -72,6 +83,8 @@ class ActivityManager {
   uint32_t screenVisit = 0;
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
+  // millis() when the render task last finished a frame.
+  std::atomic<unsigned long> renderedAt{0};
 
  public:
   explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -108,16 +121,21 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+  // A screen change is queued (a push, pop or replace not yet carried out).
+  bool hasPendingAction() const { return pendingAction != PendingAction::None; }
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
   // a page or chapter turn from a remote. False when no book in front took the turn.
   bool isForegroundReader() const;
+  // An AgentLink screen is in front (Agents, a session, its message, the keyboard, pairing, update).
+  bool isForegroundAgentScreen() const;
   bool isRemoteReaderContext() const;
   bool remoteClick(RemoteButton button);
   // Home is in front and has painted a frame of its own (not one left from the screen before).
   bool isForegroundHomeShown() const;
   uint32_t visit() const { return screenVisit; }
+  unsigned long lastRenderAt() const { return renderedAt.load(std::memory_order_relaxed); }
   bool remoteTurn(bool forward, bool chapter);
   // A remote button mapped to the reader menu (true) or to a new clipping (false).
   bool remoteShortcut(bool readerMenu);

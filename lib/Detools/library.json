@@ -1,0 +1,9 @@
+{
+  "name": "Detools",
+  "version": "0.53.1",
+  "description": "Vendored detools patch decoder (sequential bsdiff, heatshrink only) + AlPatch wrapper, for delta firmware updates",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  }
+}

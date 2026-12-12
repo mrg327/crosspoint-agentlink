@@ -445,7 +445,17 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // See keyboard_layouts:: for the bit assignment and the defaulting rules.
   uint16_t keyboardLayouts = 0;
   // Bluetooth page turner, saved under the keys lib/BlePageTurner reads and writes (BlePageTurnerJson.h).
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  // Here the switch is Bluetooth's as a whole (the AgentLink link too, agentlinksvc::bluetoothSwitched):
+  // on by default. The page turner still starts only for a chosen remote.
+  bleturner::Config ble = [] {
+    bleturner::Config c;
+    c.enabled = 1;
+    return c;
+  }();
+#else
   bleturner::Config ble;
+#endif
   // Quick Resume: keep current content visible with moon icon instead of showing a static sleep screen.
   uint8_t quickResumeSleepScreen = QUICK_RESUME_NEVER;
 

@@ -18,6 +18,10 @@
 #include "SdCardFontSystem.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentHomeActivity.h"
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UiAppHelpers.h"
@@ -35,6 +39,9 @@
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/StallGuard.h"
+#endif
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -82,6 +89,9 @@ void ActivityManager::renderTaskLoop() {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
+#if defined(CROSSPOINT_AGENTLINK)
+    stallguard::renderBegin();  // from before the lock: a render task stuck waiting for it counts
+#endif
     RenderLock lock;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
@@ -91,7 +101,11 @@ void ActivityManager::renderTaskLoop() {
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
+      renderedAt.store(millis(), std::memory_order_relaxed);
     }
+#if defined(CROSSPOINT_AGENTLINK)
+    stallguard::renderEnd();
+#endif
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&activityManagerSpinlock);
@@ -391,6 +405,14 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+#if defined(CROSSPOINT_AGENTLINK)
+  // Folio's Home, shared by the agents and the book (docs/agentlink/overhaul/HOME.md), unless the
+  // setting asks for the classic one.
+  if (agentlinksvc::homeOn()) {
+    replaceActivity(std::make_unique<AgentHomeActivity>(renderer, mappedInput, cleanInitialRefresh));
+    return;
+  }
+#endif
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
@@ -430,6 +452,10 @@ bool ActivityManager::isReaderActivity() const {
 
 bool ActivityManager::isForegroundReader() const {
   return pendingAction == PendingAction::None && currentActivity && currentActivity->isReaderActivity();
+}
+
+bool ActivityManager::isForegroundAgentScreen() const {
+  return currentActivity && currentActivity->name.rfind("Agent", 0) == 0;
 }
 
 bool ActivityManager::isRemoteReaderContext() const {
@@ -559,4 +585,9 @@ void RenderLock::unlock() {
  * @return true if renderingMutex is busy, otherwise false.
  *
  */
+const char* RenderLock::holderName() {
+  const TaskHandle_t holder = xSemaphoreGetMutexHolder(activityManager.renderingMutex);
+  return holder ? pcTaskGetName(holder) : "none";
+}
+
 bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };

@@ -1909,9 +1909,20 @@ void GfxRenderer::invertScreen() const {
 }
 
 HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::RefreshMode refreshMode) const {
-  if (!promotedRefreshPending_) return refreshMode;
+  const HalDisplay::RefreshMode mode = promotedRefreshPending_ ? promotedRefresh_ : refreshMode;
   promotedRefreshPending_ = false;
-  return promotedRefresh_;
+  noteRefresh(mode);
+  return mode;
+}
+
+void GfxRenderer::noteRefresh(const HalDisplay::RefreshMode mode) const {
+  if (mode == HalDisplay::FAST_REFRESH) {
+    if (fastSinceClean_ < UINT16_MAX) ++fastSinceClean_;
+  } else {
+    fastSinceClean_ = 0;
+  }
+  lastRefreshMs_ = millis();
+  if (lastRefreshMs_ == 0) lastRefreshMs_ = 1;
 }
 
 void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
@@ -2647,9 +2658,10 @@ void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
   absoluteGrayPlanes = false;
-  if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
-    return false;
+  const HalDisplay::RefreshMode refresh = promotedRefreshPending_ ? promotedRefresh_ : fallback;
+  if (!display.displayGrayscaleBase(mode, refresh, fadingFix)) return false;
   promotedRefreshPending_ = false;
+  noteRefresh(refresh);
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
   return true;
 }

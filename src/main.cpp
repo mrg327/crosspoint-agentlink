@@ -55,6 +55,21 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentDay.h"
+#include "agentlink/AgentLinkService.h"
+#include "agentlink/StallGuard.h"
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+#include "agentlink/DrainLog.h"
+#endif
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+#include "activities/agentlink/AgentOtaActivity.h"
+#include "agentlink/AgentLinkOta.h"
+#endif
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+#include "activities/agentlink/AgentPairActivity.h"
+#endif
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -154,13 +169,31 @@ enum class BootResume : uint8_t {
 static bool deepSleepInProgress = false;
 static unsigned long lastInputTime = 0;
 
+// The loop's idle clock, at INFO once per change (CMD:BATT reports the clock itself). A paint's
+// HalPowerManager::Lock raises it for the paint alone and is not logged.
+static void logClock(const bool low) {
+  static bool lastLow = false;
+  if (low == lastLow) return;
+  lastLow = low;
+  LOG_INF("PWR", "cpu %u MHz (%s)", static_cast<unsigned>(getCpuFrequencyMhz()), low ? "idle" : "busy");
+}
+
 // Screens that block auto-sleep can hold one static image for as long as they
 // run. Once input stops, power the panel down as sleep does; the next paint wakes it.
 // The EEGO A4 does this on every screen, as its stock firmware does: its panel
 // fuzzes and shows earlier screens when left powered. Its driver times the
 // power-off itself, 500 ms after the last refresh, whatever the input does.
+// AgentLink builds do it on every screen, 30 s after the last input and the last
+// frame: the Agents screens stay up linked for hours (docs/agentlink/research/power.md #6).
+// Under the render lock, so never mid-paint; the SDK waits out an async refresh first.
 static void idleDisplayWhileAwake() {
-  if (!BoardConfig::isEegoA4() && (!activityManager.preventAutoSleep() || millis() - lastInputTime < 30000)) return;
+  const unsigned long now = millis();
+#if defined(CROSSPOINT_AGENTLINK)
+  const bool idle = now - lastInputTime >= 30000 && now - activityManager.lastRenderAt() >= 30000;
+#else
+  const bool idle = activityManager.preventAutoSleep() && now - lastInputTime >= 30000;
+#endif
+  if (!BoardConfig::isEegoA4() && !idle) return;
   RenderLock lock(RenderLock::Mode::Try);
   if (lock.ownsLock()) display.controllerIdle();
 }
@@ -282,6 +315,10 @@ bleturner::Heap heap() {
 // Runs on the radio's start task. Only TRIES the render lock: the render task can hold it through a
 // chapter build that is waiting for this very radio.
 bool releaseCaches() {
+#if defined(CROSSPOINT_AGENTLINK)
+  // AgentLink's BLE link gives the radio back first; the main loop stops it on its next pass.
+  if (!agentlinksvc::releaseRadio()) return false;
+#endif
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return false;
   fontCacheManager.releaseSdFontCaches();
@@ -591,6 +628,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::beforeSleep();  // no link, and no radio, while the reader sleeps
+#endif
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
@@ -630,6 +670,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   const bool wakeOnHeldButton = false;
 #endif
 
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+  drainlog::beforeSleep();  // the span's last reading and its write, before the panel and bus sleep
+#endif
   halTiltSensor.deepSleep();
   display.deepSleep();
   Storage.prepareForDeepSleep();
@@ -655,6 +698,9 @@ void setupDisplayAndFonts(bool seamless = false) {
   display.begin(seamless);
   renderer.begin();
   activityManager.begin();
+#if defined(CROSSPOINT_AGENTLINK)
+  stallguard::begin();
+#endif
   LOG_DBG("MAIN", "Display initialized");
 
   // Initialize font decompressor for compressed reader fonts
@@ -681,6 +727,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 void setup() {
   BoardConfig::holdPowerRails();
 
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::setupSerial();
+#endif
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
   // Development builds preserve reliable early CDC logs; release builds let
@@ -711,6 +760,9 @@ void setup() {
 
   gpio.begin();
   powerManager.begin();
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+  drainlog::begin();  // before the display, whose paints it times
+#endif
 
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
   // applied on every STA/AP start rather than at each place that brings WiFi up.
@@ -786,6 +838,9 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+#if defined(CROSSPOINT_AGENTLINK)
+  agentlinksvc::migrateBluetooth();
+#endif
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -951,6 +1006,10 @@ void setup() {
              mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
+#if defined(CROSSPOINT_AGENTLINK)
+    // A wake that lands on Home: Blot's first face there is his waking one (FUN.md), on that paint.
+    if (wakeupReason == HalGPIO::WakeupReason::PowerButton) agentday::petWake();
+#endif
     activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
@@ -986,12 +1045,227 @@ static bool parseSerialNumber(const char* start, const char* end, long& value) {
   value = strtol(start, &next, 10);
   return next != start && next == end && errno != ERANGE && value >= 0;
 }
+
+// A fraction (0..1) of the screen as it is shown, from the top left, to the panel's normalized
+// coordinates: the inverse of GfxRenderer::tapToLogical's orientation mapping.
+static void shownToPanel(const float fx, const float fy, float& nx, float& ny) {
+  nx = fx;
+  ny = fy;
+  switch (renderer.getOrientation()) {
+    case GfxRenderer::Portrait:
+      nx = fy;
+      ny = 1.0f - fx;
+      break;
+    case GfxRenderer::PortraitInverted:
+      nx = 1.0f - fy;
+      ny = fx;
+      break;
+    case GfxRenderer::LandscapeClockwise:
+      nx = 1.0f - fx;
+      ny = 1.0f - fy;
+      break;
+    default:
+      break;
+  }
+}
+#endif
+
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+// CMD:BATT (docs/agentlink/research/power.md): one battery reading now. CMD:BATT LOG and CMD:BATT
+// CLEAR read and erase the drain log's stored spans (docs/agentlink/MVP.md, Drain log), in the builds
+// that keep one.
+namespace battlog {
+void print() {
+  static const BatteryMonitor battery;
+  const BatteryMonitor::Status s = battery.readStatus();
+  bool radio = false;
+  bool linked = false;
+#if defined(CROSSPOINT_AGENTLINK)
+  radio = agentlinksvc::radioUp();
+  const agentlink::Link* l = agentlinksvc::link();
+  linked = l && l->state() == agentlink::LinkState::Linked;
+#endif
+  logSerial.printf("BATT_OK up %lu pct %d mv %u chg %d ble %d linked %d lowclk %d\n",
+                   static_cast<unsigned long>(millis() / 1000),
+                   s.percentageKnown ? static_cast<int>(std::min<uint16_t>(s.percentage, 100)) : -1,
+                   s.millivoltsKnown ? static_cast<unsigned>(s.millivolts) : 0u, s.chargingKnown && s.charging ? 1 : 0,
+                   radio ? 1 : 0, linked ? 1 : 0,
+                   getCpuFrequencyMhz() <= static_cast<uint32_t>(HalPowerManager::LOW_POWER_FREQ) ? 1 : 0);
+}
+
+void command(const String& arg) {
+  if (arg.isEmpty()) {
+    // The gauge shares its bus with the themes' reads on the render task.
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) {
+      print();
+    } else {
+      logSerial.print("BATT_ERR busy\n");  // a paint holds the gauge's bus: ask again
+    }
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+  } else if (arg == "LOG") {
+    drainlog::printLog();
+  } else if (arg == "CLEAR") {
+    logSerial.print(drainlog::clear() ? "BATT_OK cleared\n" : "BATT_ERR\n");
+#endif
+  } else {
+    logSerial.print("BATT_ERR\n");
+  }
+}
+}  // namespace battlog
+#endif
+
+// One text line from the USB serial console: the CMD: screenshot and test hooks.
+static void handleSerialLine(String& line, bool& remoteActed) {
+  (void)remoteActed;  // only the test hooks inject input
+  if (line.startsWith("CMD:")) {
+    String cmd = line.substring(4);
+    cmd.trim();
+    if (cmd == "SCREENSHOT") {
+      const uint32_t bufferSize = display.getBufferSize();
+      // After idle, the SOF watchdog can flap at the low-power clock and leave HWCDC reading
+      // "disconnected": write() then queues through its drop-oldest policy and keeps only the last
+      // 256 bytes of the frame (the first screenshot after idle failed). Full speed, and up to
+      // 200 ms for the host to take an IN packet: each `logSerial` check re-arms that interrupt.
+      powerManager.setPowerSaving(false);
+      for (const unsigned long start = millis(); !logSerial && millis() - start < 200;) delay(1);
+      logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
+      uint8_t* buf = display.getFrameBuffer();
+      logSerial.write(buf, bufferSize);
+      logSerial.printf("SCREENSHOT_END\n");
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+    } else if (cmd.startsWith("KEY ")) {
+      // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
+      String key = cmd.substring(4);
+      key.trim();
+      key.toUpperCase();
+      const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                                  : key == "BACK"  ? RemoteButton::Back
+                                  : key == "HOME"  ? RemoteButton::Home
+                                  : key == "NEXT"  ? RemoteButton::Next
+                                  : key == "PREV"  ? RemoteButton::Previous
+                                                   : RemoteButton::None;
+      const bool accepted = mappedInputManager.injectRemoteClick(button);
+      remoteActed |= accepted;
+      logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
+    } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
+      // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+      long percent;
+      if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
+          percent <= 100) {
+        if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+        Frontlight.setOn(percent > 0);
+        logSerial.print("LIGHT_OK\n");
+      } else {
+        logSerial.print("LIGHT_ERR\n");
+      }
+    } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
+      // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+      // top left, held ms milliseconds (default: lifted on the next loop pass).
+      float fx = -1.0f;
+      float fy = -1.0f;
+      long holdMs = 0;
+      int afterX = 0, afterY = 0;
+      const char* args = cmd.c_str() + 3;
+      const char* end = cmd.c_str() + cmd.length();
+      if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
+          isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
+          (args + afterY == end ||
+           (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
+        float nx = 0.0f;
+        float ny = 0.0f;
+        shownToPanel(fx, fy, nx, ny);
+        logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
+      } else {
+        logSerial.print("TAP_ERR\n");
+      }
+    } else if (cmd.startsWith("SWIPE ")) {
+      // CMD:SWIPE ms fx1 fy1 fx2 fy2 [… up to 16 points]: a finger down at the first point (fractions
+      // of the screen as shown, as for TAP), moved through the others over ms milliseconds (an equal
+      // share per segment, read every loop pass) and lifted at the last.
+      float nx[16];
+      float ny[16];
+      uint8_t count = 0;
+      const char* p = cmd.c_str() + 5;
+      char* next = nullptr;
+      const long holdMs = strtol(p, &next, 10);
+      bool ok = next != p && holdMs > 0 && holdMs <= 10000;
+      p = next;
+      while (ok) {
+        while (isspace(static_cast<unsigned char>(*p))) ++p;
+        if (*p == '\0') break;
+        const float fx = strtof(p, &next);
+        if (next == p) {
+          ok = false;
+          break;
+        }
+        p = next;
+        const float fy = strtof(p, &next);
+        if (next == p || count >= 16 || fx < 0 || fx > 1 || fy < 0 || fy > 1) {
+          ok = false;
+          break;
+        }
+        p = next;
+        shownToPanel(fx, fy, nx[count], ny[count]);
+        ++count;
+      }
+      ok = ok && count >= 2 && gpio.injectSwipe(nx, ny, count, static_cast<unsigned long>(holdMs));
+      logSerial.print(ok ? "SWIPE_OK\n" : "SWIPE_ERR\n");
+    } else if (cmd == "BATT" || cmd.startsWith("BATT ")) {
+      String arg = cmd.substring(4);
+      arg.trim();
+      arg.toUpperCase();
+      battlog::command(arg);
+#if defined(CROSSPOINT_AGENTLINK)
+    } else if (cmd == "ALINK" || cmd.startsWith("ALINK ")) {
+      // CMD:ALINK USB|BLE|AUTO: force the AgentLink transport (or back to auto) with the cable in;
+      // CMD:ALINK STATUS: one status line; CMD:ALINK UNPAIR: forget the last paired PC's bond;
+      // CMD:ALINK PAIR: for 2 min a PC with a bond here may pair again; CMD:ALINK DUMP: the model.
+      String arg = cmd.substring(5);
+      arg.trim();
+      arg.toUpperCase();
+      bool ok = true;
+      if (arg == "USB") {
+        agentlinksvc::setMode(agentlink::TransportMode::Usb);
+      } else if (arg == "BLE") {
+        agentlinksvc::setMode(agentlink::TransportMode::Ble);
+      } else if (arg == "AUTO") {
+        agentlinksvc::setMode(agentlink::TransportMode::Auto);
+      } else if (arg == "UNPAIR") {
+        ok = agentlinksvc::forgetPeer();
+      } else if (arg == "PAIR") {
+        ok = agentlinksvc::openPairWindow("CMD:ALINK PAIR");
+      } else if (arg != "STATUS") {
+        ok = agentlinksvc::command(arg.c_str());  // DUMP, and what the service adds
+      }
+      char status[192];
+      agentlinksvc::describe(status, sizeof(status));
+      logSerial.printf("%s %s\n", ok ? "ALINK_OK" : "ALINK_ERR", status);
+#endif
+#endif
+    }
+  }
+}
+
+#if defined(CROSSPOINT_AGENTLINK)
+// AgentLink owns serial input while USB is up and hands text lines back here.
+static void onAgentLinkLine(const char* text, const size_t len, void* ctx) {
+  String line;
+  line.concat(text, len);
+  handleSerialLine(line, *static_cast<bool*>(ctx));
+}
 #endif
 
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
+#if defined(CROSSPOINT_AGENTLINK)
+  {
+    const agentlink::Link* link = agentlinksvc::link();
+    stallguard::loopBeat(link && link->state() == agentlink::LinkState::Linked);
+  }
+#endif
 
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
   mappedInputManager.update();
@@ -1010,10 +1284,32 @@ void loop() {
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   bool remoteActed = bleturner::tick(scene);
+#if defined(CROSSPOINT_AGENTLINK)
+  const bool usbPower = gpio.isUsbConnected();  // read once a pass: the link and the drain log
+#endif
+
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+  {
+    // Before the USB drive's early return: the drain log keeps its spans then too.
+    drainlog::Inputs drain;
+    drain.usbPower = usbPower;
+    drain.agent = activityManager.isForegroundAgentScreen();
+    drain.reader = activityManager.isReaderActivity();
+    drain.lightOn = Frontlight.isOn();
+    drain.lightPct = Frontlight.brightness();
+    float tx = 0;
+    float ty = 0;
+    drain.touched = gpio.wasTouchDown(tx, ty);
+    drainlog::tick(drain);
+  }
+#endif
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
     // sleep, shortcuts, or normal navigation while its filesystem is detached.
+#if defined(CROSSPOINT_AGENTLINK)
+    agentlinksvc::stop();  // USB Drive owns the USB PHY until its reboot
+#endif
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
       lastInputTime = millis();
@@ -1059,91 +1355,40 @@ void loop() {
 
   // Handle incoming serial commands,
   // nb: we use logSerial from logging to avoid deprecation warnings
-  if (logSerial.available() > 0) {
-    String line = logSerial.readStringUntil('\n');
-    if (line.startsWith("CMD:")) {
-      String cmd = line.substring(4);
-      cmd.trim();
-      if (cmd == "SCREENSHOT") {
-        const uint32_t bufferSize = display.getBufferSize();
-        logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
-        uint8_t* buf = display.getFrameBuffer();
-        logSerial.write(buf, bufferSize);
-        logSerial.printf("SCREENSHOT_END\n");
-#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-      } else if (cmd.startsWith("KEY ")) {
-        // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
-        String key = cmd.substring(4);
-        key.trim();
-        key.toUpperCase();
-        const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
-                                    : key == "BACK"  ? RemoteButton::Back
-                                    : key == "HOME"  ? RemoteButton::Home
-                                    : key == "NEXT"  ? RemoteButton::Next
-                                    : key == "PREV"  ? RemoteButton::Previous
-                                                     : RemoteButton::None;
-        const bool accepted = mappedInputManager.injectRemoteClick(button);
-        remoteActed |= accepted;
-        logSerial.print(accepted ? "KEY_OK\n" : "KEY_ERR\n");
-      } else if (cmd == "LIGHT" || cmd.startsWith("LIGHT ")) {
-        // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
-        long percent;
-        if (Frontlight.present() && parseSerialNumber(cmd.c_str() + 5, cmd.c_str() + cmd.length(), percent) &&
-            percent <= 100) {
-          if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
-          Frontlight.setOn(percent > 0);
-          logSerial.print("LIGHT_OK\n");
-        } else {
-          logSerial.print("LIGHT_ERR\n");
-        }
-      } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
-        // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
-        // top left, held ms milliseconds (default: lifted on the next loop pass).
-        float fx = -1.0f;
-        float fy = -1.0f;
-        long holdMs = 0;
-        int afterX = 0, afterY = 0;
-        const char* args = cmd.c_str() + 3;
-        const char* end = cmd.c_str() + cmd.length();
-        if (sscanf(args, "%f%n %f%n", &fx, &afterX, &fy, &afterY) == 2 &&
-            isspace(static_cast<unsigned char>(args[afterX])) && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 &&
-            (args + afterY == end ||
-             (isspace(static_cast<unsigned char>(args[afterY])) && parseSerialNumber(args + afterY, end, holdMs)))) {
-          // Inverse of GfxRenderer::tapToLogical's orientation mapping.
-          float nx = fx;
-          float ny = fy;
-          switch (renderer.getOrientation()) {
-            case GfxRenderer::Portrait:
-              nx = fy;
-              ny = 1.0f - fx;
-              break;
-            case GfxRenderer::PortraitInverted:
-              nx = 1.0f - fy;
-              ny = fx;
-              break;
-            case GfxRenderer::LandscapeClockwise:
-              nx = 1.0f - fx;
-              ny = 1.0f - fy;
-              break;
-            default:
-              break;
-          }
-          logSerial.print(gpio.injectTap(nx, ny, holdMs) ? "TAP_OK\n" : "TAP_ERR\n");
-        } else {
-          logSerial.print("TAP_ERR\n");
-        }
+#if defined(CROSSPOINT_AGENTLINK)
+  const bool agentlinkOwnsSerial = agentlinksvc::tick(usbPower, &onAgentLinkLine, &remoteActed);
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  AgentPairActivity::showIfPairing(renderer, mappedInputManager);
 #endif
-      }
-    }
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  AgentOtaActivity::showIfUpdating(renderer, mappedInputManager);
+#endif
+#else
+  constexpr bool agentlinkOwnsSerial = false;
+#endif
+  if (!agentlinkOwnsSerial && logSerial.available() > 0) {
+    String line = logSerial.readStringUntil('\n');
+    handleSerialLine(line, remoteActed);
   }
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
-  if (userInput) lastInputTime = millis();
+  if (userInput) {
+    lastInputTime = millis();
+#if defined(CROSSPOINT_AGENTLINK)
+    agentlinksvc::noteInput(lastInputTime);  // input ends the link's standby
+#endif
+  }
   idleDisplayWhileAwake();
-  if (userInput || activityManager.preventAutoSleep()) {
+#if defined(CROSSPOINT_AGENTLINK_OTA)
+  // An update in progress, or an updated image not yet welcomed (a reset would roll it back).
+  const bool otaAwake = agentlinkota::holdsAwake();
+#else
+  constexpr bool otaAwake = false;
+#endif
+  if (userInput || activityManager.preventAutoSleep() || otaAwake) {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
@@ -1291,20 +1536,41 @@ void loop() {
   // Otherwise, use longer delay to save power
   if (skipLoopDelay) {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
-    yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
+    logClock(false);
+    yield();  // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+#if defined(CROSSPOINT_AGENTLINK)
+    // AgentLink's BLE radio does not hold the CPU: idle on the link, the loop drops to 80 MHz and
+    // 50 ms, as the reader does without it. A tap outlasts one 50 ms slice, so a poll still sees
+    // it, and its input brings back 240 MHz and 10 ms for IDLE_POWER_SAVING_MS.
+    const bool cpuHeld = pageturner::holdsCpu.load() || agentlinksvc::holdsCpu();
+#else
+    const bool cpuHeld = pageturner::holdsCpu.load();
+#endif
+    powerManager.holdAwake(Frontlight.isOn());  // LEDC PWM stops in light sleep
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
+      logClock(true);
       // Sleep in short slices and wake the poll as soon as a button contact closes.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
+      // With esp_pm the slices are light sleeps: 25 ms clears FreeRTOS's 8-tick
+      // minimum idle time, where 10 ms mostly would not.
+#if CONFIG_PM_ENABLE
+      constexpr unsigned long IDLE_SLICE_MS = 25;
+#else
+      constexpr unsigned long IDLE_SLICE_MS = 10;
+#endif
       const unsigned long idleStart = millis();
       while (millis() - idleStart < 50) {
-        delay(10);
+        delay(IDLE_SLICE_MS);
         if (gpio.rawInputActive()) break;
       }
     } else {
+      // A hold that starts while idle (a USB host plugged in) has no input to raise the clock.
+      if (cpuHeld) powerManager.setPowerSaving(false);
+      logClock(false);
       // Short delay to prevent tight loop while still being responsive
       delay(10);
     }

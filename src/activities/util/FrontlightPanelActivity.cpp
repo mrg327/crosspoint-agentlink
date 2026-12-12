@@ -19,6 +19,9 @@
 #include "components/icons/listIcons.h"
 #include "components/icons/readerToolbarIcons.h"
 #include "util/SlideSwitch.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "agentlink/AgentLinkService.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -182,12 +185,16 @@ void FrontlightPanelActivity::runTile(const int idx) {
       SETTINGS.saveToFile();
       requestUpdate();
       break;
-    case 4:  // Bluetooth page turner
+    case 4:  // Bluetooth page turner (AgentLink BLE builds: all of Bluetooth, the link too)
       if (!bleturner::status().compiledIn) break;
       SETTINGS.ble.enabled = SETTINGS.ble.enabled ? 0 : 1;
       // The panel suspends the radio; tick() reconnects in an eligible screen.
       if (!SETTINGS.ble.enabled) bleturner::switchOff();
       SETTINGS.saveToFile();
+#if defined(CROSSPOINT_AGENTLINK)
+      // agentlinksvc::tick() reads the switch; turning it on also opens the 2 min pair window.
+      agentlinksvc::bluetoothSwitched(SETTINGS.ble.enabled != 0);
+#endif
       requestUpdate();
       break;
     default:

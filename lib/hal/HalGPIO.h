@@ -55,6 +55,14 @@ class HalGPIO {
   unsigned long tapDownMs = 0;
   unsigned long tapHoldMs = 0;
   bool tapPressEdge = false;
+  // CMD:SWIPE: the finger moves through these points (normalized panel coordinates), an equal
+  // share of the hold per segment. swipeN 0 = a tap.
+  static constexpr uint8_t SWIPE_MAX_PTS = 16;
+  float swipeNx[SWIPE_MAX_PTS] = {};
+  float swipeNy[SWIPE_MAX_PTS] = {};
+  uint8_t swipeN = 0;
+  // Where the injected finger is now (a tap: its point; a swipe: along its path).
+  void injectedAt(float& nx, float& ny) const;
 #endif
 
  public:
@@ -143,6 +151,25 @@ class HalGPIO {
     if (tapPhase != 0) return false;
     tapNx = nx;
     tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+    swipeN = 0;
+    return true;
+  }
+  // Serial test hook (CMD:SWIPE): touch down at the first point, move through the others over
+  // holdMs and lift at the last. 2..SWIPE_MAX_PTS points. Reported as a drag (held positions and a
+  // release), and as a swipe (wasSwipe, start to end) when holdMs is a flick's (the SDK's 700 ms).
+  bool injectSwipe(const float* nx, const float* ny, uint8_t count, unsigned long holdMs) {
+    if (tapPhase != 0 || count < 2 || count > SWIPE_MAX_PTS) return false;
+    for (uint8_t i = 0; i < count; ++i) {
+      swipeNx[i] = nx[i];
+      swipeNy[i] = ny[i];
+    }
+    swipeN = count;
+    tapNx = nx[0];
+    tapNy = ny[0];
     tapPhase = 1;
     tapPressEdge = true;
     tapDownMs = millis();

@@ -1,0 +1,1 @@
+{"sessionId":"ask-e2e","timestamp":1765411204000,"cwd":"/work/crosspoint","toolName":"ask_user","toolArgs":{"message":"Which color?","requestedSchema":{"properties":{"color":{"type":"string","title":"Color","enum":["Red","Green","Blue"]}}}}}

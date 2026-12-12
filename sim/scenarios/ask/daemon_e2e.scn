@@ -1,0 +1,26 @@
+# Real agentlinkd: a Copilot ask_user preToolUse hook blocks until the reader answers.
+# The user picks Green on the form; the hook must exit 0 with that answer in its stdout.
+link daemon
+boot
+daemon start
+wait-until link up timeout 15000
+hook s1 sessionStart @e2e_sessionStart.json
+wait-hook s1
+hook p1 userPromptSubmitted @e2e_prompt.json
+wait-hook p1
+hook q1 preToolUse @e2e_ask.json
+wait-until model attentions.count == 1 timeout 10000
+expect model attentions.0.kind == 1
+run 1500
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot form
+tap 240 521
+run 1500
+shot picked
+hold 370 760 1600
+wait-hook q1
+expect hook q1 exit 0 stdout contains "Green"

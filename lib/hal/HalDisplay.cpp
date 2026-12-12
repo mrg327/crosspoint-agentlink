@@ -1,8 +1,28 @@
 #include <HalDisplay.h>
 #include <HalGPIO.h>
 
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+#include <HalPowerHooks.h>
+#endif
+
 // Global HalDisplay instance
 HalDisplay display;
+
+namespace {
+#if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
+// The drain log times the panel from PON to POF and counts refreshes. A refresh powers the panel
+// first; after any call the driver says whether it is still powered.
+void panelRefreshing() {
+  if (halPowerHooks.panel) halPowerHooks.panel(true, false);
+}
+void panelAfter(const EInkDisplay& eink, const bool refreshed) {
+  if (halPowerHooks.panel) halPowerHooks.panel(eink.panelPowered(), refreshed);
+}
+#else
+void panelRefreshing() {}
+void panelAfter(const EInkDisplay&, bool) {}
+#endif
+}  // namespace
 
 #define SD_SPI_MISO 7
 
@@ -59,7 +79,9 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
     einkDisplay.requestResync(1);
   }
 
+  panelRefreshing();
   einkDisplay.displayBuffer(convertRefreshMode(mode), turnOffScreen);
+  panelAfter(einkDisplay, true);
 }
 
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
@@ -67,10 +89,15 @@ void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
     einkDisplay.requestResync(1);
   }
 
+  panelRefreshing();
   einkDisplay.displayBufferAsyncNoShadow(convertRefreshMode(mode));
+  panelAfter(einkDisplay, true);
 }
 
-void HalDisplay::waitRefreshComplete() { einkDisplay.waitRefreshComplete(); }
+void HalDisplay::waitRefreshComplete() {
+  einkDisplay.waitRefreshComplete();
+  panelAfter(einkDisplay, false);
+}
 
 bool HalDisplay::supportsAsyncRefresh() const { return einkDisplay.supportsAsyncRefresh(); }
 
@@ -82,9 +109,15 @@ void HalDisplay::setInverted(bool inverted) { einkDisplay.setInverted(inverted);
 
 bool HalDisplay::isInverted() const { return einkDisplay.isInverted(); }
 
-void HalDisplay::deepSleep() { einkDisplay.deepSleep(); }
+void HalDisplay::deepSleep() {
+  einkDisplay.deepSleep();
+  panelAfter(einkDisplay, false);
+}
 
-void HalDisplay::controllerIdle() { einkDisplay.controllerIdle(); }
+void HalDisplay::controllerIdle() {
+  einkDisplay.controllerIdle();
+  panelAfter(einkDisplay, false);
+}
 
 uint8_t* HalDisplay::getFrameBuffer() const { return einkDisplay.getFrameBuffer(); }
 
@@ -94,7 +127,11 @@ void HalDisplay::returnFrameBufferStorage() { einkDisplay.returnBuildStorage(); 
 
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
   if (gpio.deviceIsX3() && fallback == HALF_REFRESH) einkDisplay.requestResync();
-  return einkDisplay.displayGrayscaleBase(mode, static_cast<EInkDisplay::RefreshMode>(fallback), turnOffScreen);
+  panelRefreshing();
+  const bool shown =
+      einkDisplay.displayGrayscaleBase(mode, static_cast<EInkDisplay::RefreshMode>(fallback), turnOffScreen);
+  panelAfter(einkDisplay, shown);
+  return shown;
 }
 
 void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) {
@@ -109,7 +146,9 @@ void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) 
     einkDisplay.requestResync(1);
   }
 
+  panelRefreshing();
   einkDisplay.displayGrayscaleBase(convertRefreshMode(fallback), turnOffScreen);
+  panelAfter(einkDisplay, true);
 }
 
 void HalDisplay::preconditionGrayscale() { einkDisplay.preconditionGrayscale(); }
@@ -122,9 +161,23 @@ void HalDisplay::copyGrayscaleLsbBuffers(const uint8_t* lsbBuffer) { einkDisplay
 
 void HalDisplay::copyGrayscaleMsbBuffers(const uint8_t* msbBuffer) { einkDisplay.copyGrayscaleMsbBuffers(msbBuffer); }
 
-void HalDisplay::cleanupGrayscaleBuffers(const uint8_t* bwBuffer) { einkDisplay.cleanupGrayscaleBuffers(bwBuffer); }
+void HalDisplay::cleanupGrayscaleBuffers(const uint8_t* bwBuffer) {
+  einkDisplay.cleanupGrayscaleBuffers(bwBuffer);
+  panelAfter(einkDisplay, false);
+}
 
-void HalDisplay::displayGrayBuffer(bool turnOffScreen) { einkDisplay.displayGrayBuffer(turnOffScreen); }
+void HalDisplay::displayGrayBuffer(bool turnOffScreen) {
+  panelRefreshing();
+  einkDisplay.displayGrayBuffer(turnOffScreen);
+  panelAfter(einkDisplay, true);
+}
+
+bool HalDisplay::displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool restore) {
+  panelRefreshing();
+  const bool shown = einkDisplay.displayRetainedGrayscaleOverlay(x, y, w, h, restore);
+  panelAfter(einkDisplay, shown);
+  return shown;
+}
 
 void HalDisplay::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* rows, uint16_t yStart, uint16_t numRows) {
   einkDisplay.writeGrayscalePlaneStrip(lsbPlane ? EInkDisplay::GRAY_PLANE_LSB : EInkDisplay::GRAY_PLANE_MSB, rows,

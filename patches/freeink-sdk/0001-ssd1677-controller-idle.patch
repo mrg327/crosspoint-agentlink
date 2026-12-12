@@ -1,0 +1,85 @@
+From 406715d78826854fe8e4bd48100303207567880c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 07:44:26 +0000
+Subject: [PATCH] feat: power the SSD1677 down on controllerIdle
+
+---
+ .../src/driver/Ssd1677Driver.cpp              |  5 +++++
+ .../FreeInkDisplay/src/driver/Ssd1677Driver.h |  4 ++++
+ .../FreeInkDisplay/test/host/test_pro.cpp     | 22 +++++++++++++++++++
+ 3 files changed, 31 insertions(+)
+
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+index ca64502..7824bb2 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+@@ -776,6 +776,11 @@ void Ssd1677Driver::powerOffBetweenFrames(EpdBus& bus) {
+   powerOffController(bus, 1);
+ }
+ 
++void Ssd1677Driver::controllerIdle(EpdBus& bus) {
++  if (_cfg.fullSeqOverride == 0) return;
++  powerOffController(bus, _cfg.piccoWaveforms ? 1 : 200);
++}
++
+ void Ssd1677Driver::powerOffController(EpdBus& bus, uint16_t settleMs) {
+   if (!_isScreenOn) return;
+   bus.cmd(CMD_BORDER_WAVEFORM);
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
+index 7b08801..90311af 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.h
+@@ -101,6 +101,10 @@ class Ssd1677Driver : public PanelDriver {
+   void begin(EpdBus& bus) override;
+   void deepSleep(EpdBus& bus) override;
+   void powerOffBetweenFrames(EpdBus& bus) override;
++  // The partial sequence (0xFC) leaves clock and analog on after a paint; this drops them. Only on
++  // configs with a full sequence override, whose sequences power the panel up again themselves:
++  // elsewhere a panel found off reads as a cold start and the next FAST becomes a HALF.
++  void controllerIdle(EpdBus& bus) override;
+ 
+   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+   // Deferred refresh: displayStart() runs the full update (RAM writes,
+diff --git a/libs/display/FreeInkDisplay/test/host/test_pro.cpp b/libs/display/FreeInkDisplay/test/host/test_pro.cpp
+index 383a597..b7c0f50 100644
+--- a/libs/display/FreeInkDisplay/test/host/test_pro.cpp
++++ b/libs/display/FreeInkDisplay/test/host/test_pro.cpp
+@@ -120,6 +120,24 @@ static void testSsd() {
+     d.display(bus, b.data(), nullptr, RefreshMode::Fast, true);
+     assert(activated(0xfc) && !activated(0xd7));
+   }
++  // Idle after a partial paint drops the rails it left on; the next partial powers itself up
++  // with no cold-start promotion.
++  {
++    EpdBus bus;
++    Ssd1677Driver d;
++    d.begin(bus);
++    d.display(bus, b.data(), nullptr, RefreshMode::Fast, false);
++    d.display(bus, b.data(), nullptr, RefreshMode::Fast, false);
++    assert(d._isScreenOn);
++    bus.clear();
++    d.controllerIdle(bus);
++    assert(lastRegister(bus, 0x22) == 3 && !d._isScreenOn);
++    bus.clear();
++    d.controllerIdle(bus);
++    assert(bus.writes.empty());
++    d.display(bus, b.data(), nullptr, RefreshMode::Fast, false);
++    assert(lastRegister(bus, 0x22) == 0xfc && d._isScreenOn);
++  }
+   EpdBus bus;
+   Ssd1677Driver d;
+   d.begin(bus);
+@@ -793,6 +811,10 @@ static void testOnePage() {
+   assert(lastRegister(bus, 0x22) == 0xFC);
+   assert(lastPlane(bus, 0x26) == next);
+   assert(driver._isScreenOn);
++  // No full override: a panel found off would make the next FAST a cold HALF, so idle keeps it on.
++  bus.clear();
++  driver.controllerIdle(bus);
++  assert(bus.writes.empty() && driver._isScreenOn);
+   for (auto mode : {RefreshMode::Half, RefreshMode::Full}) {
+     bus.clear();
+     driver.display(bus, bw.data(), nullptr, mode, false);
+-- 
+2.43.0
+

@@ -1,0 +1,78 @@
+# Full-screen review (proto 0.32): hold the keyboard's text box to open it, check the text it
+# fetches (cmd kb_text / kb_text reply), tap a word there (kb_sel, back to the keyboard), then
+# open it again and hold Send (cmd kb_send, keyboard closes with kb_end).
+# Reached as a user does: Home -> lead session -> Deck -> session (Focus) -> "Type" -> hold text.
+link script
+boot
+run 500
+expect tx hello
+# welcome_keys, with proto minor 32 (a6 00 82 00 18 20 01: proto [0, 32], keys on)
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0:3,1:2,3:{0:[{0:1,1:0,2:5,4:"m5-agent-link",5:main,6:"",7:1793994000,8:1793995100,9:"Parser fixed, tests pass",10:false,11:0}]}}
+run 3000
+expect model sessions.count == 1
+expect model sessions.0.state == 5
+tap 240 120
+run 3000
+expect screen Agents
+tap 240 200
+run 3000
+expect screen AgentDetail
+shot focus
+tap 100 760
+run 1000
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+shot kb_empty
+
+tap 285 610
+run 100
+tap 354 540
+run 100
+swipe 79 540 423 610 300
+run 100
+recv cbor {0:22,1:30,3:{0:$kid,1:3,2:[world,would,wild],3:0,5:"hi world",6:8}}
+run 800
+expect tx kb_stroke {0: $kid, 1: 3}
+
+# Hold the text box (>= 600 ms): the review opens and asks for the text from offset 0.
+hold 240 150 800
+run 200
+expect screen AgentReview
+expect tx cmd {0: 34, 3: 0} id $text1
+shot review_loading
+recv cbor {0:33,1:31,3:{0:$kid,1:0,2:"hi world",3:8}}
+recv cbor {0:9,1:32,2:$text1,3:{0:true}}
+run 800
+shot review
+
+# A tap on "world" selects it: kb_sel offset 3, and the review closes back to the keyboard.
+tap 100 100
+run 300
+expect tx cmd {0: 33, 3: 3} id $sel
+expect screen AgentKeys
+recv cbor {0:22,1:33,3:{0:$kid,1:3,2:[world,would,wild],3:0,5:"hi world",6:8,7:[3,5]}}
+recv cbor {0:9,1:34,2:$sel,3:{0:true}}
+run 800
+shot kb_selected
+
+# Open the review again and Send. A tap is too short: hint, nothing sent. A 1.2 s hold sends.
+hold 240 150 800
+run 200
+expect tx cmd {0: 34} id $text2
+recv cbor {0:33,1:35,3:{0:$kid,1:0,2:"hi world",3:8,4:[3,5]}}
+recv cbor {0:9,1:36,2:$text2,3:{0:true}}
+run 800
+tap 240 760
+run 300
+expect no-tx cmd {0: 15}
+shot review_hint
+hold 240 760 1200
+run 200
+expect tx cmd {0: 15, 4: 1200} id $send
+recv cbor {0:9,1:37,2:$send,3:{0:true}}
+run 1000
+expect tx cmd {0: 16, 3: 0}
+expect screen AgentDetail
+shot after_send

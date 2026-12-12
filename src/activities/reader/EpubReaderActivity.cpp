@@ -43,6 +43,13 @@
 #include "EpubReaderPercentSelectionActivity.h"
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "activities/agentlink/AgentBanner.h"
+#include "activities/agentlink/AgentDetailActivity.h"
+#include "activities/agentlink/AgentMessageActivity.h"
+#include "activities/agentlink/AgentsActivity.h"
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
@@ -347,6 +354,11 @@ bool EpubReaderActivity::loadBook() {
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
   }
+#if defined(CROSSPOINT_AGENTLINK)
+  // The first page draws the banner and pips current now. Otherwise the loop's first poll, which
+  // waits out that render on its lock, finds them new and paints the page a second time.
+  agentbanner::open();
+#endif
   return true;
 }
 
@@ -613,7 +625,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
 
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
+  marginTop += SETTINGS.screenMargin + agentBand();
   marginLeft += SETTINGS.screenMargin;
 
   std::string chapterTitle;
@@ -733,7 +745,7 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginTop += SETTINGS.screenMargin + agentBand();
   orientedMarginLeft += SETTINGS.screenMargin;
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
@@ -887,6 +899,10 @@ void EpubReaderActivity::loop() {
     requestUpdate();
     return;
   }
+
+#if defined(CROSSPOINT_AGENTLINK)
+  if (handleAgentInput()) return;
+#endif
 
   int selectionX = 0;
   int selectionY = 0;
@@ -1163,18 +1179,24 @@ void EpubReaderActivity::loop() {
   requestUpdate();
 }
 
-int EpubReaderActivity::spineIndexForPercent(int percent, float* spineProgress) const {
+int EpubReaderActivity::spineIndexForPercent(const int percent, float* spineProgress) const {
+  return spineIndexForPermille(clampPercent(percent) * 10, spineProgress);
+}
+
+// The spine item at `permille` of the book by size, and (spineProgress) how far into it: the same
+// measure the status bar's percent and the toolbar's scrub handle show.
+int EpubReaderActivity::spineIndexForPermille(int permille, float* spineProgress) const {
   if (!epub) return -1;
   const size_t bookSize = epub->getBookSize();
   if (bookSize == 0) return -1;
   const int spineCount = epub->getSpineItemsCount();
   if (spineCount == 0) return -1;
 
-  percent = clampPercent(percent);
+  permille = std::clamp(permille, 0, 1000);
 
   size_t targetSize =
-      (bookSize / 100) * static_cast<size_t>(percent) + (bookSize % 100) * static_cast<size_t>(percent) / 100;
-  if (percent >= 100) targetSize = bookSize - 1;
+      (bookSize / 1000) * static_cast<size_t>(permille) + (bookSize % 1000) * static_cast<size_t>(permille) / 1000;
+  if (permille >= 1000) targetSize = bookSize - 1;
 
   int targetSpineIndex = spineCount - 1;
   size_t prevCumulative = 0;
@@ -1195,9 +1217,11 @@ int EpubReaderActivity::spineIndexForPercent(int percent, float* spineProgress) 
   return targetSpineIndex;
 }
 
-void EpubReaderActivity::jumpToPercent(const int percent) {
+void EpubReaderActivity::jumpToPercent(const int percent) { jumpToPermille(clampPercent(percent) * 10); }
+
+void EpubReaderActivity::jumpToPermille(const int permille) {
   float spineProgress = 0.0f;
-  const int targetSpineIndex = spineIndexForPercent(percent, &spineProgress);
+  const int targetSpineIndex = spineIndexForPermille(permille, &spineProgress);
   if (targetSpineIndex < 0) return;
   pendingSpineProgress = spineProgress;
 
@@ -1414,6 +1438,19 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       onGoHome();
       return;
     }
+#if defined(CROSSPOINT_AGENTLINK)
+    case EpubReaderMenuActivity::MenuAction::AGENTS: {
+      // Pushed over the book: Back pops straight to the same page.
+      auto agents = makeUniqueNoThrow<AgentsActivity>(renderer, mappedInput);
+      if (!agents) {
+        LOG_ERR("ERS", "OOM: agents screen (%u bytes)", static_cast<unsigned>(sizeof(AgentsActivity)));
+        requestUpdate();
+        break;
+      }
+      startActivityForResult(std::move(agents), [this](const ActivityResult&) { requestUpdate(); });
+      break;
+    }
+#endif
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
         RenderLock lock;
@@ -1790,6 +1827,10 @@ void EpubReaderActivity::renderBook() {
   // The old page snapshot must not compete with chapter builds for heap.
   // An open overlay gets a fresh snapshot after the new page is rendered.
   discardOverlayPage();
+#if defined(CROSSPOINT_AGENTLINK)
+  agentStripPaint = agentStripWanted;
+  agentStripWanted = false;
+#endif
 
   const auto showPendingSyncSaveError = [this]() {
     if (!pendingSyncSaveError) return;
@@ -1815,7 +1856,7 @@ void EpubReaderActivity::renderBook() {
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
+  orientedMarginTop += SETTINGS.screenMargin + agentBand();
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 
@@ -2315,6 +2356,27 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   const auto tBwRender = millis();
 
+#if defined(CROSSPOINT_AGENTLINK)
+  // Only the agent banner's strip changed on the page already shown: show that strip, fast, with no
+  // grey pass and no count toward the book's cadence. The text around it keeps its grey edges.
+  const bool stripOnly = agentStripPaint && section && agentStripSpine == currentSpineIndex &&
+                         agentStripPage == section->currentPage && agentShownSpine == currentSpineIndex &&
+                         agentShownPage == section->currentPage && !pageHasImages && !combinedGrayscaleBase &&
+                         !absoluteImageGrayscale && !manualRefreshPending &&
+                         millis() - renderer.lastRefreshMs() < agentlink::HELD_CLEAN_MS;
+  agentStripPaint = false;
+  if (stripOnly) {
+    const agentbanner::Strip b = agentbanner::stripBox(renderer);
+    if (!renderer.displayRetainedGrayscaleOverlay(b.x, b.y, b.w, b.h)) renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    LOG_INF("ALINK", "banner strip: %lu ms, fast, no grey pass", static_cast<unsigned long>(millis() - t0));
+    return;
+  }
+  if (section) {
+    agentShownSpine = currentSpineIndex;
+    agentShownPage = section->currentPage;
+  }
+#endif
+
   if (absoluteImageGrayscale) {
     const auto baseMode = cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
     if (!renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute, baseMode)) {
@@ -2567,8 +2629,8 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
                                                  style, block->getBlockStyle().characterSpacing);
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
+      const Rect rect = clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin + agentBand(),
+                                         left + SETTINGS.screenMargin, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
@@ -2711,7 +2773,88 @@ void EpubReaderActivity::renderStatusBar() const {
 
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
                     section ? section->isBuilding() : false);
+#if defined(CROSSPOINT_AGENTLINK)
+  // An agent request waits or a turn ended: a banner over the top lines, or the request's dot once
+  // it was swiped away.
+  agentbanner::draw(renderer);
+#endif
 }
+
+int EpubReaderActivity::agentBand() {
+#if defined(CROSSPOINT_AGENTLINK)
+  return agentbanner::band();
+#else
+  return 0;
+#endif
+}
+
+#if defined(CROSSPOINT_AGENTLINK)
+// The agent request and done banners and the way to Agents (design canvas frames 1, 1c, 5). Returns true when
+// it took this loop pass's input.
+void EpubReaderActivity::requestBannerPaint() {
+  {
+    RenderLock lock;
+    if (section && overlay == Overlay::None && !pageBufferStale) {
+      agentStripWanted = true;
+      agentStripSpine = currentSpineIndex;
+      agentStripPage = section->currentPage;
+    }
+  }
+  requestUpdate();
+}
+
+bool EpubReaderActivity::handleAgentInput() {
+  // The banner shows, changes or goes: its strip only, at most every 3 s.
+  if (agentbanner::poll(true)) requestBannerPaint();
+  uint32_t sid = 0;
+  switch (agentbanner::touch(renderer, mappedInput, sid)) {
+    case agentbanner::Touch::Dismissed:
+      agentbanner::poll();
+      requestBannerPaint();
+      return true;
+    case agentbanner::Touch::Open: {
+      // Over the book: acting on the request (or Back) returns straight to this page.
+      auto detail = makeUniqueNoThrow<AgentDetailActivity>(renderer, mappedInput, sid);
+      if (!detail) {
+        LOG_ERR("ERS", "OOM: request screen (%u bytes)", static_cast<unsigned>(sizeof(AgentDetailActivity)));
+        return true;
+      }
+      haptic_feedback::touchAction();
+      startActivityForResult(std::move(detail), [](const ActivityResult&) { agentbanner::poll(); });
+      return true;
+    }
+    case agentbanner::Touch::OpenMessage: {
+      // A finished turn: its last message over the book; Back returns to this page. The banner is
+      // already hidden (and acked), so the page comes back without it.
+      auto message = makeUniqueNoThrow<AgentMessageActivity>(renderer, mappedInput, sid);
+      if (!message) {
+        LOG_ERR("ERS", "OOM: message screen (%u bytes)", static_cast<unsigned>(sizeof(AgentMessageActivity)));
+        agentbanner::poll();
+        requestUpdate();
+        return true;
+      }
+      haptic_feedback::touchAction();
+      startActivityForResult(std::move(message), [](const ActivityResult&) { agentbanner::poll(); });
+      return true;
+    }
+    case agentbanner::Touch::None:
+      break;
+  }
+  // A swipe up from the bottom edge opens Agents, unless it is set to open the reader menu.
+  if (mappedInput.hasTouch() && SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_SWIPE_UP &&
+      mappedInput.wasReaderMenuSwipeUp()) {
+    auto agents = makeUniqueNoThrow<AgentsActivity>(renderer, mappedInput);
+    if (!agents) {
+      LOG_ERR("ERS", "OOM: agents screen (%u bytes)", static_cast<unsigned>(sizeof(AgentsActivity)));
+      return true;
+    }
+    haptic_feedback::touchAction();
+    startActivityForResult(std::move(agents), [](const ActivityResult&) { agentbanner::poll(); });
+    return true;
+  }
+  return false;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Toolbar reader menu
@@ -3087,9 +3230,9 @@ void EpubReaderActivity::handleOverlayInput() {
         gotoSpine(currentSpineIndex + 1);
         return;
       case ReaderToolbarUi::Event::Scrub:
-        gotoSpine(static_cast<int>((static_cast<float>(routed.permille) / 1000.0f) *
-                                       static_cast<float>(epub->getSpineItemsCount() - 1) +
-                                   0.5f));
+        // Land where the finger is on the track, by the same measure the handle shows (book size),
+        // mid-chapter: by chapter count a tap landed far from it and only on a chapter's first page.
+        if (routed.permille >= 0) jumpToPermille(routed.permille);
         return;
       default:
         break;

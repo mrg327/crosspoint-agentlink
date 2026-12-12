@@ -24,6 +24,14 @@ class HalPowerManager {
   LockMode currentLockMode = None;
   SemaphoreHandle_t modeMutex = nullptr;  // Protect access to currentLockMode
 
+  // Builds with esp_pm (AgentLink X4 Pro): esp_pm owns the clock. Normal speed is fullSpeed held;
+  // power saving releases it, so the CPU drops to LOW_POWER_FREQ and light-sleeps when idle.
+  // esp_pm_lock_handle_t; null without esp_pm.
+  struct esp_pm_lock* fullSpeed = nullptr;
+  struct esp_pm_lock* noLightSleep = nullptr;
+  bool noLightSleepHeld = false;
+  bool setClock(bool low);
+
  public:
 #if BOARD_HAS_PSRAM
   static constexpr int LOW_POWER_FREQ = 80;  // MHz
@@ -37,6 +45,10 @@ class HalPowerManager {
 
   // Control CPU frequency for power saving
   void setPowerSaving(bool enabled);
+
+  // Keep the chip out of light sleep (a lit frontlight: its LEDC PWM stops in light sleep).
+  // A no-op without esp_pm. Main loop only.
+  void holdAwake(bool hold);
 
   // Setup wake up GPIO and enter deep sleep
   // Should be called inside main loop() to handle the currentLockMode

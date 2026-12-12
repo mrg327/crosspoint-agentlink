@@ -1,0 +1,6 @@
+# Same hello as a daemon test would run it: needs `link daemon` and --core-bin (scripts/sim passes it).
+link daemon
+boot
+daemon start
+wait-until link up timeout 15000
+expect model link.state == up

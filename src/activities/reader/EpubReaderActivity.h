@@ -187,7 +187,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Spine item holding the given book percent (0-100), or -1 without a book.
   // spineProgress, if given, receives the position within that item (0-1).
   int spineIndexForPercent(int percent, float* spineProgress) const;
+  int spineIndexForPermille(int permille, float* spineProgress) const;
   void jumpToPercent(int percent);
+  void jumpToPermille(int permille);
   // Go to % label: the TOC title of the chapter at that percent.
   static void chapterLabelForPercent(void* ctx, int percent, char* out, size_t outSize);
   void openPercentSelection(bool cancelReopensMenu);
@@ -201,6 +203,22 @@ class EpubReaderActivity final : public ReaderActivity {
   void openReaderMenu();
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
+#if defined(CROSSPOINT_AGENTLINK)
+  bool handleAgentInput();
+  // A banner that came, changed or went repaints its strip only (audit P1-3): the page is drawn
+  // again in black and white and shown with one fast refresh of the strip, with no grey pass and
+  // outside the book's refresh cadence. Only for the page last shown in full, without images.
+  void requestBannerPaint();
+  bool agentStripWanted = false;  // loop task, under the render lock: the next render is the strip's
+  bool agentStripPaint = false;   // render task: this render is the strip's
+  int agentStripSpine = -1;       // the page the strip was asked for
+  int agentStripPage = -1;
+  int agentShownSpine = -1;  // the page last shown in full
+  int agentShownPage = -1;
+#endif
+  // The band above the text the agents' banner and pips use (agentbanner::band()): 0 with the marks
+  // off, or in a build without AgentLink.
+  static int agentBand();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();

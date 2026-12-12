@@ -1,0 +1,60 @@
+# Issue #9 checklist (6/6): Send from a question's full-screen review (AgentReviewActivity opened
+# with answering=true via openAnswerKeys -> AgentKeysActivity.cpp:445-452). In this form context the
+# review's bottom bar is a plain "Done" tap, not a timed hold: AgentReviewActivity.cpp's loop() does
+# `sendDone(answering ? 0 : hold.heldMs())` once `hold.onTarget()` fires regardless of heldMs when
+# `answering` -- unlike keys/review.scn's plain keyboard, which needs a KB_SEND_HOLD_MS hold.
+# sendDone() calls Link::kbSend(0) (cmd op 15, with no hold-ms field since sendCmd only writes key
+# 4 when holdMs != 0, Link.cpp:479-482); unlike the plain-keyboard Send, the *answering* path's
+# result handler keeps the draft and closes the keyboard itself (Link.cpp:2026-2031, `if (re ==
+# kbDoneId) { keepDraft(); closeKeyboard(); }`) -- no separate kb_end (cmd 16) is sent at all, which
+# is also why AgentReviewActivity's answering mode needs no plain Send hold: the single Done tap is
+# both the data commit and the close, so there is nothing left to arm against an accidental tap.
+link script
+boot
+run 500
+expect tx hello
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_kinds
+run 1500
+expect model attentions.count == 1
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+swipe 400 300 80 300
+run 1500
+swipe 400 300 80 300
+run 1500
+expect screen AgentDetail
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+# Type something first so the review isn't just an empty box.
+tap 400 540
+run 200
+expect tx kb_stroke {0: $kid, 1: 1}
+recv cbor {0: 22, 1: 200, 3: {0: $kid, 1: 1, 2: [], 3: 0, 5: "ship it today"}}
+run 800
+# Hold the text box: the review opens for this draft and asks the daemon for its text.
+hold 240 150 800
+run 200
+expect screen AgentReview
+expect tx cmd {0: 34, 3: 0} id $text1
+recv cbor {0: 33, 1: 201, 3: {0: $kid, 1: 0, 2: "ship it today", 3: 13}}
+recv cbor {0: 9, 1: 202, 2: $text1, 3: {0: true}}
+run 800
+shot review_before_send
+# A plain tap on Done (answering: no hold needed) sends immediately -- unlike the plain keyboard's
+# review, which needs KB_SEND_HOLD_MS.
+tap 240 760
+run 500
+expect tx cmd {0: 15} id $send
+recv cbor {0: 9, 1: 203, 2: $send, 3: {0: true}}
+run 1000
+expect no-tx cmd {0: 16}
+expect screen AgentDetail
+shot note_kept_after_review_send

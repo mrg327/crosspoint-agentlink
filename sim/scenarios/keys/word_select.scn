@@ -1,0 +1,66 @@
+# On-reader keyboard (proto 0.32): type "hi", swipe "world", tap a word in the text box to
+# select it, tap it again to clear it. Checks the kb_start / kb_stroke / cmd kb_sel the device
+# sends and that the selection (kb_cands sel) is drawn.
+# Reached as a user does: Home -> lead session -> Deck -> session (Focus) -> "Type".
+link script
+boot
+run 500
+expect tx hello
+# welcome_keys, with proto minor 32 (a6 00 82 00 18 20 01: proto [0, 32], keys on)
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0:3,1:2,3:{0:[{0:1,1:0,2:5,4:"m5-agent-link",5:main,6:"",7:1793994000,8:1793995100,9:"Parser fixed, tests pass",10:false,11:0}]}}
+run 3000
+expect model sessions.count == 1
+expect model sessions.0.state == 5
+tap 240 120
+run 3000
+expect screen Agents
+tap 240 200
+run 3000
+expect screen AgentDetail
+shot focus
+tap 100 760
+run 1000
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+shot kb_empty
+
+# Two taps: h then i. One kb_stroke each, seq 1 and 2.
+tap 285 610
+run 100
+expect tx kb_stroke {0: $kid, 1: 1}
+tap 354 540
+run 100
+expect tx kb_stroke {0: $kid, 1: 2}
+# The daemon answers the latest seq with its line "hi".
+recv cbor {0:22,1:30,3:{0:$kid,1:2,2:[hi,hit,his],3:0,5:"hi",6:2}}
+run 800
+shot kb_hi
+
+# A swipe w -> l -> d is one kb_stroke with many points; the daemon reads "world".
+swipe 79 540 423 610 300
+run 100
+expect tx kb_stroke {0: $kid, 1: 3}
+recv cbor {0:22,1:31,3:{0:$kid,1:3,2:[world,would,wild],3:0,5:"hi world",6:8}}
+run 800
+shot kb_hi_world
+
+# A short tap on "world" (second word, x about 80..150) selects it: cmd kb_sel, arg = byte offset 3.
+tap 100 108
+run 200
+expect tx cmd {0: 33, 3: 3} id $sel
+# The daemon answers with the same line and sel [3, 5].
+recv cbor {0:22,1:32,3:{0:$kid,1:3,2:[world,would,wild],3:0,5:"hi world",6:8,7:[3,5]}}
+recv cbor {0:9,1:34,2:$sel,3:{0:true}}
+run 800
+shot kb_selected
+
+# Tapping the selected word again clears the selection: kb_sel with no offset.
+tap 100 108
+run 200
+expect tx cmd {0: 33} id $clear
+recv cbor {0:22,1:33,3:{0:$kid,1:3,2:[],5:"hi world",6:8}}
+recv cbor {0:9,1:35,2:$clear,3:{0:true}}
+run 800
+shot kb_cleared

@@ -1,0 +1,22 @@
+# Issue #9: the device-test form (yes/no default true, single select with a default, multi
+# select with a default, text, integer) from a Copilot ask_user preToolUse with no terminal.
+# Core holds it for the reader: one request with all 5 questions, answerable from the Deck lead.
+link daemon
+boot
+daemon start
+wait-until link up timeout 15000
+hook s1 sessionStart @e2e_form5_start.json
+wait-hook s1
+hook p1 userPromptSubmitted @e2e_form5_prompt.json
+wait-hook p1
+hook q1 preToolUse @e2e_form5.json
+wait-until model attentions.count == 1 timeout 10000
+expect model attentions.0.questions == 5
+run 1500
+press up
+run 1500
+shot deck
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot q1_yesno

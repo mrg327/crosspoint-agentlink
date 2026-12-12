@@ -26,6 +26,10 @@
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#if defined(CROSSPOINT_AGENTLINK)
+#include "activities/agentlink/AgentsActivity.h"
+#include "agentlink/AgentLinkService.h"
+#endif
 #include "util/BookProgress.h"
 
 int HomeActivity::getMenuItemCount() const {
@@ -36,6 +40,9 @@ int HomeActivity::getMenuItemCount() const {
   if (slotItem() != HomeMenuItem::NONE) {
     count++;
   }
+#if defined(CROSSPOINT_AGENTLINK)
+  count++;  // Agents: the last row of the list home, the last tab of the cover grid
+#endif
   return count;
 }
 
@@ -328,6 +335,19 @@ void HomeActivity::freeCoverBuffer() {
 }
 
 void HomeActivity::loop() {
+#if defined(CROSSPOINT_AGENTLINK)
+  // The setting moved to Folio's Home (the Legend's row, CMD:ALINK HOME 1).
+  if (agentlinksvc::homeOn()) {
+    activityManager.goHome();
+    return;
+  }
+  if (agentlinksvc::waitingCount() != shownAgentWaiting) requestUpdate();
+  // A swipe up from the bottom edge opens Agents, as in the reader.
+  if (mappedInput.hasTouch() && mappedInput.wasReaderMenuSwipeUp()) {
+    onAgentsOpen();
+    return;
+  }
+#endif
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -356,6 +376,11 @@ void HomeActivity::loop() {
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();
         break;
+#if defined(CROSSPOINT_AGENTLINK)
+      case HomeMenuItem::AGENTS:
+        onAgentsOpen();
+        break;
+#endif
       default:
         break;
     }
@@ -505,6 +530,10 @@ void HomeActivity::render(RenderLock&&) {
     const auto drawGrid = [&] {
       renderer.clearScreen();
       coverGridUi->setSelection(selectorIndex);
+#if defined(CROSSPOINT_AGENTLINK)
+      shownAgentWaiting = agentlinksvc::waitingCount();
+      coverGridUi->setAgentsWaiting(shownAgentWaiting);
+#endif
       UITheme::getInstance().drawCoverGridHome(*coverGridUi);
       // Front Left/Right walk the tabs, so their hints read Left/Right; the
       // side page buttons (unhinted) walk the covers.
@@ -575,6 +604,18 @@ void HomeActivity::render(RenderLock&&) {
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
   }
 
+#if defined(CROSSPOINT_AGENTLINK)
+  // "Agents  ! 2": the mark and count stand for waiting requests.
+  shownAgentWaiting = agentlinksvc::waitingCount();
+  if (shownAgentWaiting > 0) {
+    snprintf(agentsLabel, sizeof(agentsLabel), "%s  ! %u", tr(STR_AGENTS), static_cast<unsigned>(shownAgentWaiting));
+  } else {
+    snprintf(agentsLabel, sizeof(agentsLabel), "%s", tr(STR_AGENTS));
+  }
+  menuItems.push_back(agentsLabel);
+  menuIcons.push_back(Agents);
+#endif
+
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
     // Insert Continue Reading at the top if enabled in theme
     menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
@@ -618,3 +659,14 @@ void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
+
+#if defined(CROSSPOINT_AGENTLINK)
+void HomeActivity::onAgentsOpen() {
+  auto agents = makeUniqueNoThrow<AgentsActivity>(renderer, mappedInput);
+  if (!agents) {
+    LOG_ERR("HOME", "OOM: agents screen (%u bytes)", static_cast<unsigned>(sizeof(AgentsActivity)));
+    return;
+  }
+  startActivityForResult(std::move(agents), nullptr);
+}
+#endif

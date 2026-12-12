@@ -1,0 +1,27 @@
+# Home -> tap the lead -> Focus -> Back lands on the Deck, not Home.
+# Intended since ab416bd6: leaving the lead's Focus opens the Deck (AgentHomeActivity::openLead).
+# Back on X4 Pro is a touch: the header chevron or the back edge swipe (wentBack, AgentScreens.cpp).
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_ask_questions
+run 500
+expect link up
+expect model sessions.count == 2
+run 5000
+expect screen Home
+shot home
+tap 240 130
+run 500
+expect screen AgentDetail
+shot focus
+# Back is the header chevron (touch); no front Back key on X4 Pro.
+tap 55 37
+run 500
+expect screen Agents
+shot deck
