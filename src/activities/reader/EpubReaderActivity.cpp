@@ -1639,12 +1639,20 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   if (!section) return false;
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
+  const bool staysInChapter = section->currentPage < section->pageCount - 1 || section->isBuilding();
   {
     RenderLock lock;
     clearDeferredReposition();
+    if (isForwardTurn) {
+      const ReadingPace::Position from{currentSpineIndex, section->currentPage};
+      const ReadingPace::Position to = staysInChapter
+                                           ? ReadingPace::Position{currentSpineIndex, section->currentPage + 1}
+                                           : ReadingPace::Position{currentSpineIndex + 1, 0};
+      readingPace.forwardTurn(millis(), from, to);
+    }
   }
   if (isForwardTurn) {
-    if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
+    if (staysInChapter) {
       section->currentPage++;
       lastPageTurnTime = millis();
       return true;
@@ -2771,8 +2779,11 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub ? epub->getTitle() : "";
   }
 
+  // Pages left includes the one on screen; no estimate before the chapter loads.
+  const int chapterMinutesLeft =
+      sb.showChapterTimeLeft && section ? readingPace.minutesFor(static_cast<int>(pageCount) - currentPage + 1) : -1;
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    section ? section->isBuilding() : false);
+                    section ? section->isBuilding() : false, chapterMinutesLeft);
 #if defined(CROSSPOINT_AGENTLINK)
   // An agent request waits or a turn ended: a banner over the top lines, or the request's dot once
   // it was swiped away.

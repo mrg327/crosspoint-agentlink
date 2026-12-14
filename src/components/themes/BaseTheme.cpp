@@ -862,7 +862,8 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
                               const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
+                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated,
+                              const int chapterMinutesLeft) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -913,6 +914,16 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     renderer.drawText(SMALL_FONT_ID, progressX + estimateWidth + estimateSpacing, textY, progressStr);
 
     rightClusterWidth += estimateWidth + estimateSpacing + progressTextWidth;
+  }
+
+  // Non-positive means no estimate yet: draw nothing rather than a guess.
+  if (sb.showChapterTimeLeft && chapterMinutesLeft > 0) {
+    char timeLeftStr[64];
+    snprintf(timeLeftStr, sizeof(timeLeftStr), tr(STR_CHAPTER_TIME_LEFT_FORMAT), chapterMinutesLeft);
+    const int timeLeftWidth = renderer.getTextWidth(SMALL_FONT_ID, timeLeftStr);
+    const int gap = rightClusterWidth > 0 ? 10 : 0;
+    renderer.drawText(SMALL_FONT_ID, rightClusterX - rightClusterWidth - gap - timeLeftWidth, textY, timeLeftStr);
+    rightClusterWidth += gap + timeLeftWidth;
   }
 
   // Draw Progress Bar
