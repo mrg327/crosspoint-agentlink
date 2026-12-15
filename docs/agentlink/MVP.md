@@ -53,8 +53,8 @@ until replugged), and a power cycle does not leave the ROM loader once it is ent
 What differs from the X4/X3:
 
 - **Same serial class.** `Serial` is the USB Serial/JTAG (`HWCDC`, `303A:1001`) on both chips
-  (`ARDUINO_USB_MODE=1`, `ARDUINO_USB_CDC_ON_BOOT=1` in `[base]`); the 6 KB RX queue is set before
-  `Serial.begin` the same way. TinyUSB is only started by USB Drive.
+  (`ARDUINO_USB_MODE=1`, `ARDUINO_USB_CDC_ON_BOOT=1` in `[base]`); the RX queue (6 KB; 10 KB with the X4 Pro's 8 KB
+  `max_msg`) is set before `Serial.begin` the same way. TinyUSB is only started by USB Drive.
 - **USB detection.** The X4 Pro has no USB detect line: `isUsbConnected()` falls back to the
   charger, which reads "unplugged" once the battery is full. On S3 the link follows the USB host
   instead (`HWCDC::isPlugged()`, the SOF watchdog), and treats it as gone only after 2 s without
@@ -106,7 +106,7 @@ an older one gets the 0.28 keyboard and pick-only forms.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 32]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers)), class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 33]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -317,7 +317,7 @@ an older one gets the 0.28 keyboard and pick-only forms.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 32]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers)), class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 33]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -355,6 +355,32 @@ an older one gets the 0.28 keyboard and pick-only forms.
   sessions with their 160-byte previews, 2 requests; 0.9 KB for the keyboard's last 8 `kb_cands` and 121 B for the latest `line`, 105 B for the quick-reply tile ids), made when USB comes up and freed when it goes.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
+
+## Proto 0.33: text limits
+
+Core PROTOCOL.md hello `caps.tc` (agentlink #28). `PROTO_MINOR` is 33. The hello says, in
+`caps.tc`, the charset the reader draws and how many UTF-8 bytes of each agent text it keeps
+(`AGENTLINK_TC_*` in `lib/AgentLink/include/AgentLink/Model.h`; a missing key is the protocol
+default). The daemon cuts a longer text on a character boundary and ends it with "…".
+
+| Board | cs | Limits (bytes) | `max_msg` |
+| ----- | -- | -------------- | --------- |
+| C3 (`agentlink`) | 0, Latin-1 | the defaults | 4096 |
+| X4 Pro (`agentlink-x4pro`) | 1, Unicode | title 120, text 640, opt 48; the rest the defaults | 8192 |
+
+- **Unicode.** With cs 1 the daemon sends a request's title, text and options, and a question's
+  header, text, labels and descriptions as the agent wrote them (no Latin-1 fold). The UI fonts
+  draw Latin, Cyrillic, Hebrew and Vietnamese; a missing glyph (CJK, emoji) draws as U+FFFD.
+  Right-to-left text is not reordered.
+- **Where the longer texts show.** A title on the Deck and Home leads (2 lines); a command in
+  Focus (up to 640 bytes without fetching the rest); a whole option row. Focus's one-line title
+  stays 40 bytes. A question (aq) and the closing question (sq) keep their defaults: Focus shows
+  about that much, and a larger view would pass its 6 KB.
+- **Memory (X4 Pro).** The link grows by 6.7 KB (58.2 to 65.0 KB on the host build), in PSRAM: a
+  4 KB larger frame buffer and the longer request texts. The BLE reassembly buffer grows by 4 KB
+  (PSRAM) and the USB RX queue by 4 KB (internal RAM), for the 8 KB `max_msg`.
+- **Older daemon.** A daemon below 0.33 ignores `caps.tc`: texts arrive folded to Latin-1 at the
+  default lengths, as before.
 
 ## Proto 0.32: editing any word and typed answers
 
@@ -678,7 +704,7 @@ default again removes it. A full-flash `firmware.factory.bin` erases it. While t
 
 At run time, only while the radio is up: the NimBLE stack and controller, about 46.5 KB of internal
 RAM with the host in PSRAM (the page turner's measurement on this board, `RadioPolicy.h`); the
-reassembly buffer (4 KB) and the received-message ring (8 KB), in PSRAM. The link is the same 18 KB
+reassembly buffer (`MAX_PAYLOAD`, 8 KB) and the received-message ring (8 KB), in PSRAM. The link is the same 18 KB
 allocation as on USB, in PSRAM, made when a paired PC subscribes. Each start logs the internal heap
 before and after (`ble on as …: heap free a -> b`).
 
@@ -975,7 +1001,7 @@ same field from the image it sends to tell an update from a rollback.
 - Chunks are taken off the link at once into a `win` × 2 KB PSRAM queue (up to 32 BLE messages per
   pass; a 4-chunk queue, in internal RAM if need be, when the big one does not fit). Each main-loop
   pass writes queued chunks, starting new ones until 40 ms have passed, then sends one `go` for all
-  of them, so the USB RX queue (6 KB) and the BLE ring (18 KB in PSRAM, 8 framed chunks; 12 KB in
+  of them, so the USB RX queue (10 KB) and the BLE ring (18 KB in PSRAM, 8 framed chunks; 12 KB in
   internal RAM if that allocation fails, with `win` 4) never fill while the flash blocks.
 - **Flash writes skip what is already there.** The slot is opened with only its first sector
   erased. Writes collect in a 64 KB PSRAM stage (a 4 KB stage when PSRAM has no room for 64 KB or

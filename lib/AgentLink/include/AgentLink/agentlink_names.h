@@ -32,6 +32,12 @@ typedef enum {
   AL_DEVICE_CLASS_OTHER = 15,
 } al_device_class_t;
 
+/** CDDL `charset` (base). */
+typedef enum {
+  AL_CHARSET_LATIN1 = 0,
+  AL_CHARSET_UNICODE = 1,
+} al_charset_t;
+
 /** CDDL `input_kind` (base). */
 typedef enum {
   AL_INPUT_KIND_TOUCH = 0,

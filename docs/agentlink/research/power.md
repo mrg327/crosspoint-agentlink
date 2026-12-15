@@ -146,7 +146,8 @@ What the change does, in `env:agentlink-x4pro` only:
   on the main crystal kept up in light sleep, and no light sleep while a USB host is attached
   (`platformio.agentlink.ini`). `HalPowerManager` gives the clock to `esp_pm` (240 MHz max, 80 MHz
   min): normal speed is a `CPU_FREQ_MAX` lock held, power saving releases it. A lit frontlight
-  holds a no-light-sleep lock, because its 25 kHz, 10-bit LEDC PWM cannot run on RC_FAST. The
+  holds a no-light-sleep lock, because its 25 kHz, 10-bit LEDC PWM cannot run on RC_FAST. An OTA,
+  and an updated image the daemon has not yet confirmed (at most 300 s), hold it too. The
   rebuilt core gets TinyUSB (MSC only) from `components/arduino_tinyusb`, so USB Drive stays; it
   holds off light sleep for its whole session.
 - **#2, standby parameters.** After 10 s without input, with no request waiting, no keyboard, no

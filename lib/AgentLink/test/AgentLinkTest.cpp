@@ -116,7 +116,7 @@ struct Fixture {
   }
   // A session_upd for `sid` carrying one field: `key` with a text or a uint value.
   void sessionUpd(const uint32_t sid, const uint64_t key, const char* text, const uint64_t v = 0) {
-    uint8_t buf[128];
+    uint8_t buf[512];
     CborWriter w(buf, sizeof(buf));
     w.map(2);
     w.uint(0);
@@ -464,8 +464,8 @@ TEST(Model, AttentionsAreBounded) {
 
 TEST(Model, SizeStaysWithinBudget) {
   // The whole link (buffers, model, detail) is allocated once while the link is up. These are the X4 Pro's
-  // limits (6 x 6 questions with descriptions); the link lives in PSRAM there.
-  EXPECT_LT(sizeof(Link), 64u * 1024u);
+  // limits (6 x 6 questions with descriptions, caps.tc texts, 8 KB envelopes); the link lives in PSRAM there.
+  EXPECT_LT(sizeof(Link), 68u * 1024u);
   printf("sizeof(Link) = %zu, Model = %zu, Attention = %zu, Session = %zu\n", sizeof(Link), sizeof(Model),
          sizeof(Attention), sizeof(Session));
 }
@@ -480,10 +480,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 32], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 33], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "20"
+      "21"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -491,11 +491,12 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
       "65312e302e30"
       "0348a1b2c3d4e5f60000";
   EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + want.size() / 2), unhex(want.c_str()));
-  // caps feats [focus, ack, approve, reply], then ql [6, 6] (proto 0.32) close the body
+  // caps feats [focus, ack, approve, reply], ql [6, 6] (proto 0.32) and tc (0.33) close the body
   const auto tail = unhex(
       "0884"
       "00010203"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
 }
 
@@ -509,9 +510,88 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
   const auto tail = unhex(
       "0885"
       "0001020308"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001820"));  // [0, 32]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001821"));  // [0, 33]
+}
+
+// caps.tc (proto 0.33): the vector's limits encode as core's do; the X4 Pro's below.
+TEST(Link, TextCapsEncodeLikeTheVector) {
+  const auto want = unhex(vec("base/hello_text_caps").hex);
+  uint16_t limits[TC_FIELDS];
+  for (int i = 0; i < TC_FIELDS; ++i) limits[i] = TC_DEFAULT[i];
+  limits[TC_TITLE] = 120;
+  limits[TC_TEXT] = 640;
+  limits[TC_OPT] = 64;
+  limits[TC_AQ] = 480;
+  limits[TC_AD] = 240;
+  limits[TC_REPO] = 64;
+  limits[TC_BR] = 64;
+  limits[TC_SUM] = 240;
+  limits[TC_SQ] = 360;
+  uint8_t b[64];
+  CborWriter w(b, sizeof(b));
+  w.uint(12);
+  writeTextCaps(w, AL_CHARSET_UNICODE, limits);
+  ASSERT_TRUE(w.ok());
+  // tc is the vector's last caps key, so its encoding ends the envelope.
+  ASSERT_GE(want.size(), w.size());
+  EXPECT_TRUE(std::equal(b, b + w.size(), want.end() - w.size()));
+
+  // All defaults: cs alone.
+  for (int i = 0; i < TC_FIELDS; ++i) limits[i] = TC_DEFAULT[i];
+  CborWriter d(b, sizeof(b));
+  writeTextCaps(d, AL_CHARSET_LATIN1, limits);
+  EXPECT_EQ(std::vector<uint8_t>(b, b + d.size()), unhex("a10000"));
+}
+
+// The X4 Pro's caps.tc limits hold their texts whole, multi-byte ones too.
+TEST(Link, TextAtTheTextCapsLimitsIsKeptWhole) {
+  Fixture fx;
+  fx.linkUp();
+  // n bytes of a repeated 2-byte character (Cyrillic "Ж", D0 96), ending on an ASCII byte when n is odd.
+  const auto text = [](size_t n) {
+    std::string t;
+    while (t.size() + 2 <= n) t += "\xD0\x96";
+    if (t.size() < n) t += "x";
+    return t;
+  };
+  const std::string title = text(TC_LIMIT[TC_TITLE]), body = text(TC_LIMIT[TC_TEXT]), opt = text(TC_LIMIT[TC_OPT]);
+  std::vector<uint8_t> b(2048);
+  CborWriter w(b.data(), b.size());
+  w.map(6);
+  w.uint(0);
+  w.uint(40);
+  w.uint(1);
+  w.uint(2);
+  w.uint(2);
+  w.uint(AL_ATT_KIND_APPROVAL);
+  w.uint(3);
+  w.text(title.c_str());
+  w.uint(4);
+  w.text(body.c_str());
+  w.uint(5);
+  w.array(1);
+  w.text(opt.c_str());
+  ASSERT_TRUE(w.ok());
+  fx.envelope(AL_MT_ATTENTION, {b.begin(), b.begin() + w.size()});
+  const Attention* a = fx.link->model().attentionFor(40);
+  ASSERT_NE(a, nullptr);
+  EXPECT_EQ(std::string(a->title), title);
+  EXPECT_EQ(std::string(a->text), body);
+  EXPECT_EQ(std::string(a->opts[0]), opt);
+
+  const std::string q = text(TC_LIMIT[TC_SQ]);
+  fx.sessionUpd(2, 17, q.c_str());
+  bool found = false;
+  for (size_t i = 0; i < fx.link->model().sessionCount(); ++i) {
+    const Session& s = fx.link->model().session(i);
+    if (s.sid != 2) continue;
+    found = true;
+    EXPECT_EQ(std::string(s.q), q);
+  }
+  EXPECT_TRUE(found);
 }
 
 TEST(Link, HelloRetriesUntilWelcomedThenRehellosAfterSilence) {
@@ -1789,9 +1869,10 @@ TEST(Power, HelloClaimsFeaturePowerInFeatsMore) {
   const auto tail = unhex(
       "088400010203"
       "0a810a"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  const auto caps = unhex("02ab");  // disp + 8 keys + feats_more + ql
+  const auto caps = unhex("02ac");  // disp + 8 keys + feats_more + ql + tc
   EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
 
   // With firmware updates too: ext {fw}, then feats_more [ota, power].
@@ -1803,9 +1884,10 @@ TEST(Power, HelloClaimsFeaturePowerInFeatsMore) {
   const auto tail2 = unhex(
       "09a162667715"
       "0a82090a"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail2.rbegin(), tail2.rend(), both.rbegin()));
-  const auto caps2 = unhex("02ac");
+  const auto caps2 = unhex("02ad");
   EXPECT_NE(std::search(both.begin(), both.end(), caps2.begin(), caps2.end()), both.end());
 }
 
@@ -1928,7 +2010,7 @@ TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
   EXPECT_EQ(MAX_ATTENTIONS, 4u);
   EXPECT_EQ(MAX_QUESTIONS, 6u);
   EXPECT_EQ(MAX_QUESTION_OPTS, 6u);
-  EXPECT_EQ(PROTO_MINOR, 32u);
+  EXPECT_EQ(PROTO_MINOR, 33u);
 }
 
 TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
@@ -1938,16 +2020,16 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
   fx.link = std::make_unique<Link>(fx.port, fx.cfg);
   fx.link->tick(fx.now);
   const auto body = bodyOf(fx.port.sent()[0]);
-  // proto [0, 32]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 4096,
-  // feats [focus, ack, approve, reply], feats_more [graph, usage], ql [6, 6]}
+  // proto [0, 33]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 8192,
+  // feats [focus, ack, approve, reply], feats_more [graph, usage], ql [6, 6], tc (the X4 Pro's limits)}
   const char* want =
       "a3"
-      "0082001820"
+      "0082001821"
       "01a4000101"
       "69787465696e6b2d7834"
       "0265312e302e30"
       "0348a1b2c3d4e5f60000"
-      "02ab"
+      "02ac"
       "00a40001011901e00219032003f4"
       "018101"
       "0207"
@@ -1955,10 +2037,11 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
       "04f4"
       "05f4"
       "06f5"
-      "07191000"
+      "07192000"
       "088400010203"
       "0a820c0d"
-      "0b820606";
+      "0b820606"
+      "0ca4000101187802190280031830";
   EXPECT_EQ(body, unhex(want));
 }
 
@@ -1975,9 +2058,10 @@ TEST(Folio, FeatsMoreIsAscendingWithEveryFlag) {
   const auto tail = unhex(
       "09a162667715"
       "0a84090a0c0d"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  const auto caps = unhex("02ac");  // disp + 8 keys + ext + feats_more + ql
+  const auto caps = unhex("02ad");  // disp + 8 keys + ext + feats_more + ql + tc
   EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
 }
 

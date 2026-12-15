@@ -864,17 +864,23 @@ TEST(OtaLink, HelloClaimsTheFeatureAndTheExtensionMinor) {
       "088400010203"
       "09a16266770f"
       "0a8109"
-      "0b820606");
+      "0b820606"
+      "0ca4000101187802190280031830");
   ASSERT_GE(body.size(), tail.size());
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  // caps: 9 keys (disp absent here) + ext + feats_more + ql = map(11)
-  const auto caps = unhex("02ab");
+  // caps: 9 keys (disp absent here) + ext + feats_more + ql + tc = map(12)
+  const auto caps = unhex("02ac");
   EXPECT_NE(std::search(body.begin(), body.end(), caps.begin(), caps.end()), body.end());
 
   LinkRig off(false);
   off.link->tick(off.now);
   const auto plain = bodyOf(off.port.out[0]);
-  EXPECT_EQ(plain.back(), 0x06);  // ends with feats then ql: no ext, no feats_more
+  // ends with feats, ql and tc: no ext, no feats_more
+  const auto plainTail = unhex(
+      "088400010203"
+      "0b820606"
+      "0ca4000101187802190280031830");
+  EXPECT_TRUE(std::equal(plainTail.rbegin(), plainTail.rend(), plain.rbegin()));
 }
 
 TEST(OtaLink, BeginAndChunkVectorsReachTheHandler) {

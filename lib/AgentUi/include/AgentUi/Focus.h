@@ -101,14 +101,18 @@ enum class FocusAct : uint8_t {
 bool focusSheetAct(FocusAct act);
 
 constexpr int FOCUS_ACTS = 20;
+// An option row's text, whole: an approval's option (caps.tc opt) or an ask option's label (al).
+constexpr size_t FOCUS_LABEL_CAP = 1 + (agentlink::TC_LIMIT[agentlink::TC_OPT] > agentlink::TC_LIMIT[agentlink::TC_AL]
+                                            ? agentlink::TC_LIMIT[agentlink::TC_OPT]
+                                            : agentlink::TC_LIMIT[agentlink::TC_AL]);
 struct FocusActView {
   FocusAct act = FocusAct::OnPc;
   uint8_t a = 0;
   uint8_t b = 0;
   bool picked = false;
-  bool off = false;     // does nothing (a locked Always row)
-  uint16_t holdMs = 0;  // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
-  char label[49] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
+  bool off = false;                  // does nothing (a locked Always row)
+  uint16_t holdMs = 0;               // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
+  char label[FOCUS_LABEL_CAP] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
 };
 
 // ---- The content's text: the start of a review body or a request's text, and its line index.
@@ -183,7 +187,7 @@ struct FocusView {
   bool qMulti = false;  // the question shown: a multi-select (its Toggle rows draw a box, else a circle)
   // The question shown: each option's description, under its label (empty: none kept, QUESTION_DESC_CAP 1)
   char optDescs[agentlink::MAX_QUESTION_OPTS][FOCUS_OPT_DESC_CAP] = {};
-  char title[41] = {};
+  char title[41] = {};  // one line: a longer caps.tc title is whole in the model, Deck and Home
   char note[121] = {};
   char project[33] = {};
   char branch[33] = {};
@@ -431,5 +435,8 @@ uint32_t allHash(const FocusView& view);
 
 // PLAN 11.1: Focus's view and layout within 5 KB.
 static_assert(sizeof(FocusView) + sizeof(FocusLayout) <= 5120, "Focus's view and layout fit 5 KB");
+// A question and the closing question are shown whole: raising caps.tc aq or sq grows them (and this view).
+static_assert(sizeof(FocusView::question) >= agentlink::TC_LIMIT[agentlink::TC_AQ] + 1, "question fits aq");
+static_assert(sizeof(FocusView::ask) >= agentlink::TC_LIMIT[agentlink::TC_SQ] + 1, "ask fits sq");
 
 }  // namespace agentui

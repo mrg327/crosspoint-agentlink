@@ -318,6 +318,19 @@ bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bo
   return true;
 }
 
+void writeTextCaps(CborWriter& w, const uint8_t cs, const uint16_t (&limits)[TC_FIELDS]) {
+  size_t n = 1;
+  for (int i = 0; i < TC_FIELDS; ++i) n += limits[i] != TC_DEFAULT[i] ? 1 : 0;
+  w.map(n);
+  w.uint(0);
+  w.uint(cs);
+  for (int i = 0; i < TC_FIELDS; ++i) {
+    if (limits[i] == TC_DEFAULT[i]) continue;
+    w.uint(i + 1);
+    w.uint(limits[i]);
+  }
+}
+
 void Link::sendHello() {
   uint8_t body[256];
   CborWriter w(body, sizeof(body));
@@ -338,7 +351,7 @@ void Link::sendHello() {
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
   const size_t more = (cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0) + (cfg.graph ? 1 : 0) + (cfg.usage ? 1 : 0);
-  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0) + 1);
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0) + 2);
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -396,6 +409,8 @@ void Link::sendHello() {
   w.array(2);
   w.uint(MAX_QUESTIONS);
   w.uint(MAX_QUESTION_OPTS);
+  w.uint(12);  // tc (proto 0.33): the charset and the text limits the model keeps
+  writeTextCaps(w, TC_CHARSET, TC_LIMIT);
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);

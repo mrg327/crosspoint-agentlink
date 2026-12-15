@@ -43,6 +43,7 @@ static HalMemory::HeapStats simHeap(size_t total) { return {total / 2, total, to
 HalMemory::HeapStats HalMemory::getDefaultHeap() { return simHeap(320 * 1024); }
 HalMemory::HeapStats HalMemory::getInternalHeap() { return simHeap(320 * 1024); }
 HalMemory::HeapStats HalMemory::getPsramHeap() { return simHeap(8 * 1024 * 1024); }
+void HalMemory::restartMinFreeTracking() {}
 
 namespace HalSystem {
 void begin() {}
