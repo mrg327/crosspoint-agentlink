@@ -13,9 +13,10 @@ class ReadingPace {
     bool operator==(const Position& other) const { return spine == other.spine && page == other.page; }
   };
 
-  static constexpr uint32_t kMinPageMs = 2000;            // faster turns are skimming
-  static constexpr uint32_t kMaxPageMs = 10 * 60 * 1000;  // slower turns include a break
-  static constexpr uint32_t kMaxSampleFactor = 3;         // one long pause moves the average a little
+  static constexpr uint32_t kMinPageMs = 2000;             // faster turns are skimming
+  static constexpr uint32_t kMaxPageMs = 10 * 60 * 1000;   // slower turns include a break
+  static constexpr uint32_t kMaxSampleFactor = 3;          // one long pause moves the average a little
+  static constexpr uint32_t kMaxWarmupPageMs = 60 * 1000;  // before an average exists, a pause counts as 1 min
   static constexpr uint8_t kMinSamples = 3;
 
   // An interval counts only when the turn starts on the page the previous
@@ -25,7 +26,7 @@ class ReadingPace {
       // Unsigned subtraction stays correct across a millis() wrap.
       uint32_t elapsed = nowMs - lastTurnMs_;
       if (elapsed >= kMinPageMs && elapsed <= kMaxPageMs) {
-        if (ready()) elapsed = std::min(elapsed, avgPageMs_ * kMaxSampleFactor);
+        elapsed = std::min(elapsed, ready() ? avgPageMs_ * kMaxSampleFactor : kMaxWarmupPageMs);
         // Moving average weighted 1/4 to the newest page.
         avgPageMs_ = samples_ == 0 ? elapsed : (avgPageMs_ * 3 + elapsed) / 4;
         if (samples_ < kMinSamples) samples_++;

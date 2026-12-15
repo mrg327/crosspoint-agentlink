@@ -90,6 +90,17 @@ TEST(ReadingPaceTest, LongPauseOnAPageIsBounded) {
   EXPECT_EQ(pace.minutesFor(10), 8);  // (3*30 + 90) / 4 = 45 s per page
 }
 
+TEST(ReadingPaceTest, PauseBeforeAnEstimateIsBounded) {
+  ReadingPace pace;
+  int page = 0;
+  // Two 4 s pages, then 8 minutes on an agent request before the third turn.
+  const uint32_t last = readPages(pace, 0, 4000, 3, page);
+  readPages(pace, last + 8 * 60 * 1000, 0, 1, page);
+  ASSERT_TRUE(pace.ready());
+  // The pause counts as 1 min: (3*4 + 60) / 4 = 18 s per page, not 123 s.
+  EXPECT_EQ(pace.minutesFor(28), 9);
+}
+
 TEST(ReadingPaceTest, AverageFollowsAPaceChange) {
   ReadingPace pace;
   int page = 0;
