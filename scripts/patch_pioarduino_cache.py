@@ -24,6 +24,17 @@ def build_cache_request(requested, memory_fingerprint, component_options):
     return requested.strip() + memory_fingerprint + components
 
 
+def project_components_digest(components_dir):
+    # ESP-IDF builds the project's components/ into a rebuilt core: their content is part of the key.
+    if not components_dir.is_dir():
+        return ""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in components_dir.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(components_dir).as_posix().encode("utf-8") + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
 if "--self-test" in sys.argv:
     assert cache_matches("CONFIG_A=y\nCONFIG_B=n", "CONFIG_A=y\nCONFIG_B=n")
     assert not cache_matches("CONFIG_A=y", "CONFIG_A=y\nCONFIG_B=n")
@@ -35,6 +46,7 @@ if "--self-test" in sys.argv:
     assert removing("\n  a/b\n") == removing("a/b")
     assert removing("a/b") != removing("a/b\nc/d")
     assert removing("a/b\nc/d") != removing("a/b c/d")
+    assert project_components_digest(Path("/nonexistent")) == ""
     raise SystemExit(0)
 
 
@@ -74,7 +86,8 @@ memory_fingerprint = fingerprint_fn(env, board) if fingerprint_fn else ""
 cache_request = build_cache_request(
     requested,
     memory_fingerprint,
-    [(name, env.GetProjectOption(name, "")) for name in COMPONENT_OPTIONS],
+    [(name, env.GetProjectOption(name, "")) for name in COMPONENT_OPTIONS]
+    + [("project_components", project_components_digest(Path(env.subst("$PROJECT_DIR")) / "components"))],
 )
 framework_libs = Path(platform.get_package_dir("framework-arduinoespressif32-libs"))
 target_sdkconfig = framework_libs / chip_variant / "sdkconfig"

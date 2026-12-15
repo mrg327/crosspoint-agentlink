@@ -1310,6 +1310,10 @@ void loop() {
 #if defined(CROSSPOINT_AGENTLINK)
     agentlinksvc::stop();  // USB Drive owns the USB PHY until its reboot
 #endif
+    // Light sleep stops the PLL the OTG controller clocks from, and its interrupt cannot wake the
+    // chip: a host enumerating or reading the drive would time out. Held until the reboot (and
+    // released by the main loop's holdAwake() if the handoff ever returns without one).
+    powerManager.holdAwake(true);
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
       lastInputTime = millis();

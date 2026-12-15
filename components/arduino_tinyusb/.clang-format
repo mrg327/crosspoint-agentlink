@@ -1,0 +1,3 @@
+# Vendored upstream code (README.md): keep it byte-for-byte, so updates stay a plain copy.
+DisableFormat: true
+SortIncludes: Never

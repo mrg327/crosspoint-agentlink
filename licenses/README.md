@@ -38,6 +38,7 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | Arduino-ESP32 and WebSockets | LGPL-2.1-or-later, with separate terms for some framework files. |
 | NimBLE-Arduino, PNGdec, and JPEGDEC | Apache-2.0 and the applicable upstream notices. |
 | ArduinoJson, SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. |
+| TinyUSB (`components/arduino_tinyusb`, the fork's X4 Pro AgentLink build) | MIT, `components/arduino_tinyusb/tinyusb/LICENSE`; the component's changes are in its README. |
 | uzlib | Zlib-style terms in the source files. |
 | FreeInk SDK | MIT, with separate licenses for third-party code and assets. |
 | FreeType | FreeType License in `freeink-sdk/libs/font/FreeInkFont/third_party/freetype/FTL.TXT`. |

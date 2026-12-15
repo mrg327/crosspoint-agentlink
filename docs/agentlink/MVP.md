@@ -59,10 +59,12 @@ What differs from the X4/X3:
   charger, which reads "unplugged" once the battery is full. On S3 the link follows the USB host
   instead (`HWCDC::isPlugged()`, the SOF watchdog), and treats it as gone only after 2 s without
   SOF, so the watchdog's short flaps do not drop the link.
-- **USB Drive.** Not in `agentlink-x4pro`: its rebuilt core (light sleep, research/power.md) has
-  no TinyUSB. In builds that have it, USB Drive hands the USB PHY to TinyUSB MSC. The main loop's exclusive-storage branch
-  calls `agentlinksvc::stop()`: the link is freed and stays off until the reboot that always ends
-  USB Drive; nothing writes or reads serial meanwhile.
+- **USB Drive.** USB Drive hands the USB PHY to TinyUSB MSC. In `agentlink-x4pro` the rebuilt core
+  (light sleep, research/power.md) gets TinyUSB from `components/arduino_tinyusb` (MSC only; its
+  README). Not yet tested on hardware there. The main loop's exclusive-storage branch calls
+  `agentlinksvc::stop()` and holds off light sleep (it stops the OTG controller's clock): the link
+  is freed and stays off until the reboot that always ends USB Drive; nothing writes or reads
+  serial meanwhile.
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
   USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
   right corner. Left/Right and touch reach it like the other tabs.
@@ -947,7 +949,7 @@ same field from the image it sends to tell an update from a rollback.
   sends the whole image.
 - The image must be an ESP32-S3 app for this board (the board tag) that carries the AgentLink marker
   (`AGENTLINK-OTA-DESK-V1;`, so an update cannot remove the update path).
-- Nothing is signed. The x4pro uses the prebuilt Arduino libraries, which have no signed-app
+- Nothing is signed. The x4pro's Arduino libraries (prebuilt, or rebuilt for light sleep) have no signed-app
   verification. Trust is the bonded LESC BLE link or the cable, plus the checks below.
 - No slot size, battery level or running hash goes over the wire.
 
