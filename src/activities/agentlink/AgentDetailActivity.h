@@ -65,12 +65,19 @@ class AgentDetailActivity final : public Activity {
     uint8_t b = 0;     // option index within the question for Toggle
     bool off = false;  // drawn off: nothing happens
     uint16_t holdMs = 0;
-    uint32_t rid = 0;   // the request it answers (0: the Now leaf's)
-    uint32_t sid = 0;   // the agent it acts on
-    uint32_t rule = 0;  // Always: Link::ruleHash of the rule it saves
-    char label[56] = {};
+    uint32_t rid = 0;    // the request it answers (0: the Now leaf's)
+    uint32_t sid = 0;    // the agent it acts on
+    uint32_t rule = 0;   // Always: Link::ruleHash of the rule it saves
+    uint32_t label = 0;  // the hash of its label (the label itself is in the view's act)
   };
   static constexpr size_t MAX_BUTTONS = agentui::FOCUS_ACTS;
+  // rebuild() adds a full form's buttons (issue #9).
+  static_assert(MAX_BUTTONS >= static_cast<size_t>(agentui::FOCUS_FORM_ACTS),
+                "a form of caps.ql questions and options keeps every button");
+  // PLAN 11.2: an activity object within 6 KB; 9 KB with a larger form (agentui::FOCUS_LARGE_FORM).
+  static_assert(sizeof(agentui::FocusView) + sizeof(agentui::FocusLayout) + MAX_BUTTONS * sizeof(Button) <=
+                    (agentui::FOCUS_LARGE_FORM ? 9216 : 6144),
+                "Focus fits 6 KB (9 KB with a larger form)");
 
   // Rebuilds the button board and the view the render task draws from; call under the render lock.
   void rebuild();
@@ -237,6 +244,4 @@ class AgentDetailActivity final : public Activity {
   bool touchLive() const;
 };
 
-// PLAN 11.2: an activity object within 6 KB.
-static_assert(sizeof(agentui::FocusView) + sizeof(agentui::FocusLayout) + 20 * 64 <= 6144, "Focus fits 6 KB");
 #endif
