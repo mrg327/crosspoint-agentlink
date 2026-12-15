@@ -19,6 +19,10 @@ Without the flag (`pio run -e default` and every upstream env) no AgentLink code
 pio run -e agentlink-x4pro -t upload   # env:x4pro (ESP32-S3, 16 MB flash, 8 MB PSRAM) plus AgentLink
 ```
 
+The env rebuilds the Arduino core (light sleep), which runs a nested build from the platform's
+penv. If `scripts/check_pio_scons.py` stops the build, pin that penv's core once, as CI does:
+`uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"`.
+
 It keeps every `x4pro` flag (serial log, `CROSSPOINT_WAIT_FOR_USB_SERIAL`, the `CMD:` test hooks)
 and adds `-DCROSSPOINT_AGENTLINK=1` and the `-agentlink` version suffix. To flash with esptool
 directly (download mode, chip `esp32s3`, DIO, 16 MB), from `.pio/build/agentlink-x4pro/`:
