@@ -13,15 +13,15 @@ pio run -e agentlink -t upload     # the default X4/X3 build plus -DCROSSPOINT_A
 `platformio.agentlink.ini` defines the env; `platformio.ini` only gains it in `extra_configs`.
 Without the flag (`pio run -e default` and every upstream env) no AgentLink code is compiled in.
 
+Both envs rebuild the Arduino core (`custom_sdkconfig`) in a nested build. Pin its PlatformIO core
+once first, as CI does ([First-time toolchain setup](../contributing/getting-started.md#first-time-toolchain-setup));
+`scripts/check_pio_scons.py` stops a build early when the pins disagree.
+
 ## Xteink X4 Pro
 
 ```sh
 pio run -e agentlink-x4pro -t upload   # env:x4pro (ESP32-S3, 16 MB flash, 8 MB PSRAM) plus AgentLink
 ```
-
-The env rebuilds the Arduino core (light sleep), which runs a nested build from the platform's
-penv. If `scripts/check_pio_scons.py` stops the build, pin that penv's core once, as CI does:
-`uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"`.
 
 It keeps every `x4pro` flag (serial log, `CROSSPOINT_WAIT_FOR_USB_SERIAL`, the `CMD:` test hooks)
 and adds `-DCROSSPOINT_AGENTLINK=1` and the `-agentlink` version suffix. To flash with esptool

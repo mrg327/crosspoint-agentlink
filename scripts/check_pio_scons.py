@@ -49,12 +49,36 @@ def main():
     py = os.path.join(
         core_dir, "penv", bindir, "python.exe" if sys.platform == "win32" else "python"
     )
-    if not wanted or not os.path.isfile(py):
-        return  # the platform has not set its penv up yet, or pins nothing: nothing to compare
+    if not wanted:
+        return  # the platform pins no SCons: nothing to compare
+    cores = {"running": core_scons(sys.executable, in_process=True)}
+    if os.path.isfile(py):
+        cores["platform penv"] = core_scons(py)
+    for name, core in cores.items():
+        if core and core != wanted:
+            sys.stderr.write(
+                f"\nError: the {name} PlatformIO core uses SCons {core}, but this platform pins SCons {wanted}.\n"
+                "The nested core rebuild would delete the running SCons and fail at link "
+                "(\"No module named 'SCons.Tool.FortranCommon'\").\n"
+                "Pin both cores as in docs/contributing/getting-started.md (First-time toolchain setup); "
+                f"for the platform penv:\n  {FIX.format(py=py)}\n\n"
+            )
+            env.Exit(1)  # noqa: F821
+
+
+def core_scons(python, in_process=False):
+    """The SCons version a PlatformIO core installs; None when it cannot be read."""
+    if in_process:
+        try:
+            from platformio.dependencies import get_core_dependencies
+
+            return scons_version(get_core_dependencies().get("tool-scons"))
+        except Exception:  # noqa: BLE001  (a core without this module: no check)
+            return None
     try:
         out = subprocess.run(
             [
-                py,
+                python,
                 "-c",
                 "from platformio.dependencies import get_core_dependencies as g; print(g()['tool-scons'])",
             ],
@@ -64,16 +88,8 @@ def main():
             check=True,
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return
-    core = scons_version(out)
-    if core and core != wanted:
-        sys.stderr.write(
-            f"\nError: the platform penv's PlatformIO core uses SCons {core}, but this platform pins SCons {wanted}.\n"
-            "The nested core rebuild would delete the running SCons and fail at link "
-            "(\"No module named 'SCons.Tool.FortranCommon'\").\n"
-            f"Fix it once with:\n  {FIX.format(py=py)}\n\n"
-        )
-        env.Exit(1)  # noqa: F821
+        return None
+    return scons_version(out)
 
 
 main()
