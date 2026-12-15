@@ -1474,7 +1474,7 @@ build to, not measurements. Each stream measures and writes its own numbers into
 | Deck | fast | link, sessions coming or going, requests coming or going, a new hero (3 s floor). Desk mode: anything, 60 s floor | 40 ms | 4 KB | none |
 | Gauges | fast | nothing | 25 ms | 1 KB | none |
 | Legend | fast | nothing | 30 ms | 0.5 KB | none |
-| Focus, Request | fast | its request, the review or full text arriving, a result, an armed hold, the countdown's step | 35 ms | 5 KB | none (the link's one `Detail`) |
+| Focus, Request | fast | its request, the review or full text arriving, a result, an armed hold, the countdown's step | 35 ms | 5 KB; 8 KB on a board with a larger form (the X4 Pro's 6 x 6) | none (the link's one `Detail`) |
 | Focus, Now | fast | state into input, done or error; a new last message; a queued message; a result | 35 ms | the same object | none |
 | Focus, Trail | fast | nothing | 45 ms | the same object | none |
 | Review | fast, after at most 700 ms of waiting for the text | the text arriving, once; its request clearing | 30 ms | 1 KB | 8.5 KB in one PSRAM block: the text (4.1 KB) and 700 line spans (4.2 KB) |
@@ -1494,7 +1494,7 @@ itself, as today.
 | Flash, the whole of Folio | +150 KB: at most 5 636 534 B (86.0% of the slot) | leaves 917 KB for what comes after |
 | Static RAM | +2 KB | cadence counter, pips and glow state, three settings |
 | The link (PSRAM) | about 31 KB, from about 21 KB | §9.4 |
-| Any one activity object | 6 KB | two views and a layout |
+| Any one activity object | 6 KB; 9 KB with a larger form (the X4 Pro, which has PSRAM) | two views and a layout |
 | Stack in draw functions | 512 B of locals | they run on the render task |
 
 Flash by stream: S1 30 KB, S3 12 KB, S4 30 KB, S5 16 KB, S6 25 KB, S7 25 KB, S8 12 KB. A stream

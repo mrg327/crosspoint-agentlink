@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "AgentUi/Format.h"
+#include "AgentUi/Text.h"
 
 namespace agentui {
 
@@ -13,13 +14,8 @@ namespace {
 
 namespace ag = agentglyph;
 
-void copy(char* dst, const size_t cap, const char* src) {
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  agentlink::copyText(dst, cap, src, strlen(src));
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copy(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 bool shown(const UsageRow& r) { return r.state == DockState::Resets || r.state == DockState::RunsOut; }
 

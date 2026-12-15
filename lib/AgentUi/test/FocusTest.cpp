@@ -342,6 +342,24 @@ TEST(Focus, FocusRequestFromCarriesMultiAndDescriptions) {
   EXPECT_FALSE(single.qMulti);
 }
 
+// Issue #9: a form header keeps all 16 bytes the daemon sends ("Q1 Очень…"), and a question
+// without one shows its text cut with an ellipsis, never silently.
+TEST(Focus, FormHeadersKeepTheirEllipsis) {
+  agentlink::Attention a{};
+  a.rid = 1;
+  a.questionCount = 2;
+  snprintf(a.questions[0].header, sizeof(a.questions[0].header), "%s",
+           "Q1 \xD0\x9E\xD1\x87\xD0\xB5\xD0\xBD\xD1\x8C\xE2\x80\xA6");
+  snprintf(a.questions[1].text, sizeof(a.questions[1].text), "%s",
+           "Which of these many options would you like to choose today?");
+  FocusView v;
+  focusRequestFrom(a, nullptr, nullptr, AL_PRIVACY_FULL, 0, 0, v);
+  EXPECT_STREQ(v.qHeads[0], a.questions[0].header);
+  const std::string second = v.qHeads[1];
+  ASSERT_GE(second.size(), 3u);
+  EXPECT_EQ(second.substr(second.size() - 3), "\xE2\x80\xA6");
+}
+
 // An Answer act (a Text/Number box, or Choice/Bool's "Other" row) shares Toggle's placement: shown
 // only on its own question, hidden elsewhere (including the summary).
 TEST(Focus, AnswerActSharesToggleRowPlacement) {
