@@ -1551,7 +1551,9 @@ void loop() {
 #else
     const bool cpuHeld = pageturner::holdsCpu.load();
 #endif
-    powerManager.holdAwake(Frontlight.isOn());  // LEDC PWM stops in light sleep
+    // LEDC PWM stops in light sleep. Also the release of USB Drive's hold above, should its handoff
+    // ever return here without a reboot.
+    powerManager.holdAwake(Frontlight.isOn());
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
