@@ -2740,6 +2740,71 @@ TEST(Keys32, QuestionsCarryKindDefaultsOtherAndDescriptions) {
   EXPECT_EQ(q[3].kind, QuestionKind::Choice);  // an unknown kind
 }
 
+// Issue #9: the daemon cuts a text to its limit and ends it in "…" (3 bytes). Every default limit
+// is kept whole with that ellipsis: ah 16, aq 160, al 48, sq 120, sum 80, repo 32, br 32.
+TEST(Link, TextAtItsLimitKeepsItsEllipsis) {
+  const auto cut = [](const size_t limit) {
+    std::string t(limit - 3, 'a');
+    return t + "\xE2\x80\xA6";
+  };
+  Fixture fx;
+  fx.linkUp();
+  fx.snapshotOne(3, AL_SESS_STATE_INPUT, false);
+  const std::string q = cut(120), sum = cut(80), repo = cut(32), br = cut(32);
+  fx.sessionUpd(3, 17, q.c_str());
+  fx.sessionUpd(3, 9, sum.c_str());
+  fx.sessionUpd(3, 4, repo.c_str());
+  fx.sessionUpd(3, 5, br.c_str());
+  const Session* s = sessionOf(fx, 3);
+  ASSERT_NE(s, nullptr);
+  EXPECT_EQ(std::string(s->q), q);
+  EXPECT_EQ(std::string(s->sum), sum);
+  EXPECT_EQ(std::string(s->repo), repo);
+  EXPECT_EQ(std::string(s->br), br);
+
+  const char* head = "Q1 \xD0\x9E\xD1\x87\xD0\xB5\xD0\xBD\xD1\x8C\xE2\x80\xA6";  // "Q1 Очень…", 16 B
+  ASSERT_EQ(strlen(head), 16u);
+  const std::string text = cut(160), opt = cut(48);
+  uint8_t buf[512];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(AL_MT_ATTENTION);
+  w.uint(3);
+  w.map(5);
+  w.uint(0);
+  w.uint(30);
+  w.uint(1);
+  w.uint(3);
+  w.uint(2);
+  w.uint(AL_ATT_KIND_QUESTION);
+  w.uint(3);
+  w.text("1 question");
+  w.uint(16);
+  w.array(1);
+  w.map(3);
+  w.uint(0);
+  w.text(head);
+  w.uint(1);
+  w.text(text.c_str());
+  w.uint(2);
+  w.array(2);
+  w.map(1);
+  w.uint(0);
+  w.text(opt.c_str());
+  w.map(1);
+  w.uint(0);
+  w.text("No");
+  ASSERT_TRUE(w.ok());
+  feedBody(fx, buf, w.size());
+  const Attention* a = fx.link->model().attentionFor(30);
+  ASSERT_NE(a, nullptr);
+  ASSERT_EQ(a->questionCount, 1);
+  EXPECT_STREQ(a->questions[0].header, head);
+  EXPECT_EQ(std::string(a->questions[0].text), text);
+  EXPECT_EQ(std::string(a->questions[0].opts[0]), opt);
+}
+
 TEST(Keys32, KbSelAndKbTextGoOnlyToA032Daemon) {
   {
     Fixture old = keys32(31);
