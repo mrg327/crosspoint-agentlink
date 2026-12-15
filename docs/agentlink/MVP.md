@@ -64,7 +64,8 @@ What differs from the X4/X3:
   README). Not yet tested on hardware there. The main loop's exclusive-storage branch calls
   `agentlinksvc::stop()` and holds off light sleep (it stops the OTG controller's clock): the link
   is freed and stays off until the reboot that always ends USB Drive; nothing writes or reads
-  serial meanwhile.
+  serial meanwhile. The activity starts TinyUSB from its first `loop()`, which that branch runs
+  after the stop and the hold, so the host never enumerates during BLE teardown.
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
   USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
   right corner. Left/Right and touch reach it like the other tabs.

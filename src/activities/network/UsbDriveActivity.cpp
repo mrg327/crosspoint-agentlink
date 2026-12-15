@@ -22,9 +22,12 @@ void UsbDriveActivity::onEnter() {
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
+}
+
+void UsbDriveActivity::start() {
+  preparing = false;
   if (!Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
-    preparing = false;
     startFailed = true;
     state = State::IoError;
     startFailureStartedAt = millis();
@@ -32,7 +35,6 @@ void UsbDriveActivity::onEnter() {
     return;
   }
 
-  preparing = false;
   state = State::WaitingForHost;
   hostWaitStartedAt = millis();
   requestUpdate();
@@ -44,6 +46,13 @@ void UsbDriveActivity::onExit() {
 }
 
 void UsbDriveActivity::loop() {
+  // Started here, not in onEnter(): the exclusive-storage branch runs this after it blocks light
+  // sleep and stops the AgentLink radio, so the host never enumerates during BLE teardown.
+  if (preparing) {
+    start();
+    return;
+  }
+
   if (!startFailed) {
     const State nextState = Storage.usbDriveState();
     if (nextState != state) {
