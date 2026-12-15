@@ -31,9 +31,8 @@ void IRAM_ATTR onUsbSerialJtagReset(void* context) {
   }
   if (higherPriorityTaskWoken == pdTRUE) portYIELD_FROM_ISR();
 }
-}  // namespace
 
-void handoffUsbOtgToSerialJtag() {
+void switchPhyToSerialJtag(const bool waitForHostReset) {
   // Serial/JTAG was active before USB Drive claimed the shared PHY. Release
   // its old ISR first so the temporary BUS_RESET listener below can own it.
   Serial.end();
@@ -64,7 +63,7 @@ void handoffUsbOtgToSerialJtag() {
   usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_LL_INTR_MASK);
   usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_BUS_RESET);
 
-  SemaphoreHandle_t resetSemaphore = xSemaphoreCreateBinary();
+  SemaphoreHandle_t resetSemaphore = waitForHostReset ? xSemaphoreCreateBinary() : nullptr;
   intr_handle_t resetInterrupt = nullptr;
   if (!resetSemaphore || esp_intr_alloc(ETS_USB_SERIAL_JTAG_INTR_SOURCE, 0, onUsbSerialJtagReset, resetSemaphore,
                                         &resetInterrupt) != ESP_OK) {
@@ -79,15 +78,26 @@ void handoffUsbOtgToSerialJtag() {
     esp_intr_free(resetInterrupt);
     vSemaphoreDelete(resetSemaphore);
   } else {
-    // Preserve a visible disconnect even if the temporary listener could not
-    // be allocated; the subsequent normal reboot initializes Serial/JTAG.
+    // Still give the host a visible disconnect; Serial.begin() or the next
+    // reboot initializes Serial/JTAG.
     usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_LL_INTR_MASK);
     delay(20);
   }
 }
 
+}  // namespace
+
+void handoffUsbOtgToSerialJtag() { switchPhyToSerialJtag(true); }
+
+// No BUS_RESET wait at boot: Serial.begin() follows, and a 1 s stall here
+// would make the deep-sleep wake check miss a short power-button press.
+void reclaimUsbPhyAfterReset() {
+  if (REG_GET_BIT(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL)) switchPhyToSerialJtag(false);
+}
+
 #else
 
 void handoffUsbOtgToSerialJtag() {}
+void reclaimUsbPhyAfterReset() {}
 
 #endif

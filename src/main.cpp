@@ -726,6 +726,7 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+  reclaimUsbPhyAfterReset();
 
 #if defined(CROSSPOINT_AGENTLINK)
   agentlinksvc::setupSerial();
