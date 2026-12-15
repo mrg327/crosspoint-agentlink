@@ -342,6 +342,41 @@ TEST(Transport, UsbFallbackEndsWhenUsbAnswersAnyway) {
   EXPECT_FALSE(f.update(USB_WELCOME_MS + 1, true, true, true, true, false));
 }
 
+TEST(Transport, UnansweredCentralDroppedWithBackoff) {
+  UnansweredCentral u;
+  uint32_t t = 1000;
+  EXPECT_FALSE(u.update(t, true, false));
+  EXPECT_FALSE(u.update(t + BLE_UNANSWERED_MS - 1, true, false));
+  EXPECT_TRUE(u.update(t + BLE_UNANSWERED_MS, true, false));
+  t += BLE_UNANSWERED_MS;
+  // Disconnected, then the same silent central again: twice as long each time, up to the cap.
+  EXPECT_FALSE(u.update(t + 1, false, false));
+  t += 2;
+  uint32_t want = 2 * BLE_UNANSWERED_MS;
+  for (int i = 0; i<6; ++i, want = want * 2> BLE_UNANSWERED_MAX_MS ? BLE_UNANSWERED_MAX_MS : want * 2) {
+    EXPECT_FALSE(u.update(t, true, false));
+    EXPECT_FALSE(u.update(t + want - 1, true, false));
+    EXPECT_TRUE(u.update(t + want, true, false));
+    t += want + 1;
+  }
+  // A welcome resets the wait to the first timeout.
+  EXPECT_FALSE(u.update(t, true, true));
+  EXPECT_FALSE(u.update(t + 1, true, false));
+  EXPECT_TRUE(u.update(t + 1 + BLE_UNANSWERED_MS, true, false));
+}
+
+TEST(Transport, UnansweredCentralKeptWhileWelcomed) {
+  UnansweredCentral u;
+  EXPECT_FALSE(u.update(0, true, false));
+  // A welcome, or no central (or a pairing), starts over.
+  EXPECT_FALSE(u.update(BLE_UNANSWERED_MS - 1, true, true));
+  EXPECT_FALSE(u.update(BLE_UNANSWERED_MS, true, false));
+  EXPECT_FALSE(u.update(2 * BLE_UNANSWERED_MS - 1, true, false));
+  EXPECT_FALSE(u.update(2 * BLE_UNANSWERED_MS, false, false));
+  EXPECT_FALSE(u.update(3 * BLE_UNANSWERED_MS, true, false));
+  EXPECT_FALSE(u.update(10 * BLE_UNANSWERED_MS, true, true));
+}
+
 // ---- the link over a message port ---------------------------------------------------------------
 
 namespace {

@@ -504,7 +504,9 @@ peripheral role. `agentlink` stays USB only.
 - While the radio is up the CPU stays at full speed (the page turner does the same); auto-sleep is
   unchanged, so an idle reader still sleeps and the radio goes with it.
 - Advertising: every 100-150 ms for 30 s after the radio starts or a PC disconnects, then every
-  1-1.5 s. None while a PC is connected (one connection).
+  1-1.5 s. None while a PC is connected (one connection). A connected PC that does not welcome the
+  link within 60 s (pairing aside) is dropped so the reader advertises again; each further drop with
+  no welcome in between waits twice as long, up to 8 min.
 
 ### The Bluetooth tile
 
@@ -537,6 +539,7 @@ AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `b
 reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`, `ble mtu m` (each MTU
 exchange; `ready` can come before it),
 `ble params: interval i ms, latency l, timeout t ms` (at connect and each update), `ble params asked: …`,
+`ble central sent no welcome: dropped` (see Advertising above),
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
 `pair ok|failed`, `pair cancelled: advertising paused 30 s`, `pair refused: a bonded PC asked to
 pair (…)`, `pair window open 120 s (why): …`, `pair window open (Agents screen waits for the PC): …`,
