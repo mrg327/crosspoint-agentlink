@@ -726,6 +726,9 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+#ifdef BOARD_HAS_PSRAM
+  HalMemory::restartMinFreeTracking();  // the MEM log's PSRAM Min Free
+#endif
 
 #if defined(CROSSPOINT_AGENTLINK)
   agentlinksvc::setupSerial();
