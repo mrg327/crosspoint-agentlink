@@ -7,7 +7,12 @@
 //   0x00 | COBS(payload | crc16_be(payload)) | 0x00
 namespace agentlink {
 
-constexpr size_t MAX_PAYLOAD = 4096;
+// The largest envelope either way (hello caps.max_msg). A board with larger caps.tc limits raises it.
+#ifndef AGENTLINK_MAX_PAYLOAD
+#define AGENTLINK_MAX_PAYLOAD 4096
+#endif
+constexpr size_t MAX_PAYLOAD = AGENTLINK_MAX_PAYLOAD;
+static_assert(MAX_PAYLOAD >= 4096 && MAX_PAYLOAD <= 65535, "max_msg");
 // COBS of payload + CRC: n + 2 + ceil((n + 2) / 254) bytes.
 constexpr size_t cobsMaxEncoded(const size_t n) { return n + 2 + (n + 2 + 253) / 254; }
 constexpr size_t MAX_CHUNK = cobsMaxEncoded(MAX_PAYLOAD);

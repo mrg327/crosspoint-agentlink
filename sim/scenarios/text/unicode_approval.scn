@@ -1,0 +1,22 @@
+# caps.tc (proto 0.33, agentlink #28): the X4 Pro says Unicode text and longer limits in its hello,
+# then keeps a long approval with Cyrillic, typographic quotes and a glyph its fonts lack (U+FFFD).
+link script
+boot
+run 500
+expect tx hello {0: [0, 33], 2: {7: 8192, 12: {0: 1, 1: 120, 2: 640, 3: 48}}}
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv cbor {0: 6, 1: 95, 3: {0: 31, 1: 1, 2: 0, 3: "Шаг 3 из 4: «миграция» базы — проверка схемы “users” ✓", 4: "psql -c \"SELECT count(*) FROM users WHERE name LIKE 'Ж%'\" && ./migrate.sh --step 3 --dry-run=false --log /var/log/миграция.log && echo “готово” — 完了", 5: ["Да, выполнить «шаг 3»", "Нет — отменить"], 6: [0, 1]}}
+run 500
+expect model attentions.count == 1
+expect model attentions.0.title == "Шаг 3 из 4: «миграция» базы — проверка схемы “users” ✓"
+expect model attentions.0.text contains "echo “готово” — 完了"
+run 5000
+expect screen Home
+shot home
+tap 240 130
+run 500
+expect screen AgentDetail
+shot focus
