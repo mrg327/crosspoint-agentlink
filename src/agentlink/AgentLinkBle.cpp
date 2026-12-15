@@ -657,6 +657,11 @@ size_t otaWindow() {
 
 void setStandby(const bool on) { standbyWanted = on; }
 
+void dropCentral() {
+  const uint16_t h = conn.load();
+  if (up && h != NO_CONN && server) server->disconnect(h);
+}
+
 void setBulk(const bool on) {
   if (on == bulkWanted) return;
   bulkWanted = on;

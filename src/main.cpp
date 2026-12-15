@@ -1310,6 +1310,10 @@ void loop() {
 #if defined(CROSSPOINT_AGENTLINK)
     agentlinksvc::stop();  // USB Drive owns the USB PHY until its reboot
 #endif
+    // Light sleep stops the PLL the OTG controller clocks from, and its interrupt cannot wake the
+    // chip: a host enumerating or reading the drive would time out. Held until the reboot (and
+    // released by the main loop's holdAwake() if the handoff ever returns without one).
+    powerManager.holdAwake(true);
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
       lastInputTime = millis();
@@ -1547,7 +1551,9 @@ void loop() {
 #else
     const bool cpuHeld = pageturner::holdsCpu.load();
 #endif
-    powerManager.holdAwake(Frontlight.isOn());  // LEDC PWM stops in light sleep
+    // LEDC PWM stops in light sleep. Also the release of USB Drive's hold above, should its handoff
+    // ever return here without a reboot.
+    powerManager.holdAwake(Frontlight.isOn());
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity

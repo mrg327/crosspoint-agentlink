@@ -141,6 +141,9 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     tinyusb = packages_dir / "framework-arduinoespressif32-libs/esp32s3/include/arduino_tinyusb/tinyusb/src/tusb.h"
     if tinyusb.is_file():
         paths.append(tinyusb)
+    # The vendored copy a rebuilt core uses (components/arduino_tinyusb/README.md).
+    vendored = PROJECT_DIR / "components/arduino_tinyusb"
+    paths.extend(p for p in (vendored / "tinyusb/src/tusb.h", vendored / "include/tusb_config.h") if p.is_file())
     for name in (
         "AsyncUDP", "DNSServer", "ESPmDNS", "Ethernet", "FS", "Hash", "Network",
         "NetworkClientSecure", "Preferences", "SPI", "WebServer", "WiFi", "Wire",

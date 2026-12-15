@@ -14,7 +14,8 @@ C++20 (`-std=c++2a`), no exceptions or RTTI. Use `LOG_INF`, `LOG_DBG`, or
 
 Inspect the selected environment and inheritance in `platformio.ini`.
 USB-MSC profiles use the prebuilt Arduino/TinyUSB graph instead of the
-`firmware_tuned` core rebuild. Preserve pinned platforms, dependencies, and patches.
+`firmware_tuned` core rebuild; the fork's `agentlink-x4pro` is the exception (a rebuilt core
+with `components/arduino_tinyusb`, see its README). Preserve pinned platforms, dependencies, and patches.
 
 ### Critical Build Flags
 

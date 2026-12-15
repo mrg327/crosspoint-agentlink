@@ -94,6 +94,7 @@ TransportMode currentMode = static_cast<TransportMode>(CROSSPOINT_AGENTLINK_TRAN
 Transport chosen = Transport::None;
 #if defined(CROSSPOINT_AGENTLINK_BLE)
 agentlink::UsbFallback usbFallback;
+agentlink::UnansweredCentral bleUnanswered;
 #endif
 // A mode set with CMD:ALINK that differs from the build default is kept in NVS across reboots; one
 // equal to it removes the key.
@@ -330,6 +331,18 @@ void setupSerial() {
   agentday::begin();
 }
 
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+// After the link has read its input, so a welcome already queued counts.
+void dropUnansweredCentral(const uint32_t now) {
+  const bool held = agentlinkble::connected() && !agentlinkble::pairing().active;
+  const bool linked = bundle && bundle->via == Transport::Ble && bundle->link.state() == agentlink::LinkState::Linked;
+  if (bleUnanswered.update(now, held, linked)) {
+    LOG_INF("ALINK", "ble central sent no welcome: dropped");
+    agentlinkble::dropCentral();
+  }
+}
+#endif
+
 bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineCtx) {
   // The frontlight's pulses step here, whatever screen is in front, link or not.
   agentglow::tick();
@@ -412,6 +425,9 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
   }
 #endif
   if (!bundle) {
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+    dropUnansweredCentral(now);
+#endif
 #if defined(CROSSPOINT_AGENTLINK_OTA)
     agentlinkota::tick();  // timeouts and the rollback guard run without a link too
 #endif
@@ -420,6 +436,9 @@ bool tick(const bool usbPower, const agentlink::Link::LineFn lineFn, void* lineC
 
   if (bundle->via == Transport::Usb) bundle->link.setLineHandler(lineFn, lineCtx);
   bundle->link.tick(millis());
+#if defined(CROSSPOINT_AGENTLINK_BLE)
+  dropUnansweredCentral(now);
+#endif
   agentday::tick(bundle->link);
 #if defined(CROSSPOINT_AGENTLINK_OTA)
   agentlinkota::tick();

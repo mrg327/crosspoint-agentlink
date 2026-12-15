@@ -13,6 +13,10 @@ pio run -e agentlink -t upload     # the default X4/X3 build plus -DCROSSPOINT_A
 `platformio.agentlink.ini` defines the env; `platformio.ini` only gains it in `extra_configs`.
 Without the flag (`pio run -e default` and every upstream env) no AgentLink code is compiled in.
 
+Both envs rebuild the Arduino core (`custom_sdkconfig`) in a nested build. Pin its PlatformIO core
+once first, as CI does ([First-time toolchain setup](../contributing/getting-started.md#first-time-toolchain-setup));
+`scripts/check_pio_scons.py` stops a build early when the pins disagree.
+
 ## Xteink X4 Pro
 
 ```sh
@@ -55,10 +59,12 @@ What differs from the X4/X3:
   charger, which reads "unplugged" once the battery is full. On S3 the link follows the USB host
   instead (`HWCDC::isPlugged()`, the SOF watchdog), and treats it as gone only after 2 s without
   SOF, so the watchdog's short flaps do not drop the link.
-- **USB Drive.** Not in `agentlink-x4pro`: its rebuilt core (light sleep, research/power.md) has
-  no TinyUSB. In builds that have it, USB Drive hands the USB PHY to TinyUSB MSC. The main loop's exclusive-storage branch
-  calls `agentlinksvc::stop()`: the link is freed and stays off until the reboot that always ends
-  USB Drive; nothing writes or reads serial meanwhile.
+- **USB Drive.** USB Drive hands the USB PHY to TinyUSB MSC. In `agentlink-x4pro` the rebuilt core
+  (light sleep, research/power.md) gets TinyUSB from `components/arduino_tinyusb` (MSC only; its
+  README). Not yet tested on hardware there. The main loop's exclusive-storage branch calls
+  `agentlinksvc::stop()` and holds off light sleep (it stops the OTG controller's clock): the link
+  is freed and stays off until the reboot that always ends USB Drive; nothing writes or reads
+  serial meanwhile.
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
   USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
   right corner. Left/Right and touch reach it like the other tabs.
@@ -498,7 +504,9 @@ peripheral role. `agentlink` stays USB only.
 - While the radio is up the CPU stays at full speed (the page turner does the same); auto-sleep is
   unchanged, so an idle reader still sleeps and the radio goes with it.
 - Advertising: every 100-150 ms for 30 s after the radio starts or a PC disconnects, then every
-  1-1.5 s. None while a PC is connected (one connection).
+  1-1.5 s. None while a PC is connected (one connection). A connected PC that does not welcome the
+  link within 60 s (pairing aside) is dropped so the reader advertises again; each further drop with
+  no welcome in between waits twice as long, up to 8 min.
 
 ### The Bluetooth tile
 
@@ -531,6 +539,7 @@ AgentLink-XXXX: heap free a -> b`, `ble off (why)`, `ble deferred: heap …`, `b
 reconnects n)`, `ble disconnect (reason 0x..)`, `ble ready: subscribed, encrypted (mtu m)`, `ble mtu m` (each MTU
 exchange; `ready` can come before it),
 `ble params: interval i ms, latency l, timeout t ms` (at connect and each update), `ble params asked: …`,
+`ble central sent no welcome: dropped` (see Advertising above),
 `pair start: passkey 123456 on the screen` (the passkey only in builds with the serial test hooks),
 `pair ok|failed`, `pair cancelled: advertising paused 30 s`, `pair refused: a bonded PC asked to
 pair (…)`, `pair window open 120 s (why): …`, `pair window open (Agents screen waits for the PC): …`,
@@ -943,7 +952,7 @@ same field from the image it sends to tell an update from a rollback.
   sends the whole image.
 - The image must be an ESP32-S3 app for this board (the board tag) that carries the AgentLink marker
   (`AGENTLINK-OTA-DESK-V1;`, so an update cannot remove the update path).
-- Nothing is signed. The x4pro uses the prebuilt Arduino libraries, which have no signed-app
+- Nothing is signed. The x4pro's Arduino libraries (prebuilt, or rebuilt for light sleep) have no signed-app
   verification. Trust is the bonded LESC BLE link or the cable, plus the checks below.
 - No slot size, battery level or running hash goes over the wire.
 

@@ -97,6 +97,41 @@ class UsbFallback {
   uint32_t since = 0;
 };
 
+// A BLE central that holds the one connection but never welcomes the link (a daemon whose BLE task
+// hung, or a host that is not a daemon) stops the reader advertising to anyone else. After
+// BLE_UNANSWERED_MS connected without a welcome, the reader drops that central and advertises
+// again. Each further drop with no welcome in between waits twice as long, up to
+// BLE_UNANSWERED_MAX_MS, so a central that reconnects and stays silent costs little radio time.
+constexpr uint32_t BLE_UNANSWERED_MS = 60000;
+constexpr uint32_t BLE_UNANSWERED_MAX_MS = 8 * BLE_UNANSWERED_MS;
+
+class UnansweredCentral {
+ public:
+  // Once per pass. `held`: a central holds the connection (not while pairing); `linked`: the link
+  // is welcomed. True once per timeout: drop the central now.
+  bool update(const uint32_t nowMs, const bool held, const bool linked) {
+    if (linked) limit = BLE_UNANSWERED_MS;
+    if (!held || linked) {
+      timing = false;
+      return false;
+    }
+    if (!timing) {
+      timing = true;
+      since = nowMs;
+      return false;
+    }
+    if (nowMs - since < limit) return false;
+    timing = false;
+    if (limit < BLE_UNANSWERED_MAX_MS) limit *= 2;
+    return true;
+  }
+
+ private:
+  bool timing = false;
+  uint32_t since = 0;
+  uint32_t limit = BLE_UNANSWERED_MS;
+};
+
 constexpr const char* transportName(const Transport t) {
   return t == Transport::Usb ? "usb" : t == Transport::Ble ? "ble" : "none";
 }

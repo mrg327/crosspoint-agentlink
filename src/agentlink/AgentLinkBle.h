@@ -44,6 +44,8 @@ void setBulk(bool on);
 // The reader is idle (true): ask for the slow standby parameters (60-75 ms, latency 4, 5 s timeout);
 // false asks for the interactive ones. An update (setBulk) overrides standby. Main loop only.
 void setStandby(bool on);
+// Drop the connected central, if any; advertising restarts (fast) on the next tick.
+void dropCentral();
 
 struct Pairing {
   bool active = false;
