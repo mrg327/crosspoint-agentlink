@@ -215,6 +215,8 @@ void Link::reset() {
   outcome = CmdOutcome{};
   host[0] = '\0';
   minor = 0;
+  selected = 0;
+  follow = 0;
   welcomeKeys = false;
   welcomeReplies = false;
   kbOpenKid = 0;
@@ -612,6 +614,16 @@ uint32_t Link::fetchGraph(const uint32_t sid) {
   return id;
 }
 
+uint32_t Link::view(const uint32_t sid) {
+  if (sid == 0 || sid == selected || minor < FOLLOW_MINOR) return 0;
+  const uint32_t id = sendCmd(AL_CMD_OP_VIEW, sid, 0, -1, 0, 0, nullptr, 0);
+  if (id) {
+    selected = sid;
+    follow = 0;
+  }
+  return id;
+}
+
 uint32_t Link::cancel(const uint32_t sid, const uint32_t holdMs) {
   if (sid == 0 || holdMs < STOP_HOLD_MS) return 0;
   return sendCmd(AL_CMD_OP_CANCEL, sid, 0, -1, holdMs, 0, nullptr, 0);
@@ -888,6 +900,8 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
         mdl.clearAttentions();
         det = Detail{};
         detailCmdId = 0;
+        // A daemon that restarted has forgotten the selection; one that kept it sends sel again.
+        selected = 0;
         ++welcomes;
         if (fwHandler) fwHandler->fwLinked(true, now);
         changed();
@@ -990,6 +1004,9 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     case MT_GRAPH:
       decodeGraph(body, bodyLen);  // graphVersion(), not version()
       break;
+    case AL_MT_SEL:
+      decodeSel(body, bodyLen);  // polled with followPending(): no version bump
+      break;
     case AL_MT_PING:
       sendPong(small(id));
       break;
@@ -1002,6 +1019,29 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     default:
       break;  // types this device does not use (extensions, logs, batt)
   }
+}
+
+// sel {0: sid, ?1: by, ?2: uid}: sid 0 (none; by and uid absent) keeps the device where it is.
+void Link::decodeSel(const uint8_t* body, const size_t len) {
+  if (minor < FOLLOW_MINOR) return;
+  CborReader b(body, len);
+  size_t fields;
+  if (!b.readMap(fields)) return;
+  uint32_t sid = 0;
+  bool hasSid = false;
+  for (size_t i = 0; i < fields; ++i) {
+    uint64_t k;
+    if (!b.readUint(k)) return;
+    if (k == 0) {
+      if (!readSmall(b, sid)) return;
+      hasSid = true;
+    } else if (!b.skip()) {
+      return;
+    }
+  }
+  if (!hasSid) return;
+  selected = sid;
+  follow = sid;
 }
 
 bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re, const uint8_t win) {

@@ -480,10 +480,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 33], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 34], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "21"
+      "22"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -513,7 +513,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0b820606"
       "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001821"));  // [0, 33]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001822"));  // [0, 34]
 }
 
 // caps.tc (proto 0.33): the vector's limits encode as core's do; the X4 Pro's below.
@@ -2010,7 +2010,7 @@ TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
   EXPECT_EQ(MAX_ATTENTIONS, 4u);
   EXPECT_EQ(MAX_QUESTIONS, 6u);
   EXPECT_EQ(MAX_QUESTION_OPTS, 6u);
-  EXPECT_EQ(PROTO_MINOR, 33u);
+  EXPECT_EQ(PROTO_MINOR, 34u);
 }
 
 TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
@@ -2020,11 +2020,11 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
   fx.link = std::make_unique<Link>(fx.port, fx.cfg);
   fx.link->tick(fx.now);
   const auto body = bodyOf(fx.port.sent()[0]);
-  // proto [0, 33]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 8192,
+  // proto [0, 34]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 8192,
   // feats [focus, ack, approve, reply], feats_more [graph, usage], ql [6, 6], tc (the X4 Pro's limits)}
   const char* want =
       "a3"
-      "0082001821"
+      "0082001822"
       "01a4000101"
       "69787465696e6b2d7834"
       "0265312e302e30"
@@ -2999,4 +2999,207 @@ TEST(Keys32, MatchesCoreVectors) {
   EXPECT_EQ(k.link->kbTextPage().state, KbTextPage::State::Done);
   EXPECT_EQ(k.link->kbTextPage().selOff, 6u);
   EXPECT_STREQ(page, "hello there world");
+}
+
+// ---- vectors: the codec round trip (R5.1) --------------------------------------------------------
+
+namespace {
+// Reads one item and writes it again with the same writer calls the link uses.
+bool copyItem(CborReader& r, CborWriter& w, const int depth = 0) {
+  if (depth > CborReader::MAX_DEPTH) return false;
+  switch (r.peek()) {
+    case CborType::Uint: {
+      uint64_t v;
+      if (!r.readUint(v)) return false;
+      w.uint(v);
+      return true;
+    }
+    case CborType::Nint: {
+      int64_t v;
+      if (!r.readInt(v)) return false;
+      w.sint(v);
+      return true;
+    }
+    case CborType::Bytes: {
+      const uint8_t* s;
+      size_t n;
+      if (!r.readBytes(s, n)) return false;
+      w.bytes(s, n);
+      return true;
+    }
+    case CborType::Text: {
+      const char* s;
+      size_t n;
+      if (!r.readText(s, n)) return false;
+      w.text(s, n);
+      return true;
+    }
+    case CborType::Array: {
+      size_t n;
+      if (!r.readArray(n)) return false;
+      w.array(n);
+      for (size_t i = 0; i < n; ++i) {
+        if (!copyItem(r, w, depth + 1)) return false;
+      }
+      return true;
+    }
+    case CborType::Map: {
+      size_t n;
+      if (!r.readMap(n)) return false;
+      w.map(n);
+      for (size_t i = 0; i < 2 * n; ++i) {
+        if (!copyItem(r, w, depth + 1)) return false;
+      }
+      return true;
+    }
+    case CborType::Simple: {
+      bool v;
+      if (!r.readBool(v)) return false;
+      w.boolean(v);
+      return true;
+    }
+    case CborType::Invalid:
+      break;
+  }
+  return false;
+}
+}  // namespace
+
+// Proto 0.35 rich last messages (caps.rich, opt-in). The reader stays at minor 34 and never claims
+// caps.rich, so no daemon sends these to it: the link does not handle them (R5.2). They still pass
+// the codec round trip below.
+constexpr const char* SKIPPED_VECTORS[] = {"base/hello_rich", "base/session_last_message_rich", "base/cmd_blob",
+                                           "base/blob"};
+
+// Every vector of the pinned core (CORE_REV), base and extensions, decodes and re-encodes byte for
+// byte. The link's own encoders are held to the device-to-daemon vectors by the tests that name them
+// (cmd_*, hello_*, kb_*, fw_ack_*).
+TEST(Vectors, EveryVectorReencodesByteForByte) {
+  size_t n = 0;
+  for (const auto& v : VECTORS) {
+    const auto bytes = unhex(v.hex);
+    std::vector<uint8_t> out(bytes.size() + 16);
+    CborReader r(bytes.data(), bytes.size());
+    CborWriter w(out.data(), out.size());
+    ASSERT_TRUE(copyItem(r, w)) << v.path;
+    EXPECT_TRUE(r.atEnd()) << v.path;
+    ASSERT_TRUE(w.ok()) << v.path;
+    out.resize(w.size());
+    EXPECT_EQ(out, bytes) << v.path;
+    ++n;
+  }
+  EXPECT_EQ(n, sizeof(VECTORS) / sizeof(VECTORS[0]));
+  // The 0.34 vectors are in the corpus.
+  for (const char* p : {"base/cmd_view", "base/sel", "base/sel_none", "base/hello_text_caps"}) vec(p);
+  for (const char* p : SKIPPED_VECTORS) vec(p);
+}
+
+// A blob is not for a minor-34 reader: it changes nothing even after a welcome.
+TEST(Vectors, ASkippedRichBlobLeavesTheModelAlone) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  const uint32_t v = fx.link->version();
+  fx.deliver("base/blob");
+  EXPECT_EQ(fx.link->state(), LinkState::Linked);
+  EXPECT_EQ(fx.link->version(), v);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+// ---- session follow (proto 0.34, core PROTOCOL.md §6k) -------------------------------------------
+
+namespace {
+// A sel for `sid` alone, as a daemon of 0.34 sends it.
+void deliverSel(Fixture& fx, const uint32_t sid) {
+  uint8_t buf[32];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(AL_MT_SEL);
+  w.uint(3);
+  w.map(1);
+  w.uint(0);
+  w.uint(sid);
+  ASSERT_TRUE(w.ok());
+  const auto f = frameOf({buf, buf + w.size()});
+  fx.link->feed(f.data(), f.size(), fx.now);
+}
+}  // namespace
+
+TEST(Follow, ViewEncodesLikeTheVector) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  ASSERT_NE(fx.link->view(2), 0u);
+  const auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(sent[0], &type), bodyOf(unhex(vec("base/cmd_view").hex)));
+  EXPECT_EQ(type, AL_MT_CMD);
+  // The session the daemon already holds: nothing more to tell it.
+  EXPECT_EQ(fx.link->view(2), 0u);
+  EXPECT_EQ(fx.link->view(0), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+  ASSERT_NE(fx.link->view(1), 0u);
+}
+
+TEST(Follow, NoViewToADaemonBelow034) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR - 1);
+  fx.deliver("base/snapshot_two");
+  EXPECT_EQ(fx.link->view(2), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+  // A sel from it (it never sends one) is ignored too.
+  fx.deliver("base/sel");
+  EXPECT_EQ(fx.link->followPending(), 0u);
+}
+
+TEST(Follow, SelMovesTheDeviceWithoutAnEcho) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  const uint32_t v = fx.link->version();
+  fx.deliver("base/sel");  // sid 2, chosen on a desk
+  EXPECT_EQ(fx.link->followPending(), 2u);
+  EXPECT_EQ(fx.link->version(), v);  // polled, not a repaint
+  EXPECT_TRUE(fx.port.sent().empty());
+  fx.link->followDone();
+  EXPECT_EQ(fx.link->followPending(), 0u);
+  // The screen that jumped for it opens session 2: no view goes back.
+  EXPECT_EQ(fx.link->view(2), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+TEST(Follow, SelNoneHasNoUidAndKeepsTheDeviceWhereItIs) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  fx.deliver("base/sel");
+  fx.deliver("base/sel_none");  // {0: 0}: no by, no uid
+  EXPECT_EQ(fx.link->followPending(), 0u);
+  EXPECT_EQ(fx.link->state(), LinkState::Linked);
+  // Nothing is selected now: the user's pick of session 2 goes out again.
+  EXPECT_NE(fx.link->view(2), 0u);
+}
+
+TEST(Follow, TheUsersOwnPickWinsOverAWaitingSel) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  deliverSel(fx, 9);  // not here yet: it waits
+  EXPECT_EQ(fx.link->followPending(), 9u);
+  EXPECT_EQ(fx.link->model().find(9), nullptr);
+  ASSERT_NE(fx.link->view(1), 0u);
+  EXPECT_EQ(fx.link->followPending(), 0u);
+}
+
+TEST(Follow, AWelcomeForgetsTheSelection) {
+  Fixture fx;
+  welcomeAt(fx, FOLLOW_MINOR);
+  fx.deliver("base/snapshot_two");
+  ASSERT_NE(fx.link->view(2), 0u);
+  welcomeAt(fx, FOLLOW_MINOR);  // a daemon restart forgets it
+  EXPECT_NE(fx.link->view(2), 0u);
+  fx.link->reset();
+  EXPECT_EQ(fx.link->followPending(), 0u);
 }

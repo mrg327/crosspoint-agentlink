@@ -106,7 +106,7 @@ an older one gets the 0.28 keyboard and pick-only forms.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 33]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits)), class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 34]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits); session follow: [Proto 0.34](#proto-034-session-follow)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -317,7 +317,7 @@ an older one gets the 0.28 keyboard and pick-only forms.
   pong to the daemon's 5 s pings, a new hello after 12 s of silence (on BLE, where the daemon does
   not ping: its own ping after 60 s quiet, a hello after two unanswered), and a fresh hello (so a fresh
   welcome and snapshot) when a frame arrives damaged. Unplugged, the link is freed: the only cost is
-  a connection check per loop pass. hello: proto `[0, 33]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits)), class desk, feats focus, ack, approve,
+  a connection check per loop pass. hello: proto `[0, 34]` (with `caps.ql`, see [Proto 0.32](#proto-032-editing-any-word-and-typed-answers), and `caps.tc`, see [Proto 0.33](#proto-033-text-limits); session follow: [Proto 0.34](#proto-034-session-follow)), class desk, feats focus, ack, approve,
   reply, and keys (8, inside `feats`' 0..8; the daemon gates it on proto ≥ 0.7) on a touch screen
   (the X4 Pro); `uid` is the chip MAC (6 bytes) then two zero bytes. 0.27 is KEYS editing (core
   e9b4fe9): the daemon sends `kb_cands.line`, a `kb_cands` before each `kb_pick` / `kb_del` /
@@ -356,9 +356,24 @@ an older one gets the 0.28 keyboard and pick-only forms.
   The USB RX queue is 6 KB from boot (it must exist before `Serial.begin`). Total ~22 KB, under the
   40 KB budget.
 
+## Proto 0.34: session follow
+
+Core PROTOCOL.md §6k. `PROTO_MINOR` is 34. Several devices can show the same session:
+
+- When the user opens a session on the reader (a Deck row, Home's lead, or a swipe on an agent's
+  head), the reader sends `cmd view` with its sid, and the other devices follow.
+- When the user picks a session on another device, the daemon sends `sel`. On the Deck or an
+  agent's Focus screen, the reader opens that session and sends nothing back. It waits while the
+  user is on a request or in the middle of an act, and waits for a session it does not have yet.
+- `sel` with sid 0 (nothing selected, no uid) keeps the reader where it is.
+- A book, Home and the other screens do not follow: reading is not disturbed.
+- A daemon below 0.34 gets no `cmd view`, and the reader ignores a `sel` from it.
+
+The proto 0.35 rich last messages (`caps.rich`, `blob`) are not claimed, so the daemon sends none.
+
 ## Proto 0.33: text limits
 
-Core PROTOCOL.md hello `caps.tc` (agentlink #28). `PROTO_MINOR` is 33. The hello says, in
+Core PROTOCOL.md hello `caps.tc` (agentlink #28), from proto 0.33. The hello says, in
 `caps.tc`, the charset the reader draws and how many UTF-8 bytes of each agent text it keeps
 (`AGENTLINK_TC_*` in `lib/AgentLink/include/AgentLink/Model.h`; a missing key is the protocol
 default). The daemon cuts a longer text on a character boundary and ends it with "…".

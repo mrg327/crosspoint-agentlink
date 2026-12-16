@@ -84,6 +84,13 @@ void Model::endSnapshot() {
   nSessions = w;
 }
 
+const Session* Model::find(const uint32_t sid) const {
+  for (size_t i = 0; i < nSessions; ++i) {
+    if (sessions[i].sid == sid) return &sessions[i];
+  }
+  return nullptr;
+}
+
 Session* Model::sessionFor(const uint32_t sid, const bool create, const int rankHint) {
   for (size_t i = 0; i < nSessions; ++i) {
     if (sessions[i].sid == sid) return &sessions[i];

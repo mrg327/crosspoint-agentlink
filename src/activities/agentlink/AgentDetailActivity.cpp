@@ -89,6 +89,10 @@ void AgentDetailActivity::onEnter() {
     finish();  // answered meanwhile: back to the keyboard
     return;
   }
+  // Opened by the user (or for a sel, which view() does not echo): the other devices follow.
+  if (!requestOnly) {
+    if (Link* link = agentlinksvc::link()) link->view(sid);
+  }
   // It opens on the Request leaf when the agent has a waiting request, otherwise on Now.
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
   if (!restorePicks()) applyDefaultPicks();
@@ -797,9 +801,16 @@ bool AgentDetailActivity::switchAgent(const int step) {
   }
   const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
   if (next == at) return false;
+  showAgent(m.session(order[next]).sid);
+  agentlinksvc::link()->view(sid);  // the user's own pick: the other devices follow (proto 0.34)
+  return true;
+}
+
+void AgentDetailActivity::showAgent(const uint32_t to) {
+  const agentlink::Model& m = agentlinksvc::link()->model();
   dropHold();
   closeSheet();
-  sid = m.session(order[next]).sid;
+  sid = to;
   const Attention* a = m.attentionForSession(sid);
   rid = a ? a->rid : 0;
   leaf = rid ? FocusLeaf::Request : FocusLeaf::Now;
@@ -824,7 +835,6 @@ bool AgentDetailActivity::switchAgent(const int step) {
     layout();
   }
   repaint();
-  return true;
 }
 
 void AgentDetailActivity::showLeaf(const FocusLeaf to) {
@@ -1008,6 +1018,23 @@ bool AgentDetailActivity::advanceAfterPick(const Button& pressed) {
   return false;
 }
 
+bool AgentDetailActivity::followSel(Link& link) {
+  const uint32_t to = link.followPending();
+  if (to == 0) return false;
+  if (to == sid) {
+    link.followDone();
+    return false;
+  }
+  // Not while the user is on a request or in the middle of an act; the sel waits (PROTOCOL.md §6k).
+  const bool busy = requestOnly || hold.active() || pendingCmd || pendingAnswers || handedCmd ||
+                    (rid != 0 && leaf == FocusLeaf::Request);
+  if (busy || !link.model().find(to)) return false;
+  link.followDone();
+  trailSel = -1;
+  showAgent(to);
+  return true;
+}
+
 void AgentDetailActivity::loop() {
   Link* link = agentlinksvc::link();
   if (!link) {
@@ -1030,6 +1057,7 @@ void AgentDetailActivity::loop() {
     repaint();
     return;
   }
+  if (followSel(*link)) return;
   if (advanceAt && static_cast<long>(millis() - advanceAt) >= 0) {
     advanceAt = 0;
     if (!hold.active() && leaf == FocusLeaf::Request && nextQuestion(false)) return;

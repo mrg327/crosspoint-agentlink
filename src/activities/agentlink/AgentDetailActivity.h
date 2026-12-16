@@ -9,6 +9,10 @@
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
+namespace agentlink {
+class Link;
+}
+
 // Focus (docs/agentlink/overhaul/PLAN.md 7.5 to 7.7): one agent as leaves you turn, drawn by
 // lib/AgentUi (Focus.h). A rail (back, the agent's name and mark, the seconds left to answer, a
 // "1/3" pill when several requests wait, the battery), the leaf tabs, and the leaf.
@@ -109,6 +113,10 @@ class AgentDetailActivity final : public Activity {
   bool switchRequest(int step);
   // Moves to the agent `step` places on in the Deck's order; false when there is no other.
   bool switchAgent(int step);
+  // Shows agent `to` from its Now (or Request) leaf, as a fresh open does.
+  void showAgent(uint32_t to);
+  // Proto 0.34: a session chosen on another device opens here, unless the user is busy. True: shown.
+  bool followSel(agentlink::Link& link);
   // Shows leaf `to` (when there is one), or turns `step` leaves from the current one.
   void showLeaf(agentui::FocusLeaf to);
   void turnLeaf(int step);

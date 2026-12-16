@@ -282,6 +282,7 @@ class Model {
   // Returns the slot for `sid`, inserting a reset one when absent (and `create`); nullptr when the
   // model is full and the session cannot displace a lower-ranked one.
   Session* sessionFor(uint32_t sid, bool create, int rankHint);
+  const Session* find(uint32_t sid) const;
   void markSeen(const Session* s);
   void removeSession(uint32_t sid);
 
