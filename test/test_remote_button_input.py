@@ -231,10 +231,10 @@ int main() {
 }
 """
 harness = harness.replace("POWER_ACTIONS", power_actions)
-manager_source = (ROOT / "src/activities/ActivityManager.cpp").read_text()
+manager_source = (ROOT / "src/activities/ActivityManagerRoutes.cpp").read_text()
 remote_turn = "bool ActivityManager::remoteTurn(" + manager_source.split(
     "bool ActivityManager::remoteTurn(", 1
-)[1].split("bool ActivityManager::handleForcedRefresh()", 1)[0]
+)[1]
 harness = harness.replace("int main() {", r"""
 #include <atomic>
 #include <memory>

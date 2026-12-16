@@ -6,9 +6,9 @@
 #include "AgentLink/agentlink_names.h"
 
 // The device's copy of the daemon's state, bounded: at most MAX_SESSIONS sessions and MAX_ATTENTIONS
-// waiting requests (build flags: 8 and 2 by default, for a board without PSRAM; the X4 Pro sets 12 and 4). String caps
-// are the protocol's own limits (CDDL comments), plus the terminator, so text from the daemon is normally kept whole; a
-// longer one is cut on a UTF-8 boundary.
+// waiting requests (build flags: 8 and 2 by default, for a board without PSRAM; the X4 Pro sets 15 and 4). String caps
+// are the protocol's own limits (CDDL comments) or the caps.tc limits below, plus the terminator, so text from the
+// daemon is normally kept whole; a longer one is cut on a UTF-8 boundary.
 namespace agentlink {
 
 #ifndef AGENTLINK_MAX_SESSIONS
@@ -37,7 +37,75 @@ constexpr size_t MAX_QUESTION_OPTS = AGENTLINK_MAX_QUESTION_OPTS;
 constexpr size_t QUESTION_DESC_CAP = AGENTLINK_QUESTION_DESC_CAP;
 static_assert(MAX_QUESTIONS >= 1 && MAX_QUESTIONS <= 8, "answer picks and tx are 8-bit masks");
 static_assert(MAX_QUESTION_OPTS >= 2 && MAX_QUESTION_OPTS <= 8, "a pick is an 8-bit mask");
-static_assert(QUESTION_DESC_CAP >= 1 && QUESTION_DESC_CAP <= 121, "ask_opt d is <= 120 bytes");
+
+// Text limits, in UTF-8 bytes, told to the daemon in hello caps.tc (proto 0.33). The defaults are the
+// protocol's; a board that shows more raises some (each at most 4x its default). The charset is
+// AL_CHARSET_LATIN1 (folded text, as before 0.33) or AL_CHARSET_UNICODE (text as the agent wrote it).
+#ifndef AGENTLINK_TC_CHARSET
+#define AGENTLINK_TC_CHARSET 0
+#endif
+#ifndef AGENTLINK_TC_TITLE
+#define AGENTLINK_TC_TITLE 40
+#endif
+#ifndef AGENTLINK_TC_TEXT
+#define AGENTLINK_TC_TEXT 160
+#endif
+#ifndef AGENTLINK_TC_OPT
+#define AGENTLINK_TC_OPT 24
+#endif
+#ifndef AGENTLINK_TC_AH
+#define AGENTLINK_TC_AH 16
+#endif
+#ifndef AGENTLINK_TC_AQ
+#define AGENTLINK_TC_AQ 160
+#endif
+#ifndef AGENTLINK_TC_AL
+#define AGENTLINK_TC_AL 48
+#endif
+#ifndef AGENTLINK_TC_AD
+#define AGENTLINK_TC_AD 120
+#endif
+#ifndef AGENTLINK_TC_REPO
+#define AGENTLINK_TC_REPO 32
+#endif
+#ifndef AGENTLINK_TC_BR
+#define AGENTLINK_TC_BR 32
+#endif
+#ifndef AGENTLINK_TC_SUM
+#define AGENTLINK_TC_SUM 80
+#endif
+#ifndef AGENTLINK_TC_SQ
+#define AGENTLINK_TC_SQ 120
+#endif
+// caps.tc keys 1..11, in key order.
+enum TextField : uint8_t {
+  TC_TITLE,
+  TC_TEXT,
+  TC_OPT,
+  TC_AH,
+  TC_AQ,
+  TC_AL,
+  TC_AD,
+  TC_REPO,
+  TC_BR,
+  TC_SUM,
+  TC_SQ,
+  TC_FIELDS
+};
+constexpr uint16_t TC_DEFAULT[TC_FIELDS] = {40, 160, 24, 16, 160, 48, 120, 32, 32, 80, 120};
+constexpr uint16_t TC_LIMIT[TC_FIELDS] = {AGENTLINK_TC_TITLE, AGENTLINK_TC_TEXT, AGENTLINK_TC_OPT, AGENTLINK_TC_AH,
+                                          AGENTLINK_TC_AQ,    AGENTLINK_TC_AL,   AGENTLINK_TC_AD,  AGENTLINK_TC_REPO,
+                                          AGENTLINK_TC_BR,    AGENTLINK_TC_SUM,  AGENTLINK_TC_SQ};
+constexpr uint8_t TC_CHARSET = AGENTLINK_TC_CHARSET;
+constexpr bool tcLimitsValid() {
+  for (int i = 0; i < TC_FIELDS; ++i) {
+    if (TC_LIMIT[i] < 1 || TC_LIMIT[i] > 4 * TC_DEFAULT[i]) return false;
+  }
+  return true;
+}
+static_assert(tcLimitsValid(), "each caps.tc limit is 1..4x its default");
+static_assert(TC_CHARSET == AL_CHARSET_LATIN1 || TC_CHARSET == AL_CHARSET_UNICODE, "caps.tc cs");
+static_assert(QUESTION_DESC_CAP >= 1 && QUESTION_DESC_CAP <= TC_LIMIT[TC_AD] + 1, "ask_opt d is <= tc ad bytes");
 constexpr size_t DETAIL_MAX = 4096;
 constexpr size_t MAX_REPLIES = 3;  // session.rp: the agent's suggested answers to its question
 constexpr size_t GRAPH_MAX_NODES = 64;
@@ -95,15 +163,15 @@ struct Session {
   // seconds (0 = unknown).
   Step steps[MAX_STEPS] = {};
   uint32_t stepAt[MAX_STEPS] = {};
-  char repo[33] = {};
+  char repo[TC_LIMIT[TC_REPO] + 1] = {};
   char tool[25] = {};
-  char sum[81] = {};
-  char q[121] = {};
+  char sum[TC_LIMIT[TC_SUM] + 1] = {};
+  char q[TC_LIMIT[TC_SQ] + 1] = {};
   char hostName[17] = {};
-  char br[33] = {};               // branch (key 5)
-  char mdl[17] = {};              // the model's short name (key 22); "" = unknown
-  char rp[MAX_REPLIES][25] = {};  // suggested replies (key 18)
-  char qd[49] = {};               // the queued message's start (key 35); "" = none
+  char br[TC_LIMIT[TC_BR] + 1] = {};  // branch (key 5)
+  char mdl[17] = {};                  // the model's short name (key 22); "" = unknown
+  char rp[MAX_REPLIES][25] = {};      // suggested replies (key 18)
+  char qd[49] = {};                   // the queued message's start (key 35); "" = none
   // The agent's last message (proto 0.18, keys 36-38): its id (0 = none), its length as cleaned
   // and its start (≤ 160 bytes; "" under privacy meta while ll still says one exists).
   uint32_t lm = 0;
@@ -152,9 +220,9 @@ inline bool isFinished(const uint8_t state) { return state == AL_SESS_STATE_DONE
 enum class QuestionKind : uint8_t { Choice = 0, Bool = 1, Text = 2, Number = 3 };
 
 struct Question {
-  char header[17] = {};
-  char text[161] = {};
-  char opts[MAX_QUESTION_OPTS][49] = {};
+  char header[TC_LIMIT[TC_AH] + 1] = {};
+  char text[TC_LIMIT[TC_AQ] + 1] = {};
+  char opts[MAX_QUESTION_OPTS][TC_LIMIT[TC_AL] + 1] = {};
   char descs[MAX_QUESTION_OPTS][QUESTION_DESC_CAP] = {};
   char defText[49] = {};  // dt: a text or number question's default
   uint8_t optCount = 0;
@@ -189,9 +257,9 @@ struct Attention {
   uint32_t addN = 0;    // lines the edit adds (key 20, with a diff)
   uint32_t delN = 0;    // lines it removes (key 21)
   char note[121] = {};  // the agent's own description of the call (key 19); "" = none
-  char title[41] = {};
-  char text[161] = {};
-  char opts[MAX_OPTS][25] = {};
+  char title[TC_LIMIT[TC_TITLE] + 1] = {};
+  char text[TC_LIMIT[TC_TEXT] + 1] = {};
+  char opts[MAX_OPTS][TC_LIMIT[TC_OPT] + 1] = {};
   char rule[161] = {};
   Question questions[MAX_QUESTIONS];
 

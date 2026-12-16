@@ -15,13 +15,8 @@ namespace ag = agentglyph;
 using agentlink::Attention;
 using agentlink::Session;
 
-void copy(char* dst, const size_t cap, const char* src) {
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  agentlink::copyText(dst, cap, src, strlen(src));
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copy(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 // What does not come from the model: the battery, Blot, the books, the dock, the words.
 void fillFixed(HomeView& out, const HomeInputs& in) {

@@ -46,6 +46,7 @@
 #include "CrossPointState.h"
 #include "KOReaderCredentialStore.h"
 #include "LcpPassphraseStore.h"
+#include "MainLoopActions.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
@@ -58,16 +59,13 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "agentlink/AgentDay.h"
 #include "agentlink/AgentLinkService.h"
+#include "agentlink/AgentLoop.h"
 #include "agentlink/StallGuard.h"
 #if defined(CROSSPOINT_AGENTLINK_DRAINLOG)
 #include "agentlink/DrainLog.h"
 #endif
 #if defined(CROSSPOINT_AGENTLINK_OTA)
-#include "activities/agentlink/AgentOtaActivity.h"
 #include "agentlink/AgentLinkOta.h"
-#endif
-#if defined(CROSSPOINT_AGENTLINK_BLE)
-#include "activities/agentlink/AgentPairActivity.h"
 #endif
 #endif
 #include "components/UITheme.h"
@@ -92,7 +90,8 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024)
 
 GfxRenderer renderer(display);
 MappedInputManager mappedInputManager(gpio, renderer);
-ActivityManager activityManager(renderer, mappedInputManager);
+static TaskRenderScheduler renderScheduler;
+ActivityManager activityManager(renderer, mappedInputManager, renderScheduler);
 FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
@@ -256,15 +255,6 @@ void restartToHomeAfterStorageHandoff() {
   delay(50);
   handoffUsbOtgToSerialJtag();
   ESP.restart();
-}
-
-void toggleFrontlight() {
-  if (!Frontlight.present()) return;
-  const bool lightOn = !Frontlight.isOn();
-  Frontlight.setOn(lightOn);
-  SETTINGS.frontlightOn = lightOn ? 1 : 0;
-  SETTINGS.saveToFile();
-  LOG_INF("LIGHT", "Frontlight toggled %s", lightOn ? "on" : "off");
 }
 
 // Applies the slide switch's position to the bound function at boot, on each
@@ -1360,13 +1350,8 @@ void loop() {
   // Handle incoming serial commands,
   // nb: we use logSerial from logging to avoid deprecation warnings
 #if defined(CROSSPOINT_AGENTLINK)
-  const bool agentlinkOwnsSerial = agentlinksvc::tick(usbPower, &onAgentLinkLine, &remoteActed);
-#if defined(CROSSPOINT_AGENTLINK_BLE)
-  AgentPairActivity::showIfPairing(renderer, mappedInputManager);
-#endif
-#if defined(CROSSPOINT_AGENTLINK_OTA)
-  AgentOtaActivity::showIfUpdating(renderer, mappedInputManager);
-#endif
+  const bool agentlinkOwnsSerial =
+      agentloop::step(renderer, mappedInputManager, usbPower, &onAgentLinkLine, &remoteActed);
 #else
   constexpr bool agentlinkOwnsSerial = false;
 #endif
@@ -1485,29 +1470,7 @@ void loop() {
   }
 #endif
 
-  // Refresh screen when power button is short-pressed with FORCE_REFRESH setting.
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight) {
-    toggleFrontlight();
-  }
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
-      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
-       mappedInputManager.wasPowerSingleClick())) {
-    LOG_DBG("MAIN", "Manual screen refresh triggered");
-    if (!activityManager.handleForcedRefresh()) {
-      RenderLock lock;
-      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-    }
-  }
-
-  // Refresh the battery icon when USB is plugged or unplugged.
-  // Placed after sleep guards so we never queue a render that won't be processed.
-  // Not while reading: there a repaint is a full page re-render (visible
-  // flash, the AA pass re-running, and a frontlight dip under the refresh
-  // load); the reader's status bar picks the charging state up on the next
-  // page turn instead.
-  if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) {
-    activityManager.requestUpdate();
-  }
+  mainloop::screenActions(renderer, mappedInputManager, activityManager);
 
   const unsigned long activityStartTime = millis();
   activityManager.loop();

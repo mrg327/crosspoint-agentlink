@@ -122,4 +122,11 @@ Examples are in `sim/scenarios/_smoke/` (they test the runner and run only when 
 
 - `sim/runner/`: scenario parser, interpreter, CBOR notation, PNG and golden compare, the scripted
   link port, and `main.cpp`. Tests: `sim/runner/test/runner_test.cpp`.
+- `sim/app/`: the firmware's globals and boot. The screen stack (`ActivityManager.cpp`), the
+  AgentLink core (`AgentLinkCore.cpp`) and the loop steps (`AgentLoop.cpp`, `MainLoopActions.cpp`)
+  are the device's own code. The sim supplies only the parts that differ: an inline render
+  scheduler and routes to the screens it does not have (`SimActivityRoutes.cpp`), the USB transport
+  and no-op radio calls (`SimAgentLinkService.cpp`), and link-time stubs (`SimStubs.cpp`). Settings use the device's `PrefsSettingsStore` over the
+  Preferences shim. The inline scheduler renders on the calling thread, so the sim does not test the
+  device's render-task handoff or the rule that `requestUpdateAndWait()` must not hold the render lock.
 - `scripts/sim`: the command line above.

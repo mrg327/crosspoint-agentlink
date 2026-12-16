@@ -1,0 +1,41 @@
+# Issue #9: a 6 x 6 form (caps.ql on the X4 Pro), each question with Other: 6 x 7 acts plus Send
+# and More. 20 acts left Q6 without its options and the form without Send. Q1's header is 16 bytes
+# ending in the daemon's "…"; Q2 has none, so the summary shows its text cut with an ellipsis.
+link script
+boot
+run 500
+expect tx hello
+# welcome_keys with proto minor 32 (keys on): Other is offered
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv cbor {0: 6, 1: 42, 3: {0: 31, 1: 3, 2: 1, 3: "6 questions", 4: "Six questions", 6: [2], 9: 60000, 10: 60000, 16: [{0: "Q1 Очень…", 1: "Первый вопрос: очень длинный?", 2: [{0: "Q1 option 1"}, {0: "Q1 option 2"}, {0: "Q1 option 3"}, {0: "Q1 option 4"}, {0: "Q1 option 5"}, {0: "Q1 option 6"}], 5: 1, 7: true}, {0: "", 1: "Which of these long questions has no header of its own at all?", 2: [{0: "Q2 option 1"}, {0: "Q2 option 2"}, {0: "Q2 option 3"}, {0: "Q2 option 4"}, {0: "Q2 option 5"}, {0: "Q2 option 6"}], 5: 1, 7: true}, {0: "Q3", 1: "Question 3?", 2: [{0: "Q3 option 1"}, {0: "Q3 option 2"}, {0: "Q3 option 3"}, {0: "Q3 option 4"}, {0: "Q3 option 5"}, {0: "Q3 option 6"}], 5: 1, 7: true}, {0: "Q4", 1: "Question 4?", 2: [{0: "Q4 option 1"}, {0: "Q4 option 2"}, {0: "Q4 option 3"}, {0: "Q4 option 4"}, {0: "Q4 option 5"}, {0: "Q4 option 6"}], 5: 1, 7: true}, {0: "Q5", 1: "Question 5?", 2: [{0: "Q5 option 1"}, {0: "Q5 option 2"}, {0: "Q5 option 3"}, {0: "Q5 option 4"}, {0: "Q5 option 5"}, {0: "Q5 option 6"}], 5: 1, 7: true}, {0: "Q6", 1: "Question 6?", 2: [{0: "Q6 option 1"}, {0: "Q6 option 2"}, {0: "Q6 option 3"}, {0: "Q6 option 4"}, {0: "Q6 option 5"}, {0: "Q6 option 6"}], 5: 1, 7: true}]}}
+run 1500
+expect model attentions.0.questions == 6
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+shot q1
+swipe 400 300 80 300
+run 600
+swipe 400 300 80 300
+run 600
+swipe 400 300 80 300
+run 600
+swipe 400 300 80 300
+run 600
+swipe 400 300 80 300
+run 600
+shot q6
+swipe 400 300 80 300
+run 600
+shot summary
+hold 370 760 1600
+run 800
+expect tx cmd {0: 19, 1: 3, 2: 31, 7: [1, 1, 1, 1, 1, 1]} id $form
+recv cbor {0: 9, 1: 210, 2: $form, 3: {0: true}}
+recv cbor {0: 7, 1: 211, 3: {0: 31, 1: 1}}
+run 1500
+expect model attentions.count == 0

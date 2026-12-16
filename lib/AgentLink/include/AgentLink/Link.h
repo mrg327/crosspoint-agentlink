@@ -12,9 +12,14 @@
 namespace agentlink {
 
 class CborReader;
+class CborWriter;
+
+// Writes hello caps.tc (proto 0.33): {0: cs, key: limit...} with only the limits that differ from the
+// protocol default (TC_DEFAULT; field i is key i + 1).
+void writeTextCaps(CborWriter& w, uint8_t cs, const uint16_t (&limits)[TC_FIELDS]);
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 32;
+constexpr uint32_t PROTO_MINOR = 33;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.

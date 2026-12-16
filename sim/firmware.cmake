@@ -1,6 +1,7 @@
 # The firmware sources the sim compiles for real. Globs, so new activity files join automatically.
-# What is NOT here is replaced in sim/hal (hardware) or sim/app (the scheduler, the AgentLink
-# service's radio/NVS side, and link-time stubs for reader code an empty SD card never reaches).
+# What is NOT here is replaced in sim/hal (hardware) or sim/app (the inline render scheduler and
+# screen routes, the AgentLink USB transport and radio stubs, and link-time stubs for reader code
+# an empty SD card never reaches).
 
 file(GLOB FW_SRC CONFIGURE_DEPENDS
   "${REPO}/src/activities/agentlink/*.cpp"
@@ -25,12 +26,16 @@ list(FILTER FW_SRC EXCLUDE REGEX "/lib/I18n/I18nStrings\\.cpp$")
 list(APPEND FW_SRC
   "${REPO}/lib/I18n/I18nStrings.cpp"
   "${REPO}/src/activities/Activity.cpp"
+  "${REPO}/src/activities/ActivityManager.cpp"
   "${REPO}/src/activities/util/FrontlightPanelActivity.cpp"
   "${REPO}/src/util/ButtonNavigator.cpp"
   "${REPO}/src/MappedInputManager.cpp"
   "${REPO}/src/CrossPointSettings.cpp"
   "${REPO}/src/agentlink/AgentDay.cpp"
   "${REPO}/src/agentlink/AgentGlow.cpp"
+  "${REPO}/src/agentlink/AgentLinkCore.cpp"
+  "${REPO}/src/agentlink/AgentLoop.cpp"
+  "${REPO}/src/MainLoopActions.cpp"
   "${REPO}/lib/hal/HalDisplay.cpp"
   "${REPO}/lib/hal/HalGPIO.cpp"
   "${REPO}/lib/hal/HalFrontlight.cpp"
