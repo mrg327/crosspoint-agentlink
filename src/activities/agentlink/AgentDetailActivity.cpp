@@ -2,6 +2,7 @@
 #include "AgentDetailActivity.h"
 
 #include <AgentLink/Link.h>
+#include <AgentUi/Text.h>
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
@@ -27,6 +28,12 @@ using agentui::FocusHit;
 using agentui::FocusLeaf;
 
 namespace {
+uint32_t labelHash(const char* label) {
+  agentlink::Fnv h;
+  h.add(label);
+  return h.value();
+}
+
 const agentlink::Session* sessionOf(const agentlink::Model& m, const uint32_t sid) {
   for (size_t i = 0; i < m.sessionCount(); ++i) {
     if (m.session(i).sid == sid) return &m.session(i);
@@ -133,9 +140,11 @@ void AgentDetailActivity::rebuild() {
   }
 
   buttonCount = 0;
+  // Each button's label goes straight to its act in the view (the button keeps only its hash).
   const auto add = [this](const Kind kind, const char* label, const uint16_t hold, const uint8_t ba = 0,
                           const uint8_t bb = 0) {
     if (buttonCount >= static_cast<int>(MAX_BUTTONS)) return;
+    agentui::FocusActView& act = view.acts[buttonCount];
     Button& b = buttons[buttonCount++];
     b = Button{};
     b.kind = kind;
@@ -144,7 +153,8 @@ void AgentDetailActivity::rebuild() {
     b.holdMs = hold;
     b.rid = rid;
     b.sid = sid;
-    snprintf(b.label, sizeof(b.label), "%s", label);
+    b.label = labelHash(label);
+    agentui::cutAtWord(label, act.label, sizeof(act.label));
   };
 
   if (a && leaf == FocusLeaf::Request) {
@@ -172,7 +182,8 @@ void AgentDetailActivity::rebuild() {
           if (qu.other && typedOk) {
             // A draft answers the question only while no option is picked (picking one locally
             // clears the typed choice -- it is just not sent, the daemon still has it).
-            char label[56];
+            // Whole here; add() cuts it to the act with an ellipsis.
+            char label[agentlink::DRAFT_PREVIEW_MAX + 32];
             if (hasDraft && picks[q] == 0) {
               snprintf(label, sizeof(label), "%s: %s", tr(STR_AGENTS_OTHER), draft->preview[q]);
             } else {
@@ -290,7 +301,7 @@ void AgentDetailActivity::rebuild() {
       b.off = v.acts[i].off;
       b.holdMs = agentui::focusCommand(v, i).holdMs;
       b.sid = sid;
-      snprintf(b.label, sizeof(b.label), "%s", v.acts[i].label);
+      b.label = labelHash(v.acts[i].label);
       // The bar's word under each mark (the user test could not guess the marks).
       const char* word = nullptr;
       switch (v.acts[i].act) {
@@ -325,7 +336,12 @@ void AgentDetailActivity::rebuild() {
   for (int i = 0; requestShown && i < buttonCount; ++i) {
     const Button& b = buttons[i];
     agentui::FocusActView& out = v.acts[i];
-    out = agentui::FocusActView{};
+    // The label add() left here stays where the act shows it.
+    agentui::FocusActView fresh;
+    if (b.kind == Kind::Option || b.kind == Kind::Toggle || b.kind == Kind::Answer || onSheet(b)) {
+      memcpy(fresh.label, out.label, sizeof(fresh.label));
+    }
+    out = fresh;
     out.a = b.a;
     out.b = b.b;
     out.holdMs = b.holdMs;
@@ -375,9 +391,6 @@ void AgentDetailActivity::rebuild() {
         break;
       case Kind::Now:
         break;  // the Now leaf's own acts
-    }
-    if (b.kind == Kind::Option || b.kind == Kind::Toggle || b.kind == Kind::Answer || onSheet(b)) {
-      agentlink::copyText(out.label, sizeof(out.label), b.label, strlen(b.label));
     }
   }
   v.selected = mappedInput.hasTouch() ? -1 : static_cast<int8_t>(selected);
@@ -1247,7 +1260,7 @@ bool AgentDetailActivity::effectShown() const {
 
 bool AgentDetailActivity::sameButton(const Button& x, const Button& y) {
   return x.kind == y.kind && x.a == y.a && x.b == y.b && x.holdMs == y.holdMs && x.rid == y.rid && x.sid == y.sid &&
-         x.rule == y.rule && strcmp(x.label, y.label) == 0;
+         x.rule == y.rule && x.label == y.label;
 }
 
 bool AgentDetailActivity::stillPressed(const Button& now) const { return sameButton(now, pressed); }

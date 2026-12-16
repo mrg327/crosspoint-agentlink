@@ -17,13 +17,8 @@ using agentlink::Session;
 
 int lineH(const Font f) { return LINE_H[static_cast<int>(f)]; }
 
-void copy(char* dst, const size_t cap, const char* src) {
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  agentlink::copyText(dst, cap, src, strlen(src));
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copy(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 uint32_t textHash(const ReviewKind kind, const char* t, const size_t len, const bool cut) {
   agentlink::Fnv h;
@@ -471,7 +466,7 @@ int sheetOrder(const FocusAct act) {
 // The bar's slots and the sheet's rows, the same on both pages; the acts that are rows of the content
 // block into `rowActs`, in their order. The first act of a slot takes it; the sheet's rows keep their
 // order whatever order the acts come in. Returns the sheet's rows.
-int layoutFoot(const Box& area, const FocusView& v, FocusLayout& out, int* rowActs, int& rowCount) {
+int layoutFoot(const Box& area, const FocusView& v, FocusLayout& out, int8_t* rowActs, int& rowCount) {
   bool deny = false;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) deny = deny || v.acts[i].act == FocusAct::Deny;
   int sheetActs[SHEET_ROWS];
@@ -489,7 +484,7 @@ int layoutFoot(const Box& area, const FocusView& v, FocusLayout& out, int* rowAc
   rowCount = 0;
   for (int i = 0; i < v.actCount && i < FOCUS_ACTS; ++i) {
     const Place p = placeOf(v, v.acts[i], deny);
-    if (p == Place::Row) rowActs[rowCount++] = i;
+    if (p == Place::Row) rowActs[rowCount++] = static_cast<int8_t>(i);  // FOCUS_ACTS <= 127
     const int slot = p == Place::Left ? 0 : (p == Place::More ? 1 : (p == Place::Right ? 2 : -1));
     // More only when the sheet has a row.
     if (slot >= 0 && out.barAct[slot] < 0 && (p != Place::More || rows > 0)) out.barAct[slot] = static_cast<int8_t>(i);
@@ -511,7 +506,7 @@ void placeFoot(const FocusView& v, const int rows, FocusLayout& out) {
 }
 
 void layoutRequest(const Box& area, const FocusView& v, FocusLayout& out) {
-  int optionActs[FOCUS_ACTS];
+  int8_t optionActs[FOCUS_ACTS];
   int options = 0;
   const int rows = layoutFoot(area, v, out, optionActs, options);
 
@@ -564,7 +559,7 @@ void layoutRequest(const Box& area, const FocusView& v, FocusLayout& out) {
 // the notice line, the same for every state. In the block: a job's row at the top; the queued row at
 // the foot, the reply rows over it; the text in whole lines of Read in what is left.
 void layoutNow(const Box& area, const FocusView& v, FocusLayout& out) {
-  int replies[FOCUS_ACTS];
+  int8_t replies[FOCUS_ACTS];
   int nr = 0;
   const int rows = layoutFoot(area, v, out, replies, nr);
   int message = -1;
