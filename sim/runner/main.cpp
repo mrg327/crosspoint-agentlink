@@ -5,17 +5,25 @@
 #include <SimHost.h>
 #include <app/SimApp.h>
 #include <daemon/RealDaemon.h>
+#include <link/WsPort.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 #include "Interpreter.h"
 #include "Scenario.h"
 #include "ScriptPort.h"
+
+#ifdef SIM_SDL
+#include <window/SdlView.h>
+#endif
 
 namespace {
 
@@ -77,6 +85,12 @@ class AppDaemon : public sim::DaemonControl {
 struct Args {
   std::string scenario, out, name, goldenRoot = "sim/golden", coreBin;
   bool update = false, echo = false;
+  // Interactive window (--window) and the ws link smoke test (--ws-smoke).
+  bool window = false, headless = false, linkNone = false;
+  int scale = 1;
+  double speed = 1.0;
+  double smokeS = 0;
+  std::string ws = "127.0.0.1:7878";
 };
 
 bool parseArgs(int argc, char** argv, Args& a) {
@@ -88,17 +102,50 @@ bool parseArgs(int argc, char** argv, Args& a) {
     if (k == "--name" && next(a.name)) continue;
     if (k == "--golden-root" && next(a.goldenRoot)) continue;
     if (k == "--core-bin" && next(a.coreBin)) continue;
-    if (k == "--update")
+    std::string v;
+    if (k == "--scale" && next(v)) {
+      a.scale = atoi(v.c_str());
+      if (a.scale < 1 || a.scale > 8) return fprintf(stderr, "--scale takes 1..8\n"), false;
+      continue;
+    }
+    if (k == "--speed" && next(v)) {
+      a.speed = atof(v.c_str());
+      if (!(a.speed > 0)) return fprintf(stderr, "--speed takes a number above 0\n"), false;
+      continue;
+    }
+    if (k == "--ws" && next(a.ws)) continue;
+    if (k == "--ws-smoke" && next(v)) {
+      a.smokeS = atof(v.c_str());
+      continue;
+    }
+    if (k == "--link" && next(v)) {
+      if (v != "none" && v != "daemon") return fprintf(stderr, "--link takes none or daemon\n"), false;
+      a.linkNone = v == "none";
+      continue;
+    }
+    if (k == "--window")
+      a.window = true;
+    else if (k == "--headless")
+      a.headless = true;
+    else if (k == "--update")
       a.update = true;
     else if (k == "--echo")
       a.echo = true;
     else
       return fprintf(stderr, "bad argument: %s\n", k.c_str()), false;
   }
+  if (a.window && a.headless) return fprintf(stderr, "--window and --headless exclude each other\n"), false;
+  if (a.window && !a.scenario.empty())
+    return fprintf(stderr, "--window runs the device interactively; it does not take --scenario\n"), false;
+  if (a.window || a.smokeS > 0) {
+    if (a.out.empty()) a.out = "build/sim-window";
+    return true;
+  }
   if (a.scenario.empty() || a.out.empty()) {
     fprintf(stderr,
             "usage: crosspoint-sim --scenario <file.scn> --out <dir> [--name <n>] [--golden-root <dir>] "
-            "[--update] [--echo] [--core-bin <dir>]\n");
+            "[--update] [--echo] [--core-bin <dir>] [--headless]\n"
+            "       crosspoint-sim --window [--scale N] [--speed N] [--ws host:port | --link none] [--out <dir>]\n");
     return false;
   }
   if (a.name.empty()) a.name = fs::path(a.scenario).stem().string();
@@ -107,9 +154,70 @@ bool parseArgs(int argc, char** argv, Args& a) {
 
 }  // namespace
 
+// Interactive modes: the real firmware, linked to a running daemon over ws://.
+// `window` shows it; otherwise (--ws-smoke) it runs headless until the link is up.
+int runLive(const Args& args) {
+#ifndef SIM_SDL
+  if (args.window) {
+    fprintf(stderr, "built without SDL; reconfigure with -DSIM_SDL=ON\n");
+    return 2;
+  }
+#endif
+  const fs::path out = fs::absolute(args.out);
+  fs::create_directories(out / "inst");
+  sim::setInstanceDir((out / "inst").string());
+  sim::setLogFile((out / "device.log").string());
+  sim::setEcho(args.echo);
+
+  sim::WsPort ws(args.ws);
+  sim::setPort(args.linkNone ? nullptr : &ws);
+  sim::app::boot(sim::app::BootOptions{});
+
+  // The virtual clock follows real time times --speed (so firmware delay() scales too); the window
+  // can freeze it and step it by 100 ms.
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  auto last = start;
+  auto elapsedS = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
+  auto advance = [&](bool paused, unsigned steps) {
+    const auto now = Clock::now();
+    const auto dt = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
+    last = now;
+    if (!paused) sim::advanceUs(static_cast<uint64_t>(double(dt) * args.speed));
+    if (steps) sim::advanceMs(100 * steps);
+    sim::app::loopOnce();
+  };
+
+#ifdef SIM_SDL
+  if (args.window) {
+    sim::SdlView view;
+    if (!view.open(args.scale, "CrossPoint sim")) return 1;
+    fprintf(stderr, "crosspoint-sim: window open; link %s\n", args.linkNone ? "off" : args.ws.c_str());
+    while (view.poll()) {
+      advance(view.paused(), view.takeSteps());
+      view.present();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return 0;
+  }
+#endif
+  while (elapsedS() < args.smokeS) {
+    advance(false, 0);
+    auto* l = sim::app::link();
+    if (l && l->state() == agentlink::LinkState::Linked) {
+      fprintf(stderr, "ws link up after %.1f s\n", elapsedS());
+      return 0;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  fprintf(stderr, "ws link not up after %.1f s\n", args.smokeS);
+  return 1;
+}
+
 int main(int argc, char** argv) {
   Args args;
   if (!parseArgs(argc, argv, args)) return 2;
+  if (args.window || args.smokeS > 0) return runLive(args);
 
   sim::Scenario scenario;
   std::vector<std::string> errors;

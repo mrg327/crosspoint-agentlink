@@ -1,0 +1,28 @@
+# Approve needs a 1 s hold (APPROVE_HOLD_MS): holding Allow for 1000 ms sends cmd approve (op 3) with the held time.
+# Sim timing: gaps of ~1500 ms between holds and the `run 500` settles are tuned to the sim (instant paint, so TouchGuard opens 500 ms after a paint request); on the device add the panel refresh. They are not device margins.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+shot card
+hold 370 760 1000
+run 300
+# op 3 approve, sid 2, rid 7, hold 1000 (key 4)
+expect tx cmd {0: 3, 1: 2, 2: 7, 4: 1000} id $a
+recv cbor {0: 9, 1: 50, 2: $a, 3: {0: true}}
+recv cbor {0: 7, 1: 51, 3: {0: 7, 1: 1}}
+run 1500
+expect model attentions.count == 0
+shot sent

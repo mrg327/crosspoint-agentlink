@@ -1,0 +1,30 @@
+# Allow is accepted at the hold time, and in the same tick the daemon says "stale" for it (the
+# request was settled elsewhere an instant earlier) and clears the request. One approve only, no
+# retry, and the device ends up clean on the Deck with the link up.
+# Device note: the sim steps line up exactly with the hold time; on the device the measured hold varies by one loop pass (10-50 ms), so exact boundary holds are not reproducible there.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+hold 370 760 1000
+run 1
+expect tx cmd {0: 3, 1: 2, 2: 7, 4: 1000} id $a
+recv cbor {0: 9, 1: 50, 2: $a, 3: {0: false, 1: 0, 2: "stale"}}
+recv cbor {0: 7, 1: 51, 3: {0: 7, 1: 0}}
+run 1500
+expect no-tx cmd
+expect model attentions.count == 0
+expect link up
+shot after

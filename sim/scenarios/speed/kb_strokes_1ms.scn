@@ -1,0 +1,70 @@
+# Firmware event-handling stress test at sim loop speed: 8 keyboard strokes with 1 ms down and 1 ms gap,
+# all sent in order as seq 1..8, none dropped. The device's loop (>= 10 ms, 50 ms idle, src/main.cpp:1561-1581)
+# can't deliver these as separate events; this does not claim the device would send all 8.
+# Same route to AgentKeys as ask/form_kinds.
+link script
+boot
+run 500
+expect tx hello
+recv hex a400020101020103a6008200182001a30048a1a2a3a4a5a6a7a801676465762d6d6163020002a2001a6aee31c0013901df03a200010100048168436f6e74696e756506f5
+run 200
+recv cbor {0: 3, 1: 2, 3: {0: [{0: 3, 1: 1, 2: 2, 4: "crosspoint"}]}}
+recv vector base/attention_ask_kinds
+run 1500
+press up
+run 1500
+tap 240 115
+run 1500
+expect screen AgentDetail
+tap 240 521
+run 1500
+recv vector base/ping
+tap 240 649
+run 1500
+recv vector base/ping
+expect link up
+tap 240 649
+run 1500
+expect screen AgentKeys
+expect tx kb_start {0: $kid}
+touch down 400 540
+run 1
+touch up 400 540
+run 1
+touch down 377 610
+run 1
+touch up 377 610
+run 1
+touch down 400 540
+run 1
+touch up 400 540
+run 1
+touch down 377 610
+run 1
+touch up 377 610
+run 1
+touch down 400 540
+run 1
+touch up 400 540
+run 1
+touch down 377 610
+run 1
+touch up 377 610
+run 1
+touch down 400 540
+run 1
+touch up 400 540
+run 1
+touch down 377 610
+run 1
+touch up 377 610
+run 300
+expect tx kb_stroke {0: $kid, 1: 1}
+expect tx kb_stroke {0: $kid, 1: 2}
+expect tx kb_stroke {0: $kid, 1: 3}
+expect tx kb_stroke {0: $kid, 1: 4}
+expect tx kb_stroke {0: $kid, 1: 5}
+expect tx kb_stroke {0: $kid, 1: 6}
+expect tx kb_stroke {0: $kid, 1: 7}
+expect tx kb_stroke {0: $kid, 1: 8}
+expect link up

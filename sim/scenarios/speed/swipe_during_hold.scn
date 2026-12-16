@@ -1,0 +1,42 @@
+# The finger slides off Allow during the hold (a move, then a swipe away) and lifts after more than
+# the hold time: nothing may be approved. A second try that stays on the button does approve.
+# Sim timing: gaps of ~1500 ms between holds and the `run 500` settles are tuned to the sim (instant paint, so TouchGuard opens 500 ms after a paint request); on the device add the panel refresh. They are not device margins.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+touch down 370 760
+run 500
+touch move 300 500
+run 5
+touch move 100 300
+run 700
+touch up 100 300
+run 600
+expect no-tx cmd
+expect model attentions.count == 1
+# A swipe that starts on Allow and goes away fast.
+touch down 370 760
+run 100
+swipe 370 760 60 400 40
+run 1200
+expect no-tx cmd {0: 3}
+expect model attentions.count == 1
+expect link up
+shot after
+# Control: a clean 1 s hold does approve.
+hold 370 760 1000
+run 300
+expect tx cmd {0: 3, 2: 7, 4: 1000}

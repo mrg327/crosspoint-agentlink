@@ -62,8 +62,10 @@ def discover():
     return found
 
 
-def select(patterns):
+def select(patterns, skip_daemon=False):
     everything = discover()
+    if skip_daemon:
+        everything = {n: f for n, f in everything.items() if not uses_daemon(f)}
     if not patterns:
         return {n: f for n, f in everything.items() if not n.startswith("_smoke/")}
     chosen = {}
@@ -131,7 +133,7 @@ def run_one(name, path, args, core):
 
 
 def cmd_run(args):
-    chosen = select(args.names)
+    chosen = select(args.names, args.skip_daemon)
     args.out = args.out.resolve()
     if not build():
         return 1
@@ -156,9 +158,12 @@ def main():
     ap = argparse.ArgumentParser(prog="scripts/sim", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build", help="configure and build crosspoint-sim")
+    b = sub.add_parser("build", help="configure and build crosspoint-sim")
+    b.add_argument("--all", action="store_true", help="also build the component tests")
     sub.add_parser("list", help="list scenarios")
-    sub.add_parser("test", help="build and run the component tests (ctest)")
+    t = sub.add_parser("test", help="build and run the component tests (ctest)")
+    t.add_argument("--skip-daemon", action="store_true",
+                   help="skip the daemon_* tests, which build and run a real agentlinkd")
     r = sub.add_parser("run", help="build, then run scenarios in parallel")
     r.add_argument("names", nargs="*", help="scenario names or globs (default: all except _smoke)")
     r.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
@@ -166,11 +171,12 @@ def main():
     r.add_argument("--echo", action="store_true", help="print the device log while running")
     r.add_argument("--out", type=Path, default=OUT,
                    help="output root (default build/sim/out); give each concurrent run its own")
+    r.add_argument("--skip-daemon", action="store_true", help="leave out scenarios that use `link daemon`")
     r.add_argument("--keep-going", action="store_true", help="accepted for compatibility: all scenarios always run")
     args = ap.parse_args()
 
     if args.cmd == "build":
-        return 0 if build() else 1
+        return 0 if (build("all") if args.all else build()) else 1
     if args.cmd == "list":
         for name, f in discover().items():
             print(name + ("  (link daemon)" if uses_daemon(f) else ""))
@@ -178,7 +184,9 @@ def main():
     if args.cmd == "test":
         if not build("all"):
             return 1
-        return subprocess.call(["ctest", "--test-dir", str(BUILD), "--output-on-failure"], cwd=ROOT)
+        # Every test that starts a real agentlinkd is named daemon_*.
+        skip = ["-E", "^daemon_"] if args.skip_daemon else []
+        return subprocess.call(["ctest", "--test-dir", str(BUILD), "--output-on-failure"] + skip, cwd=ROOT)
     return cmd_run(args)
 
 

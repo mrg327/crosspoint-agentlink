@@ -1,0 +1,43 @@
+# Two taps on Deny 5 ms apart (no person can do this): no crash, no approve, link stays up.
+# KNOWN: the firmware has no debounce, so each tap sends its own deny (cmd ids differ); the
+# daemon answers the second one stale. Correct would be one cmd; see AgentDetailActivity::activate.
+# Firmware event-handling stress test at sim loop speed: the fake GT911 reports down/up on the next read, so 5 ms
+# taps arrive as separate events. The device's loop (>= 10 ms) can't deliver them as such.
+# double-tap Deny sends two deny cmds (no debounce in AgentDetailActivity)
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+touch down 105 760
+run 5
+touch up 105 760
+run 5
+touch down 105 760
+run 5
+touch up 105 760
+run 600
+expect tx cmd {0: 4, 1: 2, 2: 7} id $d1
+expect no-tx cmd {0: 3}
+expect link up
+expect screen AgentDetail
+expect tx cmd {0: 4, 1: 2, 2: 7} id $d2
+expect no-tx cmd
+recv cbor {0: 9, 1: 50, 2: $d1, 3: {0: true}}
+recv cbor {0: 9, 1: 52, 2: $d2, 3: {0: false, 1: 0, 2: "stale"}}
+recv cbor {0: 7, 1: 51, 3: {0: 7, 1: 1}}
+run 1500
+expect model attentions.count == 0
+expect link up
+shot after
