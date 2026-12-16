@@ -84,13 +84,12 @@ not what the device's loop (10 ms or more per pass) can deliver.
 
 ## Hand-copied twins
 
-Some sim files are hand-written copies of device code that the sim cannot compile yet. A refactor
-into shared code is in progress; until it lands, the twin check keeps the copies honest.
+`sim/app/SimApp.cpp` mirrors the boot order and `onAgentLinkLine` of `src/main.cpp`, which the sim
+cannot compile. The twin check keeps the copy honest; the rest of `sim/app` is sim-only code
+(routes, render scheduler, transport and radio stubs) with no device twin.
 
 | Sim file | Device files |
 | --- | --- |
-| `sim/app/SimAgentLinkService.cpp` | `src/agentlink/AgentLinkService.cpp`, `src/agentlink/AgentLinkService.h` |
-| `sim/app/SimActivityManager.cpp` | `src/activities/ActivityManager.cpp`, `src/activities/ActivityManager.h` |
 | `sim/app/SimApp.cpp` | `src/main.cpp` |
 
 `sim/app/TWINS.json` stores the hash of each device file as last reviewed. Rule: when a device

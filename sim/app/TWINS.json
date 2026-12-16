@@ -1,29 +1,5 @@
 [
   {
-    "sim": "sim/app/SimAgentLinkService.cpp",
-    "device": [
-      "src/agentlink/AgentLinkService.cpp",
-      "src/agentlink/AgentLinkService.h"
-    ],
-    "device_sha": {
-      "src/agentlink/AgentLinkService.cpp": "0994112fa0271c2934c97c1a39e4f6527302e724",
-      "src/agentlink/AgentLinkService.h": "3ded8dee93d3a55957ed96b08808d2426a1fc2a8"
-    },
-    "issue": "https://github.com/mrg327/crosspoint-agentlink/issues/26"
-  },
-  {
-    "sim": "sim/app/SimActivityManager.cpp",
-    "device": [
-      "src/activities/ActivityManager.cpp",
-      "src/activities/ActivityManager.h"
-    ],
-    "device_sha": {
-      "src/activities/ActivityManager.cpp": "3687e3a69e36b89844b5ce0a21e70d322a2bbb11",
-      "src/activities/ActivityManager.h": "8d45d724ec37d1e88febbb7baed7098f27d8d8dc"
-    },
-    "issue": "https://github.com/mrg327/crosspoint-agentlink/issues/26"
-  },
-  {
     "sim": "sim/app/SimApp.cpp",
     "device": [
       "src/main.cpp"
