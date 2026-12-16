@@ -1,7 +1,6 @@
 // The sim's main.cpp: the device's globals and fonts, the AgentLink parts of setup() and loop().
 #include "SimApp.h"
 
-#include "activities/ActivityManager.h"
 #include <BoardConfig.h>
 #include <EpdFont.h>
 #include <EpdFontFamily.h>
@@ -10,7 +9,6 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
-#include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
@@ -22,17 +20,20 @@
 #include <thread>
 
 #include "CrossPointSettings.h"
+#include "InlineRenderScheduler.h"
+#include "MainLoopActions.h"
 #include "MappedInputManager.h"
 #include "SimHost.h"
-#include "activities/agentlink/AgentOtaActivity.h"
-#include "activities/agentlink/AgentPairActivity.h"
+#include "activities/ActivityManager.h"
 #include "agentlink/AgentLinkService.h"
+#include "agentlink/AgentLoop.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 GfxRenderer renderer(display);
 MappedInputManager mappedInputManager(gpio, renderer);
-ActivityManager activityManager(renderer, mappedInputManager);
+static sim::app::InlineRenderScheduler renderScheduler;
+ActivityManager activityManager(renderer, mappedInputManager, renderScheduler);
 FontDecompressor fontDecompressor;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 
@@ -72,8 +73,6 @@ EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
 
 namespace sim::app {
 
-extern std::string gTopActivity;  // SimActivityManager.cpp
-
 namespace {
 
 bool gUsbPower = true;
@@ -102,7 +101,9 @@ void onAgentLinkLine(const char* text, size_t len, void*) { LOG_INF("SIM", "seri
 
 }  // namespace
 
-void notReachable(const char* what) { LOG_INF("SIM", "not in the sim: %s (stays on %s)", what, gTopActivity.c_str()); }
+void notReachable(const char* what) {
+  LOG_INF("SIM", "not in the sim: %s (stays on %s)", what, activityManager.currentName().c_str());
+}
 
 void boot(const BootOptions& opts) {
   gUsbPower = opts.usbPower;
@@ -139,21 +140,8 @@ void loopOnce() {
   mappedInputManager.update();
   gUsbPower = gpio.isUsbConnected();
   bool remoteActed = false;
-  agentlinksvc::tick(gUsbPower, &onAgentLinkLine, &remoteActed);
-  AgentPairActivity::showIfPairing(renderer, mappedInputManager);
-  AgentOtaActivity::showIfUpdating(renderer, mappedInputManager);
-  // As in src/main.cpp loop(): home-button actions and the USB plug repaint.
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight && Frontlight.present()) {
-    const bool lightOn = !Frontlight.isOn();
-    Frontlight.setOn(lightOn);
-    SETTINGS.frontlightOn = lightOn ? 1 : 0;
-  }
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
-      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
-       mappedInputManager.wasPowerSingleClick())) {
-    if (!activityManager.handleForcedRefresh()) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-  }
-  if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) activityManager.requestUpdate();
+  agentloop::step(renderer, mappedInputManager, gUsbPower, &onAgentLinkLine, &remoteActed);
+  mainloop::screenActions(renderer, mappedInputManager, activityManager);
   activityManager.loop();
   syncOrientation();
 }
@@ -173,6 +161,6 @@ void run(uint32_t ms, uint32_t stepMs) {
 
 agentlink::Link* link() { return agentlinksvc::link(); }
 
-std::string topActivity() { return gTopActivity; }
+std::string topActivity() { return activityManager.currentName(); }
 
 }  // namespace sim::app

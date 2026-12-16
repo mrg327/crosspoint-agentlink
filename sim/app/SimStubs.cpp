@@ -139,4 +139,14 @@ extern "C" uint32_t uzlib_crc32(const void* data, unsigned int length, uint32_t 
 namespace bleturner {
 Status status() { return Status{}; }
 bool switchOff() { return true; }
+bool beforeScreenChange(uint32_t, bool) { return true; }
 }  // namespace bleturner
+
+// ---- SD card fonts: the agent screens use only the built-ins, so the UI font never fails over.
+#include <TtfEpdFont.h>
+
+#include "SdCardFontSystem.h"
+SdCardFontSystem::SdCardFontSystem() = default;
+SdCardFontSystem::~SdCardFontSystem() = default;
+void SdCardFontSystem::recoverUiFont(GfxRenderer&) {}
+SdCardFontSystem sdFontSystem;

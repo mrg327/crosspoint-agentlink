@@ -12,6 +12,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
+#include "RenderScheduler.h"
 #include "settings/SettingsSection.h"
 #include "util/ScreenshotInfo.h"
 
@@ -51,6 +52,7 @@ class ActivityManager {
  protected:
   GfxRenderer& renderer;
   MappedInputManager& mappedInput;
+  RenderScheduler& scheduler;
   std::vector<std::unique_ptr<Activity>> stackActivities;
   std::unique_ptr<Activity> currentActivity;
 
@@ -60,15 +62,6 @@ class ActivityManager {
   std::unique_ptr<Activity> pendingActivity;
   enum class PendingAction { None, Push, Pop, Replace, ReplaceForSleep };
   PendingAction pendingAction = PendingAction::None;
-
-  // Task to render and display the activity
-  TaskHandle_t renderTaskHandle = nullptr;
-  static void renderTaskTrampoline(void* param);
-  [[noreturn]] virtual void renderTaskLoop();
-
-  // Set by requestUpdateAndWait(); read and cleared by the render task after render completes.
-  // Note: only one waiting task is supported at a time
-  TaskHandle_t waitingTaskHandle = nullptr;
 
   // Mutex to protect rendering operations from race conditions
   // Must only be used via RenderLock
@@ -87,11 +80,15 @@ class ActivityManager {
   std::atomic<unsigned long> renderedAt{0};
 
  public:
-  explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput, RenderScheduler& scheduler);
   ~ActivityManager();
 
   void begin();
   void loop();
+  // Paint the current activity once. Called only by the RenderScheduler.
+  void renderFrame();
+  // The name of the activity in front, or empty.
+  const std::string& currentName() const;
 
   // Will replace currentActivity and drop all activities on stack
   void replaceActivity(std::unique_ptr<Activity>&& newActivity);
