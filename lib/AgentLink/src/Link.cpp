@@ -215,6 +215,8 @@ void Link::reset() {
   outcome = CmdOutcome{};
   host[0] = '\0';
   minor = 0;
+  selected = 0;
+  follow = 0;
   welcomeKeys = false;
   welcomeReplies = false;
   kbOpenKid = 0;
@@ -318,6 +320,19 @@ bool Link::sendEnvelope(const uint8_t type, const uint8_t* body, const size_t bo
   return true;
 }
 
+void writeTextCaps(CborWriter& w, const uint8_t cs, const uint16_t (&limits)[TC_FIELDS]) {
+  size_t n = 1;
+  for (int i = 0; i < TC_FIELDS; ++i) n += limits[i] != TC_DEFAULT[i] ? 1 : 0;
+  w.map(n);
+  w.uint(0);
+  w.uint(cs);
+  for (int i = 0; i < TC_FIELDS; ++i) {
+    if (limits[i] == TC_DEFAULT[i]) continue;
+    w.uint(i + 1);
+    w.uint(limits[i]);
+  }
+}
+
 void Link::sendHello() {
   uint8_t body[256];
   CborWriter w(body, sizeof(body));
@@ -338,7 +353,7 @@ void Link::sendHello() {
   w.bytes(cfg.uid, sizeof(cfg.uid));
   w.uint(2);  // caps
   const size_t more = (cfg.ota ? 1 : 0) + (cfg.power ? 1 : 0) + (cfg.graph ? 1 : 0) + (cfg.usage ? 1 : 0);
-  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0) + 1);
+  w.map((cfg.dispW ? 9 : 8) + (cfg.ota ? 1 : 0) + (more ? 1 : 0) + 2);
   if (cfg.dispW) {
     w.uint(0);
     w.map(4);
@@ -396,6 +411,8 @@ void Link::sendHello() {
   w.array(2);
   w.uint(MAX_QUESTIONS);
   w.uint(MAX_QUESTION_OPTS);
+  w.uint(12);  // tc (proto 0.33): the charset and the text limits the model keeps
+  writeTextCaps(w, TC_CHARSET, TC_LIMIT);
   if (!w.ok()) return;
   uint32_t id;
   sendEnvelope(AL_MT_HELLO, body, w.size(), 0, id);
@@ -594,6 +611,16 @@ uint32_t Link::fetchGraph(const uint32_t sid) {
   if (sid == 0 || !cfg.graph || minor < GRAPH_MINOR) return 0;
   const uint32_t id = sendCmd(AL_CMD_OP_GRAPH, sid, 0, -1, 0, 0, nullptr, 0);
   if (id) graphAsked = sid;
+  return id;
+}
+
+uint32_t Link::view(const uint32_t sid) {
+  if (sid == 0 || sid == selected || minor < FOLLOW_MINOR) return 0;
+  const uint32_t id = sendCmd(AL_CMD_OP_VIEW, sid, 0, -1, 0, 0, nullptr, 0);
+  if (id) {
+    selected = sid;
+    follow = 0;
+  }
   return id;
 }
 
@@ -873,6 +900,8 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
         mdl.clearAttentions();
         det = Detail{};
         detailCmdId = 0;
+        // A daemon that restarted has forgotten the selection; one that kept it sends sel again.
+        selected = 0;
         ++welcomes;
         if (fwHandler) fwHandler->fwLinked(true, now);
         changed();
@@ -975,6 +1004,9 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     case MT_GRAPH:
       decodeGraph(body, bodyLen);  // graphVersion(), not version()
       break;
+    case AL_MT_SEL:
+      decodeSel(body, bodyLen);  // polled with followPending(): no version bump
+      break;
     case AL_MT_PING:
       sendPong(small(id));
       break;
@@ -987,6 +1019,29 @@ void Link::handleFrame(const uint8_t* payload, const size_t len) {
     default:
       break;  // types this device does not use (extensions, logs, batt)
   }
+}
+
+// sel {0: sid, ?1: by, ?2: uid}: sid 0 (none; by and uid absent) keeps the device where it is.
+void Link::decodeSel(const uint8_t* body, const size_t len) {
+  if (minor < FOLLOW_MINOR) return;
+  CborReader b(body, len);
+  size_t fields;
+  if (!b.readMap(fields)) return;
+  uint32_t sid = 0;
+  bool hasSid = false;
+  for (size_t i = 0; i < fields; ++i) {
+    uint64_t k;
+    if (!b.readUint(k)) return;
+    if (k == 0) {
+      if (!readSmall(b, sid)) return;
+      hasSid = true;
+    } else if (!b.skip()) {
+      return;
+    }
+  }
+  if (!hasSid) return;
+  selected = sid;
+  follow = sid;
 }
 
 bool Link::sendFwAck(const FwStatus st, const uint32_t next, const char* msg, const uint32_t re, const uint8_t win) {

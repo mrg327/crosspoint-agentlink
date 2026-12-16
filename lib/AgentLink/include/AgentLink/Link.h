@@ -12,9 +12,14 @@
 namespace agentlink {
 
 class CborReader;
+class CborWriter;
+
+// Writes hello caps.tc (proto 0.33): {0: cs, key: limit...} with only the limits that differ from the
+// protocol default (TC_DEFAULT; field i is key i + 1).
+void writeTextCaps(CborWriter& w, uint8_t cs, const uint16_t (&limits)[TC_FIELDS]);
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 32;
+constexpr uint32_t PROTO_MINOR = 34;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -70,6 +75,8 @@ constexpr uint32_t POWER_SPAN_MINOR = 29;
 constexpr uint32_t GRAPH_MINOR = 22;
 // Review bodies (core REVIEW.md, cmd review, attention keys 17-21): a daemon of proto >= 0.30.
 constexpr uint32_t REVIEW_MINOR = 30;
+// Session follow (core PROTOCOL.md §6k): cmd view and sel, both ways only with a daemon >= 0.34.
+constexpr uint32_t FOLLOW_MINOR = 34;
 // Proto 0.32 (core PROTOCOL.md §6a, Editing any word): kb_cands tl and sel, cmd kb_sel and cmd
 // kb_text (answered by one kb_text). Sent only to a daemon this new.
 constexpr uint32_t KB_SEL_MINOR = 32;
@@ -350,6 +357,16 @@ class Link {
   // of proto >= 0.22, and only when this device claims the graph.
   uint32_t fetchGraph(uint32_t sid);
 
+  // Session follow (proto 0.34). The user opened or picked session `sid` on this device: cmd view,
+  // so the other devices follow. Only to a daemon >= 0.34, and not for the session the daemon
+  // already holds as the selection (a jump made for a sel is one; no echo). 0 when not sent.
+  uint32_t view(uint32_t sid);
+  // The session another device selected (the last sel) that this one has yet to jump to; 0 for
+  // none. A sel for a session that is not here yet waits until it is. A screen jumps to it without
+  // calling view(), then calls followDone(). The user's own view() drops a waiting one.
+  uint32_t followPending() const { return follow; }
+  void followDone() { follow = 0; }
+
   // Session commands (Folio). Stop the running turn and run a finished job again take a hold of at
   // least STOP_HOLD_MS.
   uint32_t cancel(uint32_t sid, uint32_t holdMs);
@@ -445,6 +462,7 @@ class Link {
   bool decodeCfg(CborReader& r);
   bool decodeUsage(const uint8_t* body, size_t len);
   bool decodeGraph(const uint8_t* body, size_t len);
+  void decodeSel(const uint8_t* body, size_t len);
   bool decodeSnapshot(const uint8_t* body, size_t len);
   bool decodeSession(const uint8_t* body, size_t len, bool full);
   bool decodeAttention(const uint8_t* body, size_t len);
@@ -516,6 +534,8 @@ class Link {
   uint32_t lastResync = 0;
   bool resyncWanted = false;
   uint32_t minor = 0;
+  uint32_t selected = 0;  // the daemon's selection as this device knows it (the last sel or view)
+  uint32_t follow = 0;    // a sel still to jump to
   uint8_t privacyLevel = AL_PRIVACY_PREVIEW;
   char host[33] = {};
   uint32_t syncUnix = 0;

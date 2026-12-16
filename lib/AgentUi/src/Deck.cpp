@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "AgentUi/Parts.h"
+#include "AgentUi/Text.h"
 
 namespace agentui {
 
@@ -17,13 +18,8 @@ using agentlink::Session;
 
 int clampInt(const int v, const int lo, const int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-void copy(char* dst, const size_t cap, const char* src) {
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  agentlink::copyText(dst, cap, src, strlen(src));
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copy(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 State stateOfSession(const Session& s, const Attention* att) {
   return sessionState(agentlink::shownState(s), att != nullptr);

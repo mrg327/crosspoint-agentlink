@@ -47,6 +47,8 @@ bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting() 
 
 void AgentsActivity::onEnter() {
   Activity::onEnter();
+  // A sel that came while the reader was elsewhere is stale: the user opened the Deck on purpose.
+  if (agentlink::Link* link = agentlinksvc::link()) link->followDone();
   show();
 }
 
@@ -112,8 +114,15 @@ void AgentsActivity::returned() {
 }
 
 void AgentsActivity::loop() {
-  const agentlink::Link* link = agentlinksvc::link();
+  agentlink::Link* link = agentlinksvc::link();
   const bool live = linkLive(link);
+  // Proto 0.34: a session chosen on another device opens; one not here yet waits for its upd.
+  if (live && link->followPending() && link->model().find(link->followPending())) {
+    const uint32_t to = link->followPending();
+    link->followDone();
+    openSession(to);
+    return;
+  }
   if (!built || live != builtLive || agentlinksvc::radioOff() != builtOff ||
       (link && (link->version() != builtVersion || link->usageVersion() != builtUsage))) {
     build();

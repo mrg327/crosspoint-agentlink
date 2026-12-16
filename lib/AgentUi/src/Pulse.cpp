@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "AgentUi/Kinds.h"
+#include "AgentUi/Text.h"
 #include "AgentUi/Tokens.h"
 
 namespace agentui {
@@ -22,9 +23,8 @@ const Session* sessionOf(const Model& m, const uint32_t sid) {
   return nullptr;
 }
 
-void copyName(char* dst, const size_t cap, const char* src) {
-  agentlink::copyText(dst, cap, src ? src : "", src ? strlen(src) : 0);
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copyName(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 }  // namespace
 

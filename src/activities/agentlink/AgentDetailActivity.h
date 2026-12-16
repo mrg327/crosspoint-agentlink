@@ -9,6 +9,10 @@
 #include "AgentScreens.h"
 #include "activities/Activity.h"
 
+namespace agentlink {
+class Link;
+}
+
 // Focus (docs/agentlink/overhaul/PLAN.md 7.5 to 7.7): one agent as leaves you turn, drawn by
 // lib/AgentUi (Focus.h). A rail (back, the agent's name and mark, the seconds left to answer, a
 // "1/3" pill when several requests wait, the battery), the leaf tabs, and the leaf.
@@ -65,12 +69,19 @@ class AgentDetailActivity final : public Activity {
     uint8_t b = 0;     // option index within the question for Toggle
     bool off = false;  // drawn off: nothing happens
     uint16_t holdMs = 0;
-    uint32_t rid = 0;   // the request it answers (0: the Now leaf's)
-    uint32_t sid = 0;   // the agent it acts on
-    uint32_t rule = 0;  // Always: Link::ruleHash of the rule it saves
-    char label[56] = {};
+    uint32_t rid = 0;    // the request it answers (0: the Now leaf's)
+    uint32_t sid = 0;    // the agent it acts on
+    uint32_t rule = 0;   // Always: Link::ruleHash of the rule it saves
+    uint32_t label = 0;  // the hash of its label (the label itself is in the view's act)
   };
   static constexpr size_t MAX_BUTTONS = agentui::FOCUS_ACTS;
+  // rebuild() adds a full form's buttons (issue #9).
+  static_assert(MAX_BUTTONS >= static_cast<size_t>(agentui::FOCUS_FORM_ACTS),
+                "a form of caps.ql questions and options keeps every button");
+  // PLAN 11.2: an activity object within 6 KB; 9 KB with a larger form (agentui::FOCUS_LARGE_FORM).
+  static_assert(sizeof(agentui::FocusView) + sizeof(agentui::FocusLayout) + MAX_BUTTONS * sizeof(Button) <=
+                    (agentui::FOCUS_LARGE_FORM ? 9216 : 6144),
+                "Focus fits 6 KB (9 KB with a larger form)");
 
   // Rebuilds the button board and the view the render task draws from; call under the render lock.
   void rebuild();
@@ -102,6 +113,10 @@ class AgentDetailActivity final : public Activity {
   bool switchRequest(int step);
   // Moves to the agent `step` places on in the Deck's order; false when there is no other.
   bool switchAgent(int step);
+  // Shows agent `to` from its Now (or Request) leaf, as a fresh open does.
+  void showAgent(uint32_t to);
+  // Proto 0.34: a session chosen on another device opens here, unless the user is busy. True: shown.
+  bool followSel(agentlink::Link& link);
   // Shows leaf `to` (when there is one), or turns `step` leaves from the current one.
   void showLeaf(agentui::FocusLeaf to);
   void turnLeaf(int step);
@@ -237,6 +252,4 @@ class AgentDetailActivity final : public Activity {
   bool touchLive() const;
 };
 
-// PLAN 11.2: an activity object within 6 KB.
-static_assert(sizeof(agentui::FocusView) + sizeof(agentui::FocusLayout) + 20 * 64 <= 6144, "Focus fits 6 KB");
 #endif
