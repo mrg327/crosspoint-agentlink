@@ -65,6 +65,19 @@ Repository-facing prose: use plain English for non-native readers and standard
 technical terms when clearest. Code comments must be short and useful after merge; follow the
 [comment rules](.agents/rules/coding-standards.md#comment-style).
 
+## Sim before hardware
+
+`scripts/check sim` must pass for the exact tree before you flash it. The upload gate
+(`scripts/require_sim_green.py`) enforces this: it reads `build/sim/.green`, which holds the
+HEAD and tree hash of the last green run. `SKIP_SIM_GATE=1` bypasses the gate. Each bypass is
+logged to `build/sim/gate-skips.log`; use it only in emergencies that the human approves.
+Hardware testing is the final confirmation, not the place to find logic bugs.
+
+The gate checks only `pio run -t upload`. It does not see an OTA flash (`agentlink ota
+firmware.bin`), so run `scripts/check sim` yourself before one. The sim builds with the
+`agentlink-x4pro` flags only; on `env:agentlink` (X4/X3) a green stamp covers the shared logic,
+not the C3's build flags or heap.
+
 ## Mandatory firmware handoff
 
 For every logical change that can affect shipped firmware or its build—including C/C++, build configuration, partitions, code-generation sources, translations, and release scripts—the main agent must complete [firmware-handoff](.agents/skills/firmware-handoff/SKILL.md) before declaring the work ready or making an approved local commit. That skill owns the required checks, four independent reviews, bounded follow-up, and explicit human acceptance of behavior, architecture, and maintenance ownership.

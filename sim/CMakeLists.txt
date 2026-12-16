@@ -58,6 +58,13 @@ foreach(flag IN LISTS PIO_FLAGS)
 endforeach()
 list(APPEND SIM_DEFINES SIM_HOST=1 ARDUINOJSON_ENABLE_PROGMEM=0)
 
+# The desktop window (crosspoint-sim --window). Off by default: the headless build needs no SDL.
+option(SIM_SDL "Build the SDL2 window (sim/window)" OFF)
+if(SIM_SDL)
+  list(APPEND CMAKE_PREFIX_PATH /opt/homebrew /usr/local)
+  find_package(SDL2 REQUIRED)
+endif()
+
 # ---- Third-party headers the firmware pulls from PlatformIO lib_deps ---------------------------
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
@@ -157,8 +164,33 @@ if(SIM_RUNNER_SRC)
   target_link_libraries(sim_runner PUBLIC sim_agentlink sim_host)
 endif()
 
+# The WebSocket client port to a running daemon (no dependencies; also built without SDL).
+file(GLOB SIM_LINK_SRC CONFIGURE_DEPENDS "${SIM}/link/*.cpp")
+if(SIM_LINK_SRC)
+  add_library(sim_link STATIC ${SIM_LINK_SRC})
+  sim_target(sim_link)
+  target_link_libraries(sim_link PUBLIC sim_agentlink sim_host)
+endif()
+
 # The firmware: real sources, listed in firmware.cmake.
 include("${SIM}/firmware.cmake" OPTIONAL RESULT_VARIABLE HAVE_FIRMWARE)
+
+# The window (SDL2) and the ws link join the runner only; the firmware and the other targets never see SDL.
+if(SIM_SDL)
+  file(GLOB SIM_WINDOW_SRC CONFIGURE_DEPENDS "${SIM}/window/*.cpp")
+  add_library(sim_window STATIC ${SIM_WINDOW_SRC})
+  sim_target(sim_window)
+  target_link_libraries(sim_window PUBLIC sim_host SDL2::SDL2)
+endif()
+if(TARGET crosspoint-sim)
+  if(TARGET sim_link)
+    target_link_libraries(crosspoint-sim PRIVATE sim_link)
+  endif()
+  if(SIM_SDL)
+    target_link_libraries(crosspoint-sim PRIVATE sim_window)
+    target_compile_definitions(crosspoint-sim PRIVATE SIM_SDL=1)
+  endif()
+endif()
 
 # Component tests, one executable per sim/<dir>/test/*.cpp.
 enable_testing()

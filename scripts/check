@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Run the simulator-based checks (DEV-SIM-01). CI runs the same command.
+
+  scripts/check [sim|full] [--no-gtest] [-j N]
+
+sim:  sim build, sim component tests except daemon_*, unit tests (gtest) except SLOW_GTESTS, the
+      scenarios without `link daemon`, twin check.
+full: sim plus the slow gtests, the real-daemon tier (daemon_* tests and the daemon scenarios) and
+      a firmware build of agentlink-x4pro.
+A pass writes build/sim/.green, which the upload gate (scripts/require_sim_green.py) reads.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import sim_stamp  # noqa: E402
+
+SIM = [sys.executable, str(ROOT / "scripts" / "sim")]
+GTEST = ROOT / "build" / "test"
+results = []  # (phase, ok, seconds, note)
+# Reader gtests that take over 1 s each (R7). `check sim` skips them to keep its test phase within
+# 5 s; `check full` and the CI unit-tests job run them. Keep in sync with the names in
+# test/CMakeLists.txt.
+SLOW_GTESTS = ["recursive_dictionary", "RemoteButtonInputIntegration", "clipping_selection_text",
+               "selection_buttons", "BleLearning", "SideButtonOrientation"]
+
+
+def run(cmd):
+    """Runs a command, capturing output; returns (ok, output)."""
+    p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return p.returncode == 0, p.stdout
+
+
+def timed(fn):
+    """Wraps fn so its own duration is returned, not the wait for earlier futures."""
+    def inner():
+        t0 = time.monotonic()
+        ok, out = fn()
+        return ok, out, time.monotonic() - t0
+    return inner
+
+
+def phase(name, fn):
+    start = time.monotonic()
+    ok, out = fn()
+    results.append((name, ok, time.monotonic() - start, ""))
+    if not ok:
+        print(f"--- {name} FAILED ---\n{out}")
+    return ok
+
+
+def gtest_build(jobs):
+    if not (GTEST / "build.ninja").exists():
+        ok, out = run(["cmake", "-S", "test", "-B", str(GTEST), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"])
+        if not ok:
+            return False, out
+    return run(["cmake", "--build", str(GTEST)])
+
+
+def gtest_run(jobs, skip_slow):
+    skip = ["-E", "^(" + "|".join(SLOW_GTESTS) + ")$"] if skip_slow else []
+    return run(["ctest", "--test-dir", str(GTEST), "--output-on-failure", "-j", str(jobs)] + skip)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("mode", nargs="?", default="sim", choices=["sim", "full"])
+    ap.add_argument("--no-gtest", action="store_true", help="skip the unit tests (no green stamp is written)")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
+    args = ap.parse_args()
+    total = time.monotonic()
+    sim_stamp.clear_green()
+    # The stamp names the tree that was tested, so hash it before the run and refuse to stamp if
+    # it changed meanwhile.
+    head, tree = sim_stamp.head(), sim_stamp.tree_hash()
+
+    # Builds first (they share no build dir), then every test phase together.
+    builds = [("sim build", lambda: run(SIM + ["build", "--all"]))]
+    if not args.no_gtest:
+        builds.append(("gtest build", lambda: gtest_build(args.jobs)))
+    with ThreadPoolExecutor() as pool:
+        futs = [(n, time.monotonic(), pool.submit(timed(f))) for n, f in builds]
+        for n, t0, fut in futs:
+            ok, out, secs = fut.result()
+            results.append((n, ok, secs, ""))
+            if not ok:
+                print(f"--- {n} FAILED ---\n{out}")
+    if all(r[1] for r in results):
+        skip = ["--skip-daemon"] if args.mode == "sim" else []
+        tests = [("sim ctest", lambda: run(SIM + ["test"] + skip))]
+        if not args.no_gtest:
+            tests.append(("gtest run", lambda: gtest_run(args.jobs, args.mode == "sim")))
+        if args.mode == "sim":
+            tests.append(("sim scenarios", lambda: run(SIM + ["run", "--skip-daemon", "-j", str(args.jobs)])))
+        else:
+            tests.append(("sim scenarios (all)", lambda: run(SIM + ["run", "-j", str(args.jobs)])))
+        twins = ROOT / "sim" / "tools" / "check_twins.py"
+        if twins.exists():
+            tests.append(("twin check", lambda: run([sys.executable, str(twins)])))
+        else:
+            print("note: sim/tools/check_twins.py not found, skipping twin check")
+        with ThreadPoolExecutor() as pool:
+            futs = [(n, time.monotonic(), pool.submit(timed(f))) for n, f in tests]
+            for n, t0, fut in futs:
+                ok, out, secs = fut.result()
+                results.append((n, ok, secs, ""))
+                if not ok:
+                    print(f"--- {n} FAILED ---\n{out}")
+
+    if args.mode == "full" and all(r[1] for r in results):
+        pio = shutil.which("pio") or str(Path.home() / ".platformio/penv/bin/pio")
+        if Path(pio).exists():
+            phase("firmware build", lambda: run([pio, "run", "-e", "agentlink-x4pro"]))
+        else:
+            print("warning: pio not found, skipping the firmware build")
+
+    print(f"\n{'phase':<24}{'result':<8}{'seconds':>8}")
+    for name, ok, secs, _ in results:
+        print(f"{name:<24}{'ok' if ok else 'FAIL':<8}{secs:>8.1f}")
+    print(f"{'total':<24}{'':<8}{time.monotonic() - total:>8.1f}")
+
+    if not all(r[1] for r in results):
+        return 1
+    if args.no_gtest:
+        print("no green stamp: --no-gtest skips part of the suite")
+        return 0
+    data = sim_stamp.write_green(args.mode, head, tree)
+    if data is None:
+        print("no green stamp: the tree changed during the run; run the check again")
+        return 1
+    print(f"green: {data['mode']} head={data['head'][:10]} tree={data['tree'][:10]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

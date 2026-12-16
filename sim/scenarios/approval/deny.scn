@@ -1,0 +1,27 @@
+# Deny (the X button) is a tap with no hold: cmd deny (op 4), no hold time.
+# Sim timing: gaps of ~1500 ms between holds and the `run 500` settles are tuned to the sim (instant paint, so TouchGuard opens 500 ms after a paint request); on the device add the panel refresh. They are not device margins.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+tap 105 760
+run 300
+expect tx cmd {0: 4, 1: 2, 2: 7} id $d
+expect no-tx cmd {0: 3}
+recv cbor {0: 9, 1: 50, 2: $d, 3: {0: true}}
+recv cbor {0: 7, 1: 51, 3: {0: 7, 1: 1}}
+run 1500
+expect model attentions.count == 0
+shot denied

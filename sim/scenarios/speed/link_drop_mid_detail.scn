@@ -1,0 +1,38 @@
+# The link goes silent in the middle of a long request's text (detail chunks), then comes back.
+# The device must say hello again, rebuild from the new welcome and snapshot, ignore a stale
+# chunk from the old stream (no text spliced into the new one), and never crash.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv cbor {0: 6, 1: 50, 3: {0: 21, 1: 2, 2: 0, 3: "Long plan", 6: [0, 1, 2], 7: 1793994000, 11: 300}}
+run 1500
+tap 240 130
+run 1500
+tap 240 110
+run 3500
+expect screen AgentDetail
+expect tx cmd {0: 7, 2: 21} id $d1
+recv cbor {0: 10, 1: 51, 2: $d1, 3: {0: 21, 1: 2, 2: "First part of a long text that does not fit the card yet, ", 3: 0, 4: 300}}
+run 300
+expect link up
+# Silence past SILENCE_REHELLO_MS (12 s): the link drops and the device starts over.
+run 13000
+expect tx hello
+expect link searching
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+# A late chunk of the old stream: it belongs to no open fetch and must be ignored.
+recv cbor {0: 10, 1: 52, 3: {0: 21, 1: 2, 2: "second part of the old stream", 3: 58, 4: 300}}
+run 500
+expect link up
+recv cbor {0: 6, 1: 53, 3: {0: 21, 1: 2, 2: 0, 3: "Long plan", 6: [0, 1, 2], 7: 1793994000, 11: 300}}
+run 3000
+expect link up
+shot resynced

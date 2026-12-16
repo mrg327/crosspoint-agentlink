@@ -14,7 +14,9 @@ scripts/sim run                      # run all scenarios in parallel (not _smoke
 scripts/sim run agentkeys/* -j 4     # names or globs; _smoke runs only when named
 scripts/sim run foo --update         # write goldens instead of comparing
 scripts/sim run --out /tmp/mine      # own output root, for runs from two sessions at once
+scripts/sim run --skip-daemon        # leave out the `link daemon` scenarios
 scripts/sim test                     # component tests (ctest), including runner_test
+scripts/sim test --skip-daemon       # without the daemon_* tests, which run a real agentlinkd
 ```
 
 Each scenario writes to `build/sim/out/<name>/`: `result.json`, `device.log`, one PNG per `shot`,
@@ -27,6 +29,74 @@ Run one scenario by hand:
 build/sim/crosspoint-sim --scenario sim/scenarios/x.scn --out build/sim/out/x --name x \
     [--golden-root sim/golden] [--update] [--echo] [--core-bin <dir>]
 ```
+
+## Checks and the flash gate
+
+| Command | What it does |
+| --- | --- |
+| `scripts/check sim` | Build, sim component tests except `daemon_*`, gtests except the slow ones (`SLOW_GTESTS` in `scripts/check`), the scenarios without `link daemon`, and the twin check. Takes 15 s or less when warm (3 to 10 s measured, depending on machine load). On success it writes `build/sim/.green` with HEAD and the tree hash. |
+| `scripts/check full` | All of the above, plus the slow gtests, the `daemon_*` component tests, the `link daemon` scenarios and `pio run -e agentlink-x4pro` (skipped with a warning if pio is missing). Needs Rust to build `agentlinkd`. |
+| `--no-gtest` | Skips the gtests. Writes no stamp. |
+
+- The PlatformIO upload of `env:agentlink*` runs `scripts/require_sim_green.py`. It refuses to
+  flash unless `build/sim/.green` matches the exact tree. The tree hash also covers uncommitted
+  edits in `freeink-sdk` (except the files that `patches/freeink-sdk` patches) and
+  `platformio.local.ini`.
+- The gate does not see an OTA flash (`agentlink ota`). Run `scripts/check sim` before one.
+- The sim builds with the `agentlink-x4pro` flags. For `env:agentlink` (X4/X3) a green stamp
+  covers the shared logic, not the C3 build flags or heap.
+- `SKIP_SIM_GATE=1` overrides the gate. Each skip is logged in `build/sim/gate-skips.log`.
+- CI runs `scripts/check sim --no-gtest` in the `sim` job; the `unit-tests` job runs the gtests.
+
+## Window
+
+```
+cmake -S sim -B build/sim-sdl -G Ninja -DSIM_SDL=ON && ninja -C build/sim-sdl
+build/sim-sdl/crosspoint-sim --window [--scale N] [--speed N] [--ws 127.0.0.1:7878] [--link none]
+```
+
+By default the window links to your running daemon over WebSocket (`--ws`, default
+`127.0.0.1:7878`). `--link none` gives no link. `--scale N` (1 to 8) enlarges each pixel.
+`--speed N` runs device time N times faster than real time. `--ws-smoke SECONDS` waits up to SECONDS
+for the link; it exits 0 as soon as the link is up, 1 otherwise (component test `daemon_ws_test` covers the same path
+against an isolated daemon).
+
+| Input | Action |
+| --- | --- |
+| Mouse | Touch |
+| Arrow keys | Up, down, left, right |
+| `H` / Home | Home button |
+| `P` / End | Power button |
+| Esc / Backspace | Back |
+| Enter | Confirm |
+| Space | Pause or resume |
+| `.` | While paused: step 100 ms |
+
+The X4 Pro has no left/right, Back or Confirm buttons, so the left and right arrows, Esc,
+Backspace and Enter do nothing on it.
+
+Without `--window` the sim never opens a window and needs no display. `--headless` says so
+explicitly and cannot be combined with `--window`.
+
+The sim paints instantly, while the panel takes a few hundred ms. So waits between touches in
+scenarios are tuned to the sim, and a 1 ms input stream tests event handling at sim loop speed,
+not what the device's loop (10 ms or more per pass) can deliver.
+
+## Hand-copied twins
+
+Some sim files are hand-written copies of device code that the sim cannot compile yet. A refactor
+into shared code is in progress; until it lands, the twin check keeps the copies honest.
+
+| Sim file | Device files |
+| --- | --- |
+| `sim/app/SimAgentLinkService.cpp` | `src/agentlink/AgentLinkService.cpp`, `src/agentlink/AgentLinkService.h` |
+| `sim/app/SimActivityManager.cpp` | `src/activities/ActivityManager.cpp`, `src/activities/ActivityManager.h` |
+| `sim/app/SimApp.cpp` | `src/main.cpp` |
+
+`sim/app/TWINS.json` stores the hash of each device file as last reviewed. Rule: when a device
+file changes, review its twin, then run `sim/tools/check_twins.py --stamp`. `scripts/check sim`
+runs `sim/tools/check_twins.py` and fails on any mismatch or missing file. `--twins PATH` uses
+another manifest.
 
 ## Link modes
 
@@ -116,10 +186,14 @@ can open them in any viewer.
 3. Drive it with `recv`, `tap`, `press`; check with `expect` and `shot`.
 4. `scripts/sim run <area>/<name> --update`, review the PNGs, run again without `--update`.
 
+Scenario areas include `approval/` (hold-to-approve, deny, standing rule, clear reasons, results)
+and `speed/` (the machine-speed suite: inputs no person could produce).
+
 Examples are in `sim/scenarios/_smoke/` (they test the runner and run only when named).
 
 ## Layout
 
 - `sim/runner/`: scenario parser, interpreter, CBOR notation, PNG and golden compare, the scripted
   link port, and `main.cpp`. Tests: `sim/runner/test/runner_test.cpp`.
+- `sim/app/TWINS.json`, `sim/tools/check_twins.py`: the twin list and its check.
 - `scripts/sim`: the command line above.

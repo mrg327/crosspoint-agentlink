@@ -232,6 +232,22 @@ jobs:
       - name: Run tests
         run: ctest --test-dir build/test --output-on-failure -j
 
+  sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zlib1g-dev python3
+
+      # The unit-tests job runs the gtests.
+      - name: Simulator tests
+        run: scripts/check sim --no-gtest
+
   # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
   # PR requirements.
   test-status:
@@ -241,6 +257,7 @@ jobs:
       - clang-format
       - cppcheck
       - unit-tests
+      - sim
     if: always()
     runs-on: ubuntu-latest
     steps:
