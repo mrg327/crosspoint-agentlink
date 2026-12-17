@@ -286,6 +286,7 @@ bool focusSheetAct(const FocusAct act) {
     case FocusAct::Bell:
     case FocusAct::Snooze:
     case FocusAct::Rerun:
+    case FocusAct::Evict:
       return true;
     default:
       return false;
@@ -312,6 +313,7 @@ void focusNowActs(FocusView& v, const FocusNowCaps& caps) {
   if (v.working) add(FocusAct::Bell);
   add(FocusAct::Snooze);
   if (v.job && !v.working) add(FocusAct::Rerun);
+  if (caps.evicts) add(FocusAct::Evict);
   add(FocusAct::More);
 }
 
@@ -340,6 +342,10 @@ FocusCommand focusCommand(const FocusView& v, const int act) {
       break;
     case FocusAct::Rerun:
       c.cmd = FocusCmd::Rerun;
+      c.holdMs = static_cast<uint16_t>(agentlink::STOP_HOLD_MS);
+      break;
+    case FocusAct::Evict:
+      c.cmd = FocusCmd::Evict;
       c.holdMs = static_cast<uint16_t>(agentlink::STOP_HOLD_MS);
       break;
     case FocusAct::Stop:
@@ -443,8 +449,8 @@ Place placeOf(const FocusView& v, const FocusActView& a, const bool deny) {
 }
 
 // The sheet's rows in their order: Always allow, Answer on the PC, Read it all, Dismiss; on the Now
-// page Open on the PC, Notify when done, Snooze, Run again.
-int sheetOrder(const FocusAct act) {
+// page Open on the PC, Notify when done, Snooze, Run again, Remove from this reader.
+constexpr int sheetOrder(const FocusAct act) {
   switch (act) {
     case FocusAct::Always:
       return 0;
@@ -458,10 +464,15 @@ int sheetOrder(const FocusAct act) {
       return 4;
     case FocusAct::Snooze:
       return 5;
+    case FocusAct::Evict:
+      return 7;
     default:
       return 6;
   }
 }
+
+// layoutFoot walks the orders below FOCUS_SHEET_ORDER: Remove from this reader is the last.
+static_assert(sheetOrder(FocusAct::Evict) == FOCUS_SHEET_ORDER - 1, "FOCUS_SHEET_ORDER covers every row");
 
 // The bar's slots and the sheet's rows, the same on both pages; the acts that are rows of the content
 // block into `rowActs`, in their order. The first act of a slot takes it; the sheet's rows keep their
@@ -1009,6 +1020,10 @@ void drawSheetPart(Canvas& c, const FocusLayout& l, const FocusView& v) {
         break;
       case FocusAct::Rerun:
         r.glyph = &ag::rerun32;
+        r.hold = holdMark(focusActHoldMs(v, i));
+        break;
+      case FocusAct::Evict:
+        r.glyph = &ag::curate32;
         r.hold = holdMark(focusActHoldMs(v, i));
         break;
       default:

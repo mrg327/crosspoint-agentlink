@@ -1,0 +1,26 @@
+# A daemon below proto 0.36 cannot curate: no list cell on the Deck, no "Remove from this reader".
+link script
+boot
+run 500
+expect tx hello {0: [0, 36]}
+recv cbor {0: 2, 1: 1, 2: 1, 3: {0: [0, 34], 1: {0: h'a1a2a3a4a5a6a7a8', 1: "dev-mac", 2: 0}, 2: {0: 1793995200, 1: -480}}}
+run 200
+recv vector base/snapshot_two
+run 5000
+tap 240 130
+run 500
+tap 55 37
+run 500
+expect screen Agents
+shot deck
+# Where the cell would be, a tap does nothing.
+tap 315 762
+run 500
+expect screen Agents
+expect no-tx cmd {0: 25}
+tap 240 295
+run 800
+expect screen AgentDetail
+tap 240 760
+run 800
+shot sheet

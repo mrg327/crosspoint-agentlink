@@ -217,6 +217,7 @@ void Link::reset() {
   minor = 0;
   selected = 0;
   follow = 0;
+  curateOp = 0;
   welcomeKeys = false;
   welcomeReplies = false;
   kbOpenKid = 0;
@@ -623,6 +624,23 @@ uint32_t Link::view(const uint32_t sid) {
   }
   return id;
 }
+
+uint32_t Link::curate(const uint8_t op, const uint32_t sid) {
+  if (!curateOffered() || (op == curateOp && sid == curateSid && now - curateAt < CURATE_GAP_MS)) return 0;
+  const uint32_t id = sendCmd(op, sid, 0, -1, 0, 0, nullptr, 0);
+  if (id) {
+    curateAt = now;
+    curateOp = op;
+    curateSid = sid;
+  }
+  return id;
+}
+
+uint32_t Link::tidy() { return curate(AL_CMD_OP_TIDY, 0); }
+
+uint32_t Link::evict(const uint32_t sid) { return sid ? curate(AL_CMD_OP_EVICT, sid) : 0; }
+
+uint32_t Link::restore() { return curate(AL_CMD_OP_RESTORE, 0); }
 
 uint32_t Link::cancel(const uint32_t sid, const uint32_t holdMs) {
   if (sid == 0 || holdMs < STOP_HOLD_MS) return 0;

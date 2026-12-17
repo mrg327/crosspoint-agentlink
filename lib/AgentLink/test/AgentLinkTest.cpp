@@ -480,10 +480,10 @@ TEST(Link, HelloIsADeskWithTheImplementedFeatures) {
   uint64_t type = 0;
   const auto body = bodyOf(sent[0], &type);
   EXPECT_EQ(type, static_cast<uint64_t>(AL_MT_HELLO));
-  // proto [0, 34], dev {class desk, board, fw, uid as an 8-byte bstr}
+  // proto [0, 36], dev {class desk, board, fw, uid as an 8-byte bstr}
   const std::string want =
       "a300820018"
-      "22"
+      "24"
       "01a4000101"
       "69"
       "787465696e6b2d7834"
@@ -513,7 +513,7 @@ TEST(Link, HelloAdvertisesTheKeyboardWhenTheScreenHasOne) {
       "0b820606"
       "0ca4000101187802190280031830");
   EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), body.rbegin()));
-  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001822"));  // [0, 34]
+  EXPECT_EQ(std::vector<uint8_t>(body.begin(), body.begin() + 6), unhex("a30082001824"));  // [0, 36]
 }
 
 // caps.tc (proto 0.33): the vector's limits encode as core's do; the X4 Pro's below.
@@ -2010,7 +2010,7 @@ TEST(Folio, ModelLimitsAreTheX4ProBuildFlags) {
   EXPECT_EQ(MAX_ATTENTIONS, 4u);
   EXPECT_EQ(MAX_QUESTIONS, 6u);
   EXPECT_EQ(MAX_QUESTION_OPTS, 6u);
-  EXPECT_EQ(PROTO_MINOR, 34u);
+  EXPECT_EQ(PROTO_MINOR, 36u);
 }
 
 TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
@@ -2020,11 +2020,11 @@ TEST(Folio, HelloClaimsGraphAndUsageByteForByte) {
   fx.link = std::make_unique<Link>(fx.port, fx.cfg);
   fx.link->tick(fx.now);
   const auto body = bodyOf(fx.port.sent()[0]);
-  // proto [0, 34]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 8192,
+  // proto [0, 36]; dev; caps {disp 480 x 800, input [btn], nbtn 7, haptic, spk, mic, batt, max_msg 8192,
   // feats [focus, ack, approve, reply], feats_more [graph, usage], ql [6, 6], tc (the X4 Pro's limits)}
   const char* want =
       "a3"
-      "0082001822"
+      "0082001824"
       "01a4000101"
       "69787465696e6b2d7834"
       "0265312e302e30"
@@ -3065,7 +3065,7 @@ bool copyItem(CborReader& r, CborWriter& w, const int depth = 0) {
 }
 }  // namespace
 
-// Proto 0.35 rich last messages (caps.rich, opt-in). The reader stays at minor 34 and never claims
+// Proto 0.35 rich last messages (caps.rich, opt-in). The reader (minor 36) never claims
 // caps.rich, so no daemon sends these to it: the link does not handle them (R5.2). They still pass
 // the codec round trip below.
 constexpr const char* SKIPPED_VECTORS[] = {"base/hello_rich", "base/session_last_message_rich", "base/cmd_blob",
@@ -3202,4 +3202,144 @@ TEST(Follow, AWelcomeForgetsTheSelection) {
   EXPECT_NE(fx.link->view(2), 0u);
   fx.link->reset();
   EXPECT_EQ(fx.link->followPending(), 0u);
+}
+
+// ---- curating: tidy, evict, restore (proto 0.36, core PROTOCOL.md §6m)
+// -------------------------------------------------------
+
+namespace {
+// A gone for `sid`, as one frame.
+std::vector<uint8_t> goneFrame(const uint32_t sid) {
+  uint8_t buf[16];
+  CborWriter w(buf, sizeof(buf));
+  w.map(2);
+  w.uint(0);
+  w.uint(AL_MT_GONE);
+  w.uint(3);
+  w.map(1);
+  w.uint(0);
+  w.uint(sid);
+  return frameOf({buf, buf + w.size()});
+}
+// What was sent, one cmd, matches vector `name` (the cmd's body: no id, no envelope).
+void expectCmdLike(Fixture& fx, const char* name) {
+  const auto sent = fx.port.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  uint64_t type = 0;
+  EXPECT_EQ(bodyOf(sent[0], &type), bodyOf(unhex(vec(name).hex)));
+  EXPECT_EQ(type, AL_MT_CMD);
+}
+void deliverGone(Fixture& fx, const uint32_t sid) {
+  const auto f = goneFrame(sid);
+  fx.link->feed(f.data(), f.size(), fx.now);
+}
+}  // namespace
+
+TEST(Curate, EncodesLikeTheVectors) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR);
+  EXPECT_TRUE(fx.link->curateOffered());
+  ASSERT_NE(fx.link->tidy(), 0u);
+  expectCmdLike(fx, "base/cmd_tidy");  // {0: 25}, no sid
+  ASSERT_NE(fx.link->evict(2), 0u);
+  expectCmdLike(fx, "base/cmd_evict");  // {0: 26, 1: 2}
+  ASSERT_NE(fx.link->restore(), 0u);
+  expectCmdLike(fx, "base/cmd_restore");  // {0: 27}
+}
+
+TEST(Curate, NotOfferedBelow036) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR - 1);
+  EXPECT_FALSE(fx.link->curateOffered());
+  EXPECT_EQ(fx.link->tidy(), 0u);
+  EXPECT_EQ(fx.link->evict(2), 0u);
+  EXPECT_EQ(fx.link->restore(), 0u);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+// The daemon's answer to tidy: a burst of gones for the resting sessions. The working and selected
+// ones it keeps stay, and the selection with them; a session that wakes comes back as an upd.
+TEST(Curate, AGoneBurstClearsTheRestingAndAnUpdBringsOneBack) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR);
+  fx.deliver("base/snapshot_two");  // sids 1 and 2
+  for (uint32_t sid = 3; sid <= 6; ++sid) fx.sessionUpd(sid, 1, nullptr, 0);
+  ASSERT_NE(fx.link->view(2), 0u);
+  ASSERT_NE(fx.link->tidy(), 0u);
+  fx.port.sent();
+  std::vector<uint8_t> burst;
+  for (uint32_t sid = 3; sid <= 6; ++sid) {
+    const auto f = goneFrame(sid);
+    burst.insert(burst.end(), f.begin(), f.end());
+  }
+  const uint32_t v = fx.link->version();
+  fx.link->feed(burst.data(), burst.size(), fx.now);
+  EXPECT_NE(fx.link->version(), v);
+  EXPECT_NE(fx.link->model().find(1), nullptr);
+  EXPECT_NE(fx.link->model().find(2), nullptr);
+  for (uint32_t sid = 3; sid <= 6; ++sid) EXPECT_EQ(fx.link->model().find(sid), nullptr) << sid;
+  EXPECT_EQ(fx.link->view(2), 0u);  // still the selection: no echo
+  EXPECT_EQ(fx.link->followPending(), 0u);
+  fx.sessionUpd(4, 2, nullptr, AL_SESS_STATE_WORK);  // session 4 starts working again
+  EXPECT_NE(fx.link->model().find(4), nullptr);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+// An evicted session that goes on working stays off the list (the daemon sends it nothing); it comes
+// back as a full upd once it needs the user.
+TEST(Curate, AnEvictedSessionComesBackOnInput) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR);
+  fx.deliver("base/snapshot_two");
+  fx.sessionUpd(1, 2, nullptr, AL_SESS_STATE_WORK);  // session 1 works
+  ASSERT_NE(fx.link->evict(1), 0u);
+  fx.port.sent();
+  deliverGone(fx, 1);
+  EXPECT_EQ(fx.link->model().find(1), nullptr);
+  EXPECT_NE(fx.link->model().find(2), nullptr);
+  fx.sessionUpd(1, 2, nullptr, AL_SESS_STATE_INPUT);  // input: the daemon sends it again
+  ASSERT_NE(fx.link->model().find(1), nullptr);
+  EXPECT_EQ(fx.link->model().find(1)->state, AL_SESS_STATE_INPUT);
+  EXPECT_TRUE(fx.port.sent().empty());
+}
+
+// Evicting the selection: the daemon follows the gone with sel {0: 0}. The device stays where it
+// is, nothing waits to open, and a later pick goes out as a view again.
+TEST(Curate, EvictingTheSelectionGetsSelNone) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR);
+  fx.deliver("base/snapshot_two");
+  ASSERT_NE(fx.link->view(2), 0u);
+  ASSERT_NE(fx.link->evict(2), 0u);
+  fx.port.sent();
+  deliverGone(fx, 2);
+  fx.deliver("base/sel_none");
+  EXPECT_EQ(fx.link->model().find(2), nullptr);
+  EXPECT_EQ(fx.link->followPending(), 0u);
+  EXPECT_EQ(fx.link->state(), LinkState::Linked);
+  EXPECT_TRUE(fx.port.sent().empty());
+  EXPECT_NE(fx.link->view(1), 0u);
+}
+
+// Presses at machine speed send each command once per CURATE_GAP_MS; another command, or evict of
+// another session, goes at once; a new link starts afresh.
+TEST(Curate, RepeatedPressesSendOnePerGap) {
+  Fixture fx;
+  welcomeAt(fx, CURATE_MINOR);
+  ASSERT_NE(fx.link->tidy(), 0u);
+  for (int i = 0; i < 50; ++i) EXPECT_EQ(fx.link->tidy(), 0u);
+  fx.link->tick(fx.now + CURATE_GAP_MS - 1);
+  EXPECT_EQ(fx.link->tidy(), 0u);
+  EXPECT_EQ(fx.port.sent().size(), 1u);
+  fx.link->tick(fx.now + CURATE_GAP_MS);
+  EXPECT_NE(fx.link->tidy(), 0u);
+  ASSERT_NE(fx.link->evict(1), 0u);
+  for (int i = 0; i < 50; ++i) EXPECT_EQ(fx.link->evict(1), 0u);
+  EXPECT_NE(fx.link->evict(2), 0u);
+  ASSERT_NE(fx.link->restore(), 0u);
+  for (int i = 0; i < 50; ++i) EXPECT_EQ(fx.link->restore(), 0u);
+  EXPECT_EQ(fx.link->evict(0), 0u);
+  EXPECT_EQ(fx.port.sent().size(), 4u);
+  welcomeAt(fx, CURATE_MINOR);
+  EXPECT_NE(fx.link->restore(), 0u);
 }

@@ -290,6 +290,7 @@ void AgentDetailActivity::rebuild() {
     agentui::FocusNowCaps caps;
     caps.canType = agentscreens::canType(*link, sid);
     caps.types = link->repliesOffered();
+    caps.evicts = link->curateOffered();
     if (v.leaf == FocusLeaf::Trail || !s) {
       v.actCount = 0;
     } else {
@@ -314,6 +315,9 @@ void AgentDetailActivity::rebuild() {
           break;
         case FocusAct::Rerun:
           word = tr(STR_AGENTS_RUN_AGAIN);
+          break;
+        case FocusAct::Evict:
+          word = tr(STR_AGENTS_EVICT);
           break;
         case FocusAct::OnPc:
           word = tr(STR_AGENTS_ON_PC);
@@ -413,7 +417,7 @@ void AgentDetailActivity::rebuild() {
 }
 
 // The acts the sheet holds: on a request Always, Answer on the PC, Read it all, and Dismiss beside
-// Deny; on the Now leaf Open on the PC, Notify when done, Snooze and Run again.
+// Deny; on the Now leaf Open on the PC, Notify when done, Snooze, Run again and Remove from this reader.
 bool AgentDetailActivity::onSheet(const Button& button) const {
   if (button.kind == Kind::Now) return agentui::focusSheetAct(static_cast<FocusAct>(button.b));
   if (button.kind == Kind::Always || button.kind == Kind::Focus || button.kind == Kind::Review) return true;
@@ -724,6 +728,15 @@ bool AgentDetailActivity::activate(const Button& button, const uint32_t heldMs) 
           break;
         case agentui::FocusCmd::Rerun:
           id = link->rerun(sid, heldMs);
+          break;
+        case agentui::FocusCmd::Evict:
+          id = link->evict(sid);
+          if (id) {
+            // Off this reader's list: back to the Deck, which drops it with the daemon's gone.
+            LOG_INF("ALINK", "cmd %u sent: evict sid %u", static_cast<unsigned>(id), static_cast<unsigned>(sid));
+            finish();
+            return true;
+          }
           break;
         default:
           break;  // opened above

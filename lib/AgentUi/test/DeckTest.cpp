@@ -569,6 +569,36 @@ TEST(Deck, DeskHashDoesNotMoveWithTheClock) {
   EXPECT_NE(deskHash(v), offBase);
 }
 
+// The list's menu cell (proto 0.36): Live with a daemon that curates, between the Legend and the pin.
+TEST(Deck, CurateCellNeedsALiveDaemonThatCurates) {
+  auto sc = scenes::makeDeckScene("deck-desk");
+  for (const bool curate : {false, true}) {
+    DeckInputs in = sc->in;
+    in.curate = curate;
+    DeckView v;
+    buildDeckView(&sc->model, in, v);
+    DeckLayout l;
+    layoutDeck(scenes::X4PRO_AREA, v, l);
+    EXPECT_EQ(l.curateShown, curate);
+    const int x = l.curate.x + l.curate.w / 2, y = l.curate.y + l.curate.h / 2;
+    EXPECT_EQ(hitDeck(l, x, y), curate ? DeckHit::Curate : DeckHit::None);
+    if (!curate) continue;
+    EXPECT_GE(l.curate.w, TOUCH_MIN);
+    EXPECT_LE(l.legend.right(), l.curate.x);
+    EXPECT_LE(l.curate.right(), l.pin.x);
+    RecordCanvas c;
+    drawDeck(c, l, v);
+    EXPECT_EQ(count(c, agentglyph::curate32), 1);
+    DeckView off = v;
+    off.curate = false;
+    EXPECT_NE(urgentHash(off), urgentHash(v));
+    // Lost: the cell goes with the other acts.
+    buildDeckView(nullptr, in, v);
+    layoutDeck(scenes::X4PRO_AREA, v, l);
+    EXPECT_FALSE(l.curateShown);
+  }
+}
+
 // Desk mode (PLAN 7.11): the pin shows only while a USB host is there and is underlined when on;
 // the rows are one line with the name in ReadBold.
 TEST(Deck, DeskModeIsOneLineRowsAndThePinUnderlined) {

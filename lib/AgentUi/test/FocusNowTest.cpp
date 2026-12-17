@@ -535,6 +535,36 @@ TEST(FocusNow, RepliesNeedADaemonThatTypes) {
   EXPECT_LT(actOf(v, FocusAct::Reply), 0);
 }
 
+// Remove from this reader (proto 0.36): a sheet row behind a 1 s hold, only with a daemon that
+// curates, working or not.
+TEST(FocusNow, EvictNeedsADaemonThatCuratesAndAHold) {
+  auto sc = scenes::makeFocusScene("focus-now-done-ask");
+  FocusView v = sc->view;
+  FocusNowCaps caps;
+  focusNowActs(v, caps);
+  EXPECT_LT(actOf(v, FocusAct::Evict), 0);
+  caps.evicts = true;
+  for (const bool working : {false, true}) {
+    v.working = working;
+    focusNowActs(v, caps);
+    const int at = actOf(v, FocusAct::Evict);
+    ASSERT_GE(at, 0);
+    EXPECT_TRUE(focusSheetAct(FocusAct::Evict));
+    const FocusCommand c = focusCommand(v, at);
+    EXPECT_EQ(c.cmd, FocusCmd::Evict);
+    EXPECT_EQ(c.holdMs, agentlink::STOP_HOLD_MS);
+    EXPECT_EQ(v.acts[v.actCount - 1].act, FocusAct::More);
+    // The open sheet shows it, as its last row.
+    v.sheet = true;
+    FocusLayout l;
+    layoutFocus(scenes::X4PRO_AREA, v, l);
+    ASSERT_GT(l.sheet.count, 0);
+    EXPECT_EQ(l.sheetAct[l.sheet.count - 1], at);
+    EXPECT_FALSE(l.acts[at].empty());
+    v.sheet = false;
+  }
+}
+
 // The graph's bits to the mark drawn, for every kind and state, in and out of a lane.
 TEST(FocusNow, NodeBitsToMarks) {
   for (uint8_t kind = 0; kind < 16; ++kind) {

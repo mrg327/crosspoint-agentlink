@@ -95,6 +95,7 @@ enum class FocusAct : uint8_t {
   Stop,     // the Now page's right cell while the agent works: hold 1 s: interrupts the turn
   Bell,     // the Now page's sheet: tap: notify when done, on or off (a 4 px frame and a check when on)
   Snooze,   // the Now page's sheet: tap: no banner, pip or glow from this agent for 30 minutes, or none
+  Evict,    // the Now page's sheet: hold 1 s: off this reader's list until it needs the user (0.36)
 };
 
 // An act that is a row of the sheet on either page (Dismiss is one only beside Deny).
@@ -149,8 +150,9 @@ constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
 constexpr int FOCUS_FORM_ACTS = static_cast<int>(agentlink::MAX_QUESTIONS * (agentlink::MAX_QUESTION_OPTS + 1)) + 5;
 // An approval: its options (or Allow and Deny), Always, then Dismiss, Open on the PC, Review, More.
 constexpr int FOCUS_CHOICE_ACTS = static_cast<int>(agentlink::MAX_OPTS > 2 ? agentlink::MAX_OPTS : 2) + 5;
-// The Now leaf (focusNowActs): Message, Unqueue, the replies, Keys, Stop, OnPc, Bell, Snooze, Rerun, More.
-constexpr int FOCUS_NOW_ACTS = FOCUS_REPLIES + 9;
+// The Now leaf (focusNowActs): Message, Unqueue, the replies, Keys, Stop, OnPc, Bell, Snooze, Rerun,
+// Evict, More.
+constexpr int FOCUS_NOW_ACTS = FOCUS_REPLIES + 10;
 constexpr int focusMax(const int a, const int b) { return a > b ? a : b; }
 constexpr int FOCUS_ACTS = focusMax(FOCUS_FORM_ACTS, focusMax(FOCUS_CHOICE_ACTS, FOCUS_NOW_ACTS));
 static_assert(FOCUS_ACTS <= 127, "selected, armed, refused and holdHint index the acts with an int8_t");
@@ -282,12 +284,13 @@ void focusNowFrom(const agentlink::Session& s, bool waiting, uint32_t nowUnix, u
 struct FocusNowCaps {
   bool canType = false;  // agentscreens::canType(): the keyboard opens for this agent
   bool types = false;    // the daemon types into terminals (welcome replies): stop and replies work
+  bool evicts = false;   // Link::curateOffered(): the session can leave this reader's list
 };
 // Replaces the view's acts with the Now page's, in this order: the message, the queued message's
 // cross, the suggested replies (a daemon that types), Type (an agent the keyboard opens for), Stop
 // (while it works, a daemon that types), the sheet's rows (Open on the PC; Notify while it works;
-// Snooze; Run again for a job that ended), and More. An act that does not apply now is left out: it
-// has no cell, no row and no box.
+// Snooze; Run again for a job that ended; Remove from this reader, with a daemon that curates), and More. An act that
+// does not apply now is left out: it has no cell, no row and no box.
 void focusNowActs(FocusView& v, const FocusNowCaps& caps);
 
 // The command behind a Now leaf act. `holdMs` is the hold it needs (the daemon's floor), `arg` the
@@ -305,6 +308,7 @@ enum class FocusCmd : uint8_t {
   Unqueue,      // Link::unqueue
   TypeReply,    // Link::typeReply(sid, arg), hold
   Rerun,        // Link::rerun, hold
+  Evict,        // Link::evict, hold
 };
 constexpr uint8_t FOCUS_SNOOZE_MIN = 30;
 struct FocusCommand {
@@ -325,7 +329,7 @@ constexpr int FOCUS_QTAG_W = 104;        // a form's question tag: the question 
 constexpr int FOCUS_OPTION_H = 56;       // an option row in the content block
 constexpr int FOCUS_QUESTION_LINES = 5;  // Read lines a question takes at most
 constexpr int FOCUS_RULE_LINES = 2;      // Fine lines a standing rule takes at most in the sheet
-constexpr int FOCUS_SHEET_ORDER = 7;     // the sheet's rows in their order (focusSheetAct)
+constexpr int FOCUS_SHEET_ORDER = 8;     // the sheet's rows in their order (focusSheetAct)
 constexpr int FOCUS_STATE_LINES = 2;     // Label lines in the Now page's state block
 constexpr int FOCUS_AGE_W = TAG_W;       // the state block's age tag: a 24 px glyph and "14m"
 constexpr int FOCUS_TAG_LINES = 4;       // Details: model and mode, branch and pull request, context, the turn

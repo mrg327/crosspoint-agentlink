@@ -200,6 +200,9 @@ typedef enum {
   AL_CMD_OP_KB_TEXT = 34,
   AL_CMD_OP_VIEW = 23,
   AL_CMD_OP_BLOB = 24,
+  AL_CMD_OP_TIDY = 25,
+  AL_CMD_OP_EVICT = 26,
+  AL_CMD_OP_RESTORE = 27,
 } al_cmd_op_t;
 
 /** CDDL `scroll_unit` (base). */

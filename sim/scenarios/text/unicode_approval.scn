@@ -3,7 +3,7 @@
 link script
 boot
 run 500
-expect tx hello {0: [0, 34], 2: {7: 8192, 12: {0: 1, 1: 120, 2: 640, 3: 48}}}
+expect tx hello {0: [0, 36], 2: {7: 8192, 12: {0: 1, 1: 120, 2: 640, 3: 48}}}
 recv vector base/welcome
 run 200
 recv vector base/snapshot_two

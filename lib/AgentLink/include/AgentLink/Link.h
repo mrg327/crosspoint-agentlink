@@ -19,7 +19,7 @@ class CborWriter;
 void writeTextCaps(CborWriter& w, uint8_t cs, const uint16_t (&limits)[TC_FIELDS]);
 
 constexpr uint32_t PROTO_MAJOR = 0;
-constexpr uint32_t PROTO_MINOR = 34;
+constexpr uint32_t PROTO_MINOR = 36;
 constexpr uint32_t HELLO_RETRY_MS = 3000;
 // A byte port (USB): the daemon pings every 5 s (protocol/transport/usb.md), so 12 s without a frame
 // means it is gone and the device says hello again.
@@ -77,6 +77,15 @@ constexpr uint32_t GRAPH_MINOR = 22;
 constexpr uint32_t REVIEW_MINOR = 30;
 // Session follow (core PROTOCOL.md §6k): cmd view and sel, both ways only with a daemon >= 0.34.
 constexpr uint32_t FOLLOW_MINOR = 34;
+// Curating this device's session list (core PROTOCOL.md §6m, proto 0.36), each only on the user's
+// word: cmd tidy {0: 25} drops every session at rest, cmd evict {0: 26, 1: sid} drops one in any
+// state, cmd restore {0: 27} brings back all dropped ones. The daemon answers with gone and
+// session_upd to this device only; a dropped session comes back by itself when it needs the user.
+// Only to a daemon >= 0.36 (an older one answers unsupported).
+constexpr uint32_t CURATE_MINOR = 36;
+// The same command (and sid) within this long of the last one is not sent again: the daemon's
+// answer is still arriving.
+constexpr uint32_t CURATE_GAP_MS = 2000;
 // Proto 0.32 (core PROTOCOL.md §6a, Editing any word): kb_cands tl and sel, cmd kb_sel and cmd
 // kb_text (answered by one kb_text). Sent only to a daemon this new.
 constexpr uint32_t KB_SEL_MINOR = 32;
@@ -366,6 +375,13 @@ class Link {
   // calling view(), then calls followDone(). The user's own view() drops a waiting one.
   uint32_t followPending() const { return follow; }
   void followDone() { follow = 0; }
+  // Curating (proto 0.36): the user drops the sessions at rest from this device's list (tidy), drops
+  // one session (evict) or brings all dropped ones back (restore). Only to a daemon >= 0.36, and not
+  // the same command within CURATE_GAP_MS of the last one. 0 when not sent.
+  bool curateOffered() const { return minor >= CURATE_MINOR; }
+  uint32_t tidy();
+  uint32_t evict(uint32_t sid);
+  uint32_t restore();
 
   // Session commands (Folio). Stop the running turn and run a finished job again take a hold of at
   // least STOP_HOLD_MS.
@@ -451,6 +467,7 @@ class Link {
   void sendHello();
   void sendPong(uint32_t re);
   void sendPing();
+  uint32_t curate(uint8_t op, uint32_t sid);
   uint32_t sendCmd(uint8_t op, uint32_t sid, uint32_t rid, int64_t arg, uint32_t holdMs, uint32_t rh,
                    const uint8_t* picks, size_t pickCount, uint8_t typed = 0);
   bool sendEnvelope(uint8_t type, const uint8_t* body, size_t bodyLen, uint32_t re, uint32_t& idOut);
@@ -534,8 +551,11 @@ class Link {
   uint32_t lastResync = 0;
   bool resyncWanted = false;
   uint32_t minor = 0;
-  uint32_t selected = 0;  // the daemon's selection as this device knows it (the last sel or view)
-  uint32_t follow = 0;    // a sel still to jump to
+  uint32_t selected = 0;   // the daemon's selection as this device knows it (the last sel or view)
+  uint32_t follow = 0;     // a sel still to jump to
+  uint32_t curateAt = 0;   // the last curating command (ms)
+  uint32_t curateSid = 0;  // its sid (evict)
+  uint8_t curateOp = 0;    // its op; 0: none sent on this link
   uint8_t privacyLevel = AL_PRIVACY_PREVIEW;
   char host[33] = {};
   uint32_t syncUnix = 0;

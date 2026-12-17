@@ -90,10 +90,12 @@ constexpr int DECK_FOOT_Y = 680;
 constexpr int DECK_NAME_Y = 72;
 constexpr int DECK_TITLE_Y = 112;
 constexpr int DECK_DETAIL_Y = 152;
-// The dock's cells, from the column's left: the usage cell, the Legend; the pin at the right edge.
+// The dock's cells, from the column's left: the usage cell, the Legend, the list's menu; the pin at
+// the right edge.
 constexpr int DECK_USAGE_W = 168;
 constexpr int DECK_USAGE_LABEL_W = 40;  // "5h", "wk" in Fine, then the track
 constexpr int DECK_LEGEND_X = 176;
+constexpr int DECK_CURATE_X = 256;
 
 // The agent the Deck leads with, and what a row says of the others. The title is the same as Home's
 // lead (HomeLead::title): what it asks, what its turn is about, a job's command, how it ended.
@@ -127,7 +129,8 @@ struct DeckView {
   DeckLink link = DeckLink::Never;
   LinkMark linkMark = LinkMark::None;
   DeskPin desk = DeskPin::None;
-  bool blot = false;  // Blot in the empty states (FUN.md); off: the 48 px glyph alone
+  bool curate = false;  // the daemon curates this device's list (proto 0.36): the list's menu cell
+  bool blot = false;    // Blot in the empty states (FUN.md); off: the 48 px glyph alone
   int8_t battery = -1;
   uint8_t page = 0;
   uint8_t pages = 1;
@@ -161,6 +164,7 @@ struct DeckInputs {
   int16_t tzOffsetMin = 0;  // Link::tzOffsetMin(), for clock times
   int page = 0;             // the rows' page, clamped
   DeskPin desk = DeskPin::None;
+  bool curate = false;    // Link::curateOffered()
   bool blot = false;      // agentlinksvc::blotOn()
   bool radioOff = false;  // not linked: Bluetooth is switched off and no USB host is there
   bool paired = false;    // not linked: a PC is known (a bond, or a link since boot)
@@ -205,12 +209,14 @@ struct DeckLayout {
   Box usage;  // the usage cell: opens Gauges
   Box usageLabel[2];
   Box usageTrack[2];
-  Box legend;              // the Legend's cell
-  Box pin;                 // the pin's cell, at the column's right edge
-  bool leadShown = false;  // the lead is drawn: the first page, with a live session
-  bool tappable = false;   // the lead and the rows open something (Live only)
-  bool dockLive = false;   // some usage came: the usage cell opens Gauges
-  bool pinShown = false;   // a USB host is on the cable
+  Box legend;                // the Legend's cell
+  Box curate;                // the list's menu cell: clear the resting sessions, bring all back
+  Box pin;                   // the pin's cell, at the column's right edge
+  bool leadShown = false;    // the lead is drawn: the first page, with a live session
+  bool tappable = false;     // the lead and the rows open something (Live only)
+  bool dockLive = false;     // some usage came: the usage cell opens Gauges
+  bool pinShown = false;     // a USB host is on the cable
+  bool curateShown = false;  // Live, with a daemon that curates
 };
 
 void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out);
@@ -220,7 +226,7 @@ void drawDeck(Canvas& canvas, const DeckLayout& layout, const DeckView& view);
 bool deckShowsPet(const DeckView& view);
 
 // What a tap at (x, y) opens. `row`: the row's index on this page.
-enum class DeckHit : uint8_t { None, Back, Legend, Lead, Row, Dock, Pin };
+enum class DeckHit : uint8_t { None, Back, Legend, Lead, Row, Dock, Pin, Curate };
 DeckHit hitDeck(const DeckLayout& layout, int x, int y, int* row = nullptr);
 
 // What the repaint gate compares: urgent is the link state, the set of sessions, which requests
