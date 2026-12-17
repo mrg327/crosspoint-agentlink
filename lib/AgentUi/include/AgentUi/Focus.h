@@ -95,20 +95,24 @@ enum class FocusAct : uint8_t {
   Stop,     // the Now page's right cell while the agent works: hold 1 s: interrupts the turn
   Bell,     // the Now page's sheet: tap: notify when done, on or off (a 4 px frame and a check when on)
   Snooze,   // the Now page's sheet: tap: no banner, pip or glow from this agent for 30 minutes, or none
+  Evict,    // the Now page's sheet: hold 1 s: off this reader's list until it needs the user (0.36)
 };
 
 // An act that is a row of the sheet on either page (Dismiss is one only beside Deny).
 bool focusSheetAct(FocusAct act);
 
-constexpr int FOCUS_ACTS = 20;
+// An option row's text, whole: an approval's option (caps.tc opt) or an ask option's label (al).
+constexpr size_t FOCUS_LABEL_CAP = 1 + (agentlink::TC_LIMIT[agentlink::TC_OPT] > agentlink::TC_LIMIT[agentlink::TC_AL]
+                                            ? agentlink::TC_LIMIT[agentlink::TC_OPT]
+                                            : agentlink::TC_LIMIT[agentlink::TC_AL]);
 struct FocusActView {
   FocusAct act = FocusAct::OnPc;
   uint8_t a = 0;
   uint8_t b = 0;
   bool picked = false;
-  bool off = false;     // does nothing (a locked Always row)
-  uint16_t holdMs = 0;  // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
-  char label[49] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
+  bool off = false;                  // does nothing (a locked Always row)
+  uint16_t holdMs = 0;               // the hold it needs (0: by its kind, focusActHoldMs()); drawn as the hold mark
+  char label[FOCUS_LABEL_CAP] = {};  // an option's or a reply's text; a sheet row's words; a Now button's word
 };
 
 // ---- The content's text: the start of a review body or a request's text, and its line index.
@@ -140,6 +144,18 @@ void indexFocusExcerpt(const Canvas& canvas, int width, FocusExcerpt& ex);
 constexpr int FOCUS_NODES = static_cast<int>(agentlink::GRAPH_MAX_NODES);
 constexpr int FOCUS_LANES = static_cast<int>(agentlink::GRAPH_MAX_LANES);
 constexpr int FOCUS_REPLIES = static_cast<int>(agentlink::MAX_REPLIES);
+// The most acts one screen holds, from the limits told to the daemon (issue #9: 20 left a 6 x 6
+// form's last question without its options, and without Send).
+// A form: per question its options and one typed answer, then Send, Dismiss, Open on the PC, Review, More.
+constexpr int FOCUS_FORM_ACTS = static_cast<int>(agentlink::MAX_QUESTIONS * (agentlink::MAX_QUESTION_OPTS + 1)) + 5;
+// An approval: its options (or Allow and Deny), Always, then Dismiss, Open on the PC, Review, More.
+constexpr int FOCUS_CHOICE_ACTS = static_cast<int>(agentlink::MAX_OPTS > 2 ? agentlink::MAX_OPTS : 2) + 5;
+// The Now leaf (focusNowActs): Message, Unqueue, the replies, Keys, Stop, OnPc, Bell, Snooze, Rerun,
+// Evict, More.
+constexpr int FOCUS_NOW_ACTS = FOCUS_REPLIES + 10;
+constexpr int focusMax(const int a, const int b) { return a > b ? a : b; }
+constexpr int FOCUS_ACTS = focusMax(FOCUS_FORM_ACTS, focusMax(FOCUS_CHOICE_ACTS, FOCUS_NOW_ACTS));
+static_assert(FOCUS_ACTS <= 127, "selected, armed, refused and holdHint index the acts with an int8_t");
 // A kept option description's bytes (with the null): QUESTION_DESC_CAP 1 (no descriptions on the
 // wire, the default board) keeps none; a board that sends them (the X4 Pro) keeps one short line.
 constexpr int FOCUS_OPT_DESC_CAP = agentlink::QUESTION_DESC_CAP > 1 ? 16 : 1;
@@ -179,11 +195,12 @@ struct FocusView {
   uint32_t delN = 0;
   uint8_t qIndex = 0;  // Question and Form: the question shown; qCount on a Form: the picks before Send
   uint8_t qCount = 0;
-  char qHeads[agentlink::MAX_QUESTIONS][13] = {};  // a Form's questions, by their headers (the summary)
+  // a Form's questions, by their headers (the summary); a longer one (no header: its text) ends in "…"
+  char qHeads[agentlink::MAX_QUESTIONS][sizeof(agentlink::Question::header)] = {};
   bool qMulti = false;  // the question shown: a multi-select (its Toggle rows draw a box, else a circle)
   // The question shown: each option's description, under its label (empty: none kept, QUESTION_DESC_CAP 1)
   char optDescs[agentlink::MAX_QUESTION_OPTS][FOCUS_OPT_DESC_CAP] = {};
-  char title[41] = {};
+  char title[41] = {};  // one line: a longer caps.tc title is whole in the model, Deck and Home
   char note[121] = {};
   char project[33] = {};
   char branch[33] = {};
@@ -267,12 +284,13 @@ void focusNowFrom(const agentlink::Session& s, bool waiting, uint32_t nowUnix, u
 struct FocusNowCaps {
   bool canType = false;  // agentscreens::canType(): the keyboard opens for this agent
   bool types = false;    // the daemon types into terminals (welcome replies): stop and replies work
+  bool evicts = false;   // Link::curateOffered(): the session can leave this reader's list
 };
 // Replaces the view's acts with the Now page's, in this order: the message, the queued message's
 // cross, the suggested replies (a daemon that types), Type (an agent the keyboard opens for), Stop
 // (while it works, a daemon that types), the sheet's rows (Open on the PC; Notify while it works;
-// Snooze; Run again for a job that ended), and More. An act that does not apply now is left out: it
-// has no cell, no row and no box.
+// Snooze; Run again for a job that ended; Remove from this reader, with a daemon that curates), and More. An act that
+// does not apply now is left out: it has no cell, no row and no box.
 void focusNowActs(FocusView& v, const FocusNowCaps& caps);
 
 // The command behind a Now leaf act. `holdMs` is the hold it needs (the daemon's floor), `arg` the
@@ -290,6 +308,7 @@ enum class FocusCmd : uint8_t {
   Unqueue,      // Link::unqueue
   TypeReply,    // Link::typeReply(sid, arg), hold
   Rerun,        // Link::rerun, hold
+  Evict,        // Link::evict, hold
 };
 constexpr uint8_t FOCUS_SNOOZE_MIN = 30;
 struct FocusCommand {
@@ -310,7 +329,7 @@ constexpr int FOCUS_QTAG_W = 104;        // a form's question tag: the question 
 constexpr int FOCUS_OPTION_H = 56;       // an option row in the content block
 constexpr int FOCUS_QUESTION_LINES = 5;  // Read lines a question takes at most
 constexpr int FOCUS_RULE_LINES = 2;      // Fine lines a standing rule takes at most in the sheet
-constexpr int FOCUS_SHEET_ORDER = 7;     // the sheet's rows in their order (focusSheetAct)
+constexpr int FOCUS_SHEET_ORDER = 8;     // the sheet's rows in their order (focusSheetAct)
 constexpr int FOCUS_STATE_LINES = 2;     // Label lines in the Now page's state block
 constexpr int FOCUS_AGE_W = TAG_W;       // the state block's age tag: a 24 px glyph and "14m"
 constexpr int FOCUS_TAG_LINES = 4;       // Details: model and mode, branch and pull request, context, the turn
@@ -429,7 +448,14 @@ uint32_t focusBoardHash(const FocusLayout& layout, const FocusView& view);
 uint32_t urgentHash(const FocusView& view);
 uint32_t allHash(const FocusView& view);
 
-// PLAN 11.1: Focus's view and layout within 5 KB.
-static_assert(sizeof(FocusView) + sizeof(FocusLayout) <= 5120, "Focus's view and layout fit 5 KB");
+// A question and the closing question are shown whole: raising caps.tc aq or sq grows them (and this view).
+static_assert(sizeof(FocusView::question) >= agentlink::TC_LIMIT[agentlink::TC_AQ] + 1, "question fits aq");
+static_assert(sizeof(FocusView::ask) >= agentlink::TC_LIMIT[agentlink::TC_SQ] + 1, "ask fits sq");
+// PLAN 11.1: Focus's view and layout within 5 KB at the default limits (4 x 4: the C3). Any board
+// built with a larger form (more than 16 options in all; today only the X4 Pro's 6 x 6, which has
+// 8 MB PSRAM) holds its extra acts: 8 KB.
+constexpr bool FOCUS_LARGE_FORM = agentlink::MAX_QUESTIONS * agentlink::MAX_QUESTION_OPTS > 16;
+static_assert(sizeof(FocusView) + sizeof(FocusLayout) <= (FOCUS_LARGE_FORM ? 8192 : 5120),
+              "Focus's view and layout fit 5 KB (8 KB with a larger form)");
 
 }  // namespace agentui

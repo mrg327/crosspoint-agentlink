@@ -6,13 +6,16 @@
 
 #include "AgentScreens.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 
 // The Deck (docs/agentlink/overhaul/REFINE.md 6.2): a list that answers "which one, doing what". The
 // agent that most needs a look leads (its state, name, title and what it asks), the others follow as
 // rows of one line each, plan usage is two bars without figures in the dock. Drawn by lib/AgentUi
 // (Deck.h). A tap on the lead or a row opens that session (AgentDetailActivity), on the usage cell
-// Gauges, on the Legend glyph the Legend. The side keys or a vertical swipe turn the page. Link lost:
-// the last view under the lost band, nothing opens but back, the Legend and the pin. Not linked: the
+// Gauges, on the Legend glyph the Legend. With a daemon that curates (proto 0.36) the list glyph, or
+// Confirm held 1 s, opens the list's menu: Cancel (first and chosen), remove the resting sessions
+// from this reader (cmd tidy), bring all removed ones back (cmd restore). The side keys or a vertical swipe turn the
+// page. Link lost: the last view under the lost band, nothing opens but back, the Legend and the pin. Not linked: the
 // empty state of the link (never paired, a PC not there, Bluetooth off), with the pair window held
 // open.
 //
@@ -47,6 +50,7 @@ class AgentsActivity final : public Activity {
   void openSession(uint32_t sid);
   void openLegend();
   void openGauges();
+  void openCurate();
 
   agentlink::RepaintGate gate;
   uint32_t builtVersion = 0;
@@ -66,8 +70,10 @@ class AgentsActivity final : public Activity {
   agentui::DeckView next;   // loop task
   agentui::DeckView shown;  // what the render task draws (written under the render lock)
   agentui::DeckLayout layout;
+  OptionPopup curateMenu;  // the list's menu (loop task; drawn over the Deck)
 };
 
 // PLAN 11.2: an activity object within 6 KB.
-static_assert(sizeof(agentui::DeckView) * 2 + sizeof(agentui::DeckLayout) + 128 <= 6144, "the Deck fits 6 KB");
+static_assert(sizeof(agentui::DeckView) * 2 + sizeof(agentui::DeckLayout) + sizeof(OptionPopup) + 128 <= 6144,
+              "the Deck fits 6 KB");
 #endif

@@ -213,6 +213,7 @@ LUCIDE_NAMES = {
     "bolt": "zap",
     "pin": "pin",
     "legend": "info",
+    "curate": "list-x",
     "trail": "waypoints",
     "files": "files",
     "warn": "triangle-alert",
@@ -430,7 +431,7 @@ ROWS = KINDS + ["more", "check", "cross", "always", "monitor", "monitor_ok", "mo
 ROWS += ["stop", "bell", "bell_on", "snooze", "rerun", "queue", "send", "back", "next", "accept", "pin", "plug"]
 ROWS += ["bt", "bt_off", "trail", "diff", "undo", "continue", "library", "folder", "files", "gear", "puzzle"]
 ROWS += ["transfer", "home", "gauges", "legend", "book", "update", "bubble", "glow", "pr", "commit", "hourglass"]
-ROWS += ["spark"]  # also the classic Home's Agents line, at its menu's icon size
+ROWS += ["curate", "spark"]  # also the classic Home's Agents line, at its menu's icon size
 FOCAL = STATES + ["check", "cross", "bt", "bt_off", "monitor_ok", "monitor_off", "update"]
 GLYPHS = (
     [(n, 24) for n in STATES + list(LUCIDE_NAMES)]

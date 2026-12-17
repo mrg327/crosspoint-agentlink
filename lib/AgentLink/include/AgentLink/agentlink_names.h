@@ -21,6 +21,8 @@ typedef enum {
   AL_MT_PING = 13,       /**< base */
   AL_MT_PONG = 14,       /**< base */
   AL_MT_LOG = 15,        /**< base */
+  AL_MT_SEL = 29,        /**< base */
+  AL_MT_BLOB = 30,       /**< base */
 } al_mt_t;
 
 /** CDDL `device_class` (base). */
@@ -31,6 +33,12 @@ typedef enum {
   AL_DEVICE_CLASS_SIM = 3,
   AL_DEVICE_CLASS_OTHER = 15,
 } al_device_class_t;
+
+/** CDDL `charset` (base). */
+typedef enum {
+  AL_CHARSET_LATIN1 = 0,
+  AL_CHARSET_UNICODE = 1,
+} al_charset_t;
 
 /** CDDL `input_kind` (base). */
 typedef enum {
@@ -190,6 +198,11 @@ typedef enum {
   AL_CMD_OP_KB_REPLY = 32,
   AL_CMD_OP_KB_SEL = 33,
   AL_CMD_OP_KB_TEXT = 34,
+  AL_CMD_OP_VIEW = 23,
+  AL_CMD_OP_BLOB = 24,
+  AL_CMD_OP_TIDY = 25,
+  AL_CMD_OP_EVICT = 26,
+  AL_CMD_OP_RESTORE = 27,
 } al_cmd_op_t;
 
 /** CDDL `scroll_unit` (base). */

@@ -1,0 +1,71 @@
+# Proto 0.36 list curation (core PROTOCOL.md §6m). The Deck's list cell opens a menu; "Remove
+# resting sessions" sends tidy. The daemon's gone burst keeps the working and selected sessions,
+# and an upd brings a removed one back.
+link script
+boot
+run 500
+expect tx hello {0: [0, 36]}
+recv cbor {0: 2, 1: 1, 2: 1, 3: {0: [0, 36], 1: {0: h'a1a2a3a4a5a6a7a8', 1: "dev-mac", 2: 0}, 2: {0: 1793995200, 1: -480}}}
+run 200
+recv vector base/snapshot_two
+run 200
+recv cbor {0: 4, 1: 50, 3: {0: 3, 1: 0, 2: 5, 4: "resting-a"}}
+recv cbor {0: 4, 1: 51, 3: {0: 4, 1: 0, 2: 5, 4: "resting-b"}}
+run 5000
+expect model sessions.count == 4
+tap 240 130
+run 500
+tap 55 37
+run 500
+expect screen Agents
+shot deck
+tap 315 762
+run 500
+shot menu
+tap 240 486
+run 500
+expect tx cmd {0: 25}
+expect screen Agents
+# The daemon removes the two resting sessions; the working one and the selected one stay.
+recv cbor {0: 5, 1: 60, 3: {0: 3}}
+recv cbor {0: 5, 1: 61, 3: {0: 4}}
+# The list repaints within the urgent floor (3 s).
+run 3000
+expect model sessions.count == 2
+shot tidied
+# Machine-speed presses: three menu picks in under a second send one tidy (a 2 s gap).
+tap 315 762
+run 100
+tap 240 486
+run 100
+tap 315 762
+run 100
+tap 240 486
+run 100
+tap 315 762
+run 100
+tap 240 486
+run 500
+expect tx cmd {0: 25}
+expect no-tx cmd {0: 25}
+# The daemon re-adds a removed session with an upsert when it needs the user.
+recv cbor {0: 4, 1: 62, 3: {0: 3, 1: 0, 2: 2, 4: "resting-a"}}
+run 800
+run 3000
+expect model sessions.count == 3
+shot back
+# Cancel, the menu's default, sends nothing.
+run 2500
+tap 315 762
+run 500
+tap 240 424
+run 500
+expect no-tx cmd {0: 25}
+expect no-tx cmd {0: 27}
+# "Bring all back" sends restore; the daemon's snapshot brings the list back.
+tap 315 762
+run 500
+tap 240 548
+run 500
+expect tx cmd {0: 27}
+expect screen Agents

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "AgentUi/Parts.h"
+#include "AgentUi/Text.h"
 
 namespace agentui {
 
@@ -17,13 +18,8 @@ using agentlink::Session;
 
 int clampInt(const int v, const int lo, const int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-void copy(char* dst, const size_t cap, const char* src) {
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  agentlink::copyText(dst, cap, src, strlen(src));
-}
+// A longer text is cut with an ellipsis, never silently (issue #9).
+void copy(char* dst, const size_t cap, const char* src) { cutAtWord(src ? src : "", dst, cap); }
 
 State stateOfSession(const Session& s, const Attention* att) {
   return sessionState(agentlink::shownState(s), att != nullptr);
@@ -187,6 +183,7 @@ void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView
   fillFixed(out, in);
   out.link = DeckLink::Live;
   out.linkMark = in.linkMark;
+  out.curate = in.curate;
   out.lead.kind = DECK_NO_KIND;
   copy(out.host, sizeof(out.host), in.host);
 
@@ -228,6 +225,7 @@ void buildDeckView(const agentlink::Model* model, const DeckInputs& in, DeckView
 uint32_t urgentHash(const DeckView& v) {
   agentlink::Fnv h;
   h.byte(static_cast<uint8_t>(v.link));
+  h.byte(v.curate ? 1 : 0);
   // The set of sessions and which requests wait, in an order that does not depend on the rows'.
   uint32_t sids[DECK_MAX_SESSIONS];
   const int n = v.sessionCount < DECK_MAX_SESSIONS ? v.sessionCount : static_cast<int>(DECK_MAX_SESSIONS);
@@ -323,7 +321,7 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
   out.rowsZone = Box{col.x, top + DECK_ROWS_Y, col.w, DECK_FOOT_Y - DECK_ROWS_Y};
   out.foot = Box{col.x, top + DECK_FOOT_Y, col.w, FOOT_H};
 
-  // The dock: the usage cell at the left, the Legend, the pin at the right edge.
+  // The dock: the usage cell at the left, the Legend, the list's menu, the pin at the right edge.
   out.dock = Box{col.x, area.bottom() - DOCK_H, col.w, DOCK_H};
   out.usage = Box{col.x, out.dock.y, DECK_USAGE_W, DOCK_H};
   for (int w = 0; w < 2; ++w) {
@@ -334,6 +332,8 @@ void layoutDeck(const Box& area, const DeckView& view, DeckLayout& out) {
   out.legend = Box{col.x + DECK_LEGEND_X, out.dock.y, DOCK_CELL_W, DOCK_H};
   out.pin = Box{col.right() - DOCK_CELL_W, out.dock.y, DOCK_CELL_W, DOCK_H};
   out.pinShown = view.desk != DeskPin::None;
+  out.curate = Box{col.x + DECK_CURATE_X, out.dock.y, DOCK_CELL_W, DOCK_H};
+  out.curateShown = view.link == DeckLink::Live && view.curate && out.curate.right() <= out.pin.x;
   out.dockLive =
       view.link == DeckLink::Live && (view.usage[0].state != DockState::None || view.usage[1].state != DockState::None);
   out.tappable = view.link == DeckLink::Live;
@@ -351,6 +351,7 @@ DeckHit hitDeck(const DeckLayout& l, const int x, const int y, int* row) {
   if (l.head.back.contains(x, y)) return DeckHit::Back;
   if (l.legend.contains(x, y)) return DeckHit::Legend;
   if (l.pinShown && l.pin.contains(x, y)) return DeckHit::Pin;
+  if (l.curateShown && l.curate.contains(x, y)) return DeckHit::Curate;
   if (!l.tappable) return DeckHit::None;
   if (l.leadShown && l.lead.contains(x, y)) return DeckHit::Lead;
   for (int i = 0; i < l.rowCount; ++i) {
@@ -439,6 +440,7 @@ void drawDock(Canvas& c, const DeckLayout& l, const DeckView& v) {
     drawGauge(c, g, gv);
   }
   glyphMid(c, ag::legend32, l.legend);
+  if (l.curateShown) glyphMid(c, ag::curate32, l.curate);
   if (l.pinShown) {
     glyphMid(c, ag::pin32, l.pin);
     if (v.desk == DeskPin::On) c.fill(underline(l.pin, ag::pin32.size));

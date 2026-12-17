@@ -30,6 +30,9 @@ bool linkLive(const agentlink::Link* link) { return link && !agentscreens::linkL
 // shows; deskHash() decides whether that is worth a paint.
 constexpr uint32_t DESK_BUILD_MS = 30000;
 
+// A Confirm held this long opens the list's menu (the dock cell's, for button boards).
+constexpr unsigned long CURATE_HOLD_MS = 1000;
+
 // Desk mode applies: on, and a USB host on the cable.
 bool deskLive() { return agentlinksvc::deskOn() && agentlinksvc::usbHostPresent(); }
 
@@ -47,6 +50,8 @@ bool AgentsActivity::preventAutoSleep() { return agentscreens::requestWaiting() 
 
 void AgentsActivity::onEnter() {
   Activity::onEnter();
+  // A sel that came while the reader was elsewhere is stale: the user opened the Deck on purpose.
+  if (agentlink::Link* link = agentlinksvc::link()) link->followDone();
   show();
 }
 
@@ -65,6 +70,7 @@ void AgentsActivity::build() {
   in.desk = deskPin();
   in.radioOff = agentlinksvc::radioOff();
   in.paired = agentlinksvc::knowsPc();
+  in.curate = live && link->curateOffered();
   agentui::buildDeckView(live ? &link->model() : nullptr, in, next);
   // A lead that showed empty (an agent starting, no summary yet) and now has content: urgent once, so
   // its first line does not wait for the next tap (user test: the hero stayed empty 18 s).
@@ -112,8 +118,25 @@ void AgentsActivity::returned() {
 }
 
 void AgentsActivity::loop() {
-  const agentlink::Link* link = agentlinksvc::link();
+  agentlink::Link* link = agentlinksvc::link();
   const bool live = linkLive(link);
+  if (curateMenu.isActive()) {
+    // The link went, or the daemon no longer curates: the menu goes.
+    if (!live || !link->curateOffered()) {
+      curateMenu.dismiss();
+      show();
+      return;
+    }
+    curateMenu.handleInput(mappedInput, [this] { requestUpdate(); });
+    return;
+  }
+  // Proto 0.34: a session chosen on another device opens; one not here yet waits for its upd.
+  if (live && link->followPending() && link->model().find(link->followPending())) {
+    const uint32_t to = link->followPending();
+    link->followDone();
+    openSession(to);
+    return;
+  }
   if (!built || live != builtLive || agentlinksvc::radioOff() != builtOff ||
       (link && (link->version() != builtVersion || link->usageVersion() != builtUsage))) {
     build();
@@ -168,7 +191,11 @@ void AgentsActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (acts && shown.hasLead) openSession(shown.lead.sid);
+    if (acts && shown.curate && mappedInput.getHeldTime() >= CURATE_HOLD_MS) {
+      openCurate();
+    } else if (acts && shown.hasLead) {
+      openSession(shown.lead.sid);
+    }
     return;
   }
 
@@ -192,6 +219,9 @@ void AgentsActivity::loop() {
       agentlinksvc::setDesk(!agentlinksvc::deskOn());
       show();
       return;
+    case agentui::DeckHit::Curate:
+      openCurate();
+      return;
     case agentui::DeckHit::Back:
       return;  // wentBack() took it
     case agentui::DeckHit::None:
@@ -210,6 +240,18 @@ void AgentsActivity::openSession(const uint32_t sid) {
     return;
   }
   startActivityForResult(std::move(detail), [this](const ActivityResult&) { returned(); });
+}
+
+void AgentsActivity::openCurate() {
+  // Cancel first and chosen: a stray Confirm or tap changes nothing.
+  const char* const options[] = {tr(STR_CANCEL), tr(STR_AGENTS_CLEAR_RESTING), tr(STR_AGENTS_RESTORE_ALL)};
+  curateMenu.showMessage(tr(STR_AGENTS_LIST_TITLE), tr(STR_AGENTS_LIST_NOTE), options, 3, 0, [this](const int pick) {
+    agentlink::Link* link = agentlinksvc::link();
+    if (!link || pick == 0) return;
+    const uint32_t id = pick == 1 ? link->tidy() : link->restore();
+    LOG_INF("ALINK", "deck list: %s cmd %u", pick == 1 ? "tidy" : "restore", static_cast<unsigned>(id));
+  });
+  requestUpdate();
 }
 
 void AgentsActivity::openLegend() {
@@ -239,6 +281,15 @@ void AgentsActivity::render(RenderLock&&) {
   shown.pet.waking = false;
   agentui::drawDeck(canvas, layout, shown);
   if (agentui::deckShowsPet(shown)) agentday::petShown(false, shown.pet.thanks);
+  // The list's menu over the Deck, with its own key hints, on the agent screens' refresh cadence.
+  if (curateMenu.isActive()) {
+    const auto hints = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+    GUI.drawButtonHints(renderer, hints.btn1, hints.btn2, hints.btn3, hints.btn4);
+    curateMenu.render(renderer);
+    agentscreens::present(renderer, "deck-menu", started);
+    opened = true;
+    return;
+  }
   // Black tabs at the side keys while they turn the page; hide a tab past either end.
   if (shown.link == agentui::DeckLink::Live && shown.pages > 1)
     agentscreens::drawSideTabs(renderer, shown.page > 0, shown.page + 1 < shown.pages);

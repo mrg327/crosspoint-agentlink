@@ -1,6 +1,7 @@
 #if defined(CROSSPOINT_AGENTLINK)
 #include "AgentLinkService.h"
 
+#include <AgentLink/Frame.h>
 #include <AgentLink/LinkPower.h>
 #include <AgentLink/UsbPort.h>
 #include <Arduino.h>
@@ -42,9 +43,9 @@ using agentlink::Transport;
 using agentlink::TransportMode;
 
 namespace {
-// The USB RX queue must hold the largest frame (4115 bytes encoded) plus what follows it while the
-// main loop is busy; bytes past it are lost and the link resyncs.
-constexpr size_t RX_QUEUE_BYTES = 6144;
+// The USB RX queue must hold the largest frame (MAX_CHUNK and its two 0x00) plus what follows it while
+// the main loop is busy; bytes past it are lost and the link resyncs. 6 KB for a 4 KB max_msg.
+constexpr size_t RX_QUEUE_BYTES = agentlink::MAX_PAYLOAD > 4096 ? agentlink::MAX_CHUNK + 2 + 2048 : 6144;
 constexpr unsigned long ALLOC_RETRY_MS = 10000;
 // A host that stops sending SOF for this long is gone; shorter gaps are the SOF watchdog flapping.
 constexpr unsigned long HOST_GONE_MS = 2000;

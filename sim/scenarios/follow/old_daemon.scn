@@ -1,0 +1,26 @@
+# A daemon below proto 0.34 gets no cmd view, and a sel from it is ignored.
+link script
+boot
+run 500
+expect tx hello
+# base/welcome is proto minor 1
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 5000
+expect screen Home
+tap 240 130
+run 500
+expect screen AgentDetail
+tap 55 37
+run 500
+expect screen Agents
+tap 240 295
+run 500
+expect screen AgentDetail
+expect no-tx cmd {0: 23}
+shot before
+recv vector base/sel
+run 800
+expect screen AgentDetail
+shot after
