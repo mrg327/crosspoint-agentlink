@@ -17,6 +17,10 @@ HalMemory::HeapStats HalMemory::getInternalHeap() { return readHeapStats(MALLOC_
 
 HalMemory::HeapStats HalMemory::getPsramHeap() { return readHeapStats(MALLOC_CAP_SPIRAM); }
 
+// Do not stop IDF tracking: stopping restores the earlier marks, including PSRAM's 0. Costs one
+// size_t per heap in internal RAM.
+void HalMemory::restartMinFreeTracking() { heap_caps_monitor_local_minimum_free_size_start(); }
+
 void HalMemory::PsramDeleter::operator()(uint8_t* buffer) const { heap_caps_free(buffer); }
 
 HalMemory::PsramBuffer HalMemory::allocatePsram(size_t bytes) {

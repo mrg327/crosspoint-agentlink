@@ -12,3 +12,4 @@ inline size_t heap_caps_get_free_size(uint32_t) { return 0; }
 inline size_t heap_caps_get_largest_free_block(uint32_t) { return 0; }
 inline size_t heap_caps_get_total_size(uint32_t) { return 0; }
 inline size_t heap_caps_get_minimum_free_size(uint32_t) { return 0; }
+inline void heap_caps_monitor_local_minimum_free_size_start() {}

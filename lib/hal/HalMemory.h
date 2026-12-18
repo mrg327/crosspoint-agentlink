@@ -24,4 +24,7 @@ class HalMemory {
   static HeapStats getDefaultHeap();
   static HeapStats getInternalHeap();
   static HeapStats getPsramHeap();
+  // IDF zeroes the low-water mark of a heap added after startup, and Arduino adds PSRAM after it.
+  // Restarts every heap's mark from now, so PSRAM's is real; the internal heap's counts from here.
+  static void restartMinFreeTracking();
 };
