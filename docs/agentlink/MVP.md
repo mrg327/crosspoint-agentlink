@@ -61,10 +61,13 @@ What differs from the X4/X3:
   SOF, so the watchdog's short flaps do not drop the link.
 - **USB Drive.** USB Drive hands the USB PHY to TinyUSB MSC. In `agentlink-x4pro` the rebuilt core
   (light sleep, research/power.md) gets TinyUSB from `components/arduino_tinyusb` (MSC only; its
-  README). Not yet tested on hardware there. The main loop's exclusive-storage branch calls
-  `agentlinksvc::stop()` and holds off light sleep (it stops the OTG controller's clock): the link
-  is freed and stays off until the reboot that always ends USB Drive; nothing writes or reads
-  serial meanwhile.
+  README). The first device test of the start-order fix failed; its follow-up is not yet tested on
+  hardware. The drive enumerates as `303A:0002`, so only the Serial/JTAG port is `303A:1001`. If a
+  reset or deep sleep skips the PHY handoff, boot hands the PHY back to Serial/JTAG. The main
+  loop's exclusive-storage branch calls `agentlinksvc::stop()` and holds off light sleep (it stops
+  the OTG controller's clock): the link is freed and stays off until the reboot that always ends
+  USB Drive; nothing writes or reads serial meanwhile. The activity starts TinyUSB from its first `loop()`, which that branch runs
+  after the stop and the hold, so the host never enumerates during BLE teardown.
 - **Home.** The cover-grid home (PSRAM boards) gains an Agents tab, last after Settings, with the
   USB icon; waiting requests show as a black disc with the count (`9+` past nine) on its top
   right corner. Left/Right and touch reach it like the other tabs.

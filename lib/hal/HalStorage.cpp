@@ -5,6 +5,7 @@
 #include <SDCardManager.h>
 #include <esp_heap_caps.h>
 #if FREEINK_CAP_USB_MSC
+#include <USB.h>
 #include <UsbMassStorage.h>
 #endif
 
@@ -56,6 +57,9 @@ bool HalStorage::beginUsbDrive() {
     return false;
   }
 
+  // The S3 variant's USB_PID (0x1001) is the Serial/JTAG PID, which agentlinkd
+  // matches as the reader's serial port. Give the drive Arduino's default instead.
+  USB.PID(0x0002);
   if (!usbMassStorage.begin(blockDevice)) {
     LOG_ERR("USB", "USB Drive MSC initialization failed");
     if (!SDCard.begin()) {

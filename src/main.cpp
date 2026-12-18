@@ -726,6 +726,7 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+  reclaimUsbPhyAfterReset();
 
 #if defined(CROSSPOINT_AGENTLINK)
   agentlinksvc::setupSerial();
@@ -1313,6 +1314,7 @@ void loop() {
     // Light sleep stops the PLL the OTG controller clocks from, and its interrupt cannot wake the
     // chip: a host enumerating or reading the drive would time out. Held until the reboot (and
     // released by the main loop's holdAwake() if the handoff ever returns without one).
+    // UsbDriveActivity starts the drive from its loop() below, so the stop and this hold come first.
     powerManager.holdAwake(true);
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
