@@ -1,0 +1,12 @@
+[
+  {
+    "sim": "sim/app/SimApp.cpp",
+    "device": [
+      "src/main.cpp"
+    ],
+    "device_sha": {
+      "src/main.cpp": "f7aefae705d0450e7bac6db7107bd9e316c78f20"
+    },
+    "issue": "https://github.com/mrg327/crosspoint-agentlink/issues/26"
+  }
+]

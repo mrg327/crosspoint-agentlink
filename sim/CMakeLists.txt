@@ -6,6 +6,8 @@ project(crosspoint_sim C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# GNU mode on Linux predefines `unix` and `linux`; device code uses them as names.
+add_compile_options(-Uunix -Ulinux)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -57,6 +59,13 @@ foreach(flag IN LISTS PIO_FLAGS)
   endif()
 endforeach()
 list(APPEND SIM_DEFINES SIM_HOST=1 ARDUINOJSON_ENABLE_PROGMEM=0)
+
+# The desktop window (crosspoint-sim --window). Off by default: the headless build needs no SDL.
+option(SIM_SDL "Build the SDL2 window (sim/window)" OFF)
+if(SIM_SDL)
+  list(APPEND CMAKE_PREFIX_PATH /opt/homebrew /usr/local)
+  find_package(SDL2 REQUIRED)
+endif()
 
 # ---- Third-party headers the firmware pulls from PlatformIO lib_deps ---------------------------
 include(FetchContent)
@@ -113,7 +122,8 @@ endforeach()
 function(sim_target t)
   target_include_directories(${t} PRIVATE ${SIM_INCLUDES})
   target_compile_definitions(${t} PRIVATE ${SIM_DEFINES})
-  target_compile_options(${t} PRIVATE -Wno-everything)
+  # Device code is warning-clean for its own toolchain, not the host's.
+  target_compile_options(${t} PRIVATE $<IF:$<CXX_COMPILER_ID:Clang,AppleClang>,-Wno-everything,-w>)
   add_dependencies(${t} sim_gen)
 endfunction()
 
@@ -157,8 +167,33 @@ if(SIM_RUNNER_SRC)
   target_link_libraries(sim_runner PUBLIC sim_agentlink sim_host)
 endif()
 
+# The WebSocket client port to a running daemon (no dependencies; also built without SDL).
+file(GLOB SIM_LINK_SRC CONFIGURE_DEPENDS "${SIM}/link/*.cpp")
+if(SIM_LINK_SRC)
+  add_library(sim_link STATIC ${SIM_LINK_SRC})
+  sim_target(sim_link)
+  target_link_libraries(sim_link PUBLIC sim_agentlink sim_host)
+endif()
+
 # The firmware: real sources, listed in firmware.cmake.
 include("${SIM}/firmware.cmake" OPTIONAL RESULT_VARIABLE HAVE_FIRMWARE)
+
+# The window (SDL2) and the ws link join the runner only; the firmware and the other targets never see SDL.
+if(SIM_SDL)
+  file(GLOB SIM_WINDOW_SRC CONFIGURE_DEPENDS "${SIM}/window/*.cpp")
+  add_library(sim_window STATIC ${SIM_WINDOW_SRC})
+  sim_target(sim_window)
+  target_link_libraries(sim_window PUBLIC sim_host SDL2::SDL2)
+endif()
+if(TARGET crosspoint-sim)
+  if(TARGET sim_link)
+    target_link_libraries(crosspoint-sim PRIVATE sim_link)
+  endif()
+  if(SIM_SDL)
+    target_link_libraries(crosspoint-sim PRIVATE sim_window)
+    target_compile_definitions(crosspoint-sim PRIVATE SIM_SDL=1)
+  endif()
+endif()
 
 # Component tests, one executable per sim/<dir>/test/*.cpp.
 enable_testing()

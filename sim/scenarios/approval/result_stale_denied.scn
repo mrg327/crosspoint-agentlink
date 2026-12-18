@@ -1,0 +1,41 @@
+# After Allow, the daemon answers "stale" (err 0: the request was already settled). The device
+# must show the result, send nothing more and stay linked; the same for "denied" (err 1).
+# The result comes inside the 300 ms fold, so it paints with the refusal.
+# Sim timing: gaps of ~1500 ms between holds and the `run 500` settles are tuned to the sim (instant paint, so TouchGuard opens 500 ms after a paint request); on the device add the panel refresh. They are not device margins.
+link script
+boot
+run 500
+expect tx hello
+recv vector base/welcome
+run 200
+recv vector base/snapshot_two
+run 300
+recv vector base/attention_approval
+run 500
+# Home -> Deck -> the webapp row (sid 2, holds the request)
+tap 240 130
+run 500
+tap 240 110
+run 3500
+expect screen AgentDetail
+hold 370 760 1000
+run 50
+expect tx cmd {0: 3, 2: 7, 4: 1000} id $a
+recv cbor {0: 9, 1: 50, 2: $a, 3: {0: false, 1: 0, 2: "already answered"}}
+run 500
+expect no-tx cmd
+expect link up
+expect model attentions.count == 1
+shot stale
+# The refusal shows for 1.5 s, then goes.
+run 1500
+# The request is still there: Allow again, now the daemon denies it.
+hold 370 760 1000
+run 50
+expect tx cmd {0: 3, 2: 7, 4: 1000} id $b
+recv cbor {0: 9, 1: 51, 2: $b, 3: {0: false, 1: 1, 2: "not allowed"}}
+run 500
+expect no-tx cmd
+expect link up
+expect model attentions.count == 1
+shot denied
