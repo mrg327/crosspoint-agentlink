@@ -1554,8 +1554,8 @@ void loop() {
     const bool cpuHeld = pageturner::holdsCpu.load();
 #endif
     // LEDC PWM stops in light sleep. Also the release of USB Drive's hold above, should its handoff
-    // ever return here without a reboot.
-    powerManager.holdAwake(Frontlight.isOn());
+    // ever return here without a reboot. An OTA stays out of light sleep, which may slow its BLE transfer.
+    powerManager.holdAwake(Frontlight.isOn() || otaAwake);
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !cpuHeld) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
