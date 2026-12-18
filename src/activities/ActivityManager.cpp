@@ -1,12 +1,9 @@
 #include "ActivityManager.h"
 
 #include <BlePageTurner.h>
-#include <BoardConfig.h>
-#include <FontCacheManager.h>
-#include <FsHelpers.h>
 #include <HalDisplay.h>
 #include <HalPowerManager.h>
-#include <Memory.h>
+#include <Logging.h>
 #include <VectorFontSupport.h>
 
 #include <algorithm>
@@ -14,108 +11,38 @@
 #include "Activity.h"
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
-#include "OpdsServerStore.h"
 #include "SdCardFontSystem.h"
-#include "boot_sleep/BootActivity.h"
-#include "boot_sleep/SleepActivity.h"
-#if defined(CROSSPOINT_AGENTLINK)
-#include "agentlink/AgentHomeActivity.h"
-#include "agentlink/AgentLinkService.h"
-#endif
-#include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UiAppHelpers.h"
-#include "home/CrashActivity.h"
-#include "home/FileBrowserActivity.h"
-#include "home/HomeActivity.h"
-#include "library/LibraryListActivity.h"
-#include "network/CrossPointWebServerActivity.h"
-#include "network/UsbDriveActivity.h"
-#include "plugins/PluginCatalogActivity.h"
-#include "reader/ReaderActivity.h"
-#include "reader/RemoteTurnGate.h"
-#include "settings/OpdsServerListActivity.h"
-#include "settings/SettingsListActivity.h"
-#include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
-#include "util/FullScreenMessageActivity.h"
-#if defined(CROSSPOINT_AGENTLINK)
-#include "agentlink/StallGuard.h"
-#endif
 
-static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
-
-ActivityManager::ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : renderer(renderer), mappedInput(mappedInput), renderingMutex(xSemaphoreCreateMutex()) {
+ActivityManager::ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput, RenderScheduler& scheduler)
+    : renderer(renderer), mappedInput(mappedInput), scheduler(scheduler), renderingMutex(xSemaphoreCreateMutex()) {
   assert(renderingMutex != nullptr && "Failed to create rendering mutex");
   stackActivities.reserve(10);
 }
 
-ActivityManager::~ActivityManager() { assert(false); /* should never be called */ }
+void ActivityManager::begin() { scheduler.begin(*this); }
 
-void ActivityManager::begin() {
-#if defined(configNUM_CORES) && configNUM_CORES > 1
-  constexpr BaseType_t renderTaskCore = 1;
-#else
-  constexpr BaseType_t renderTaskCore = 0;
-#endif
-#if CROSSPOINT_VECTOR_FONTS
-  // FreeType rasterization runs on this task, and the deepest observed chain
-  // is a glyph fault DURING LAYOUT: expat + parser + line-layout frames
-  // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
-  // stack-resident band pool on top — a measured ~8KB peak that trips the
-  // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
-  constexpr uint32_t renderTaskStackBytes = 16384;
-#else
-  constexpr uint32_t renderTaskStackBytes = 8192;
-#endif
-  xTaskCreatePinnedToCore(&renderTaskTrampoline, "ActivityManagerRender",
-                          renderTaskStackBytes,  // Stack size
-                          this,                  // Parameters
-                          1,                     // Priority
-                          &renderTaskHandle,     // Task handle
-                          renderTaskCore  // Keep long renders/cover decodes off CPU 0's idle watchdog when available
-  );
-  assert(renderTaskHandle != nullptr && "Failed to create render task");
-}
-
-void ActivityManager::renderTaskTrampoline(void* param) {
-  auto* self = static_cast<ActivityManager*>(param);
-  self->renderTaskLoop();
-}
-
-void ActivityManager::renderTaskLoop() {
-  while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    // Acquire the lock before reading currentActivity to avoid a TOCTOU race
-    // where the main task deletes the activity between the null-check and render().
-#if defined(CROSSPOINT_AGENTLINK)
-    stallguard::renderBegin();  // from before the lock: a render task stuck waiting for it counts
-#endif
-    RenderLock lock;
-    if (currentActivity) {
-      HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
-      // Night mode is a global output polarity applied to every activity.
-      // The sleep screen forces normal polarity itself (SleepActivity).
-      display.setInverted(SETTINGS.screenInverted != 0);
-      const uint32_t renderingVisit = screenVisit;
-      currentActivity->render(std::move(lock));
-      paintedVisit.store(renderingVisit, std::memory_order_release);
-      renderedAt.store(millis(), std::memory_order_relaxed);
-    }
-#if defined(CROSSPOINT_AGENTLINK)
-    stallguard::renderEnd();
-#endif
-    // Notify any task blocked in requestUpdateAndWait() that the render is done.
-    TaskHandle_t waiter = nullptr;
-    taskENTER_CRITICAL(&activityManagerSpinlock);
-    waiter = waitingTaskHandle;
-    waitingTaskHandle = nullptr;
-    taskEXIT_CRITICAL(&activityManagerSpinlock);
-    if (waiter) {
-      xTaskNotify(waiter, 1, eIncrement);
-    }
+void ActivityManager::renderFrame() {
+  // Acquire the lock before reading currentActivity to avoid a TOCTOU race
+  // where the main task deletes the activity between the null-check and render().
+  RenderLock lock;
+  if (currentActivity) {
+    HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
+    // Night mode is a global output polarity applied to every activity.
+    // The sleep screen forces normal polarity itself (SleepActivity).
+    display.setInverted(SETTINGS.screenInverted != 0);
+    const uint32_t renderingVisit = screenVisit;
+    currentActivity->render(std::move(lock));
+    paintedVisit.store(renderingVisit, std::memory_order_release);
+    renderedAt.store(millis(), std::memory_order_relaxed);
   }
+}
+
+const std::string& ActivityManager::currentName() const {
+  static const std::string none;
+  return currentActivity ? currentActivity->name : none;
 }
 
 void ActivityManager::loop() {
@@ -136,9 +63,7 @@ void ActivityManager::loop() {
     // An exclusive-storage activity must restart rather than navigate away:
     // processing a pending action here could re-enable filesystem users while
     // the USB host still owns the raw SD card.
-    if (requestedUpdate.exchange(false) && renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    if (requestedUpdate.exchange(false)) scheduler.request();
     return;
   }
 
@@ -262,13 +187,7 @@ void ActivityManager::loop() {
     }
   }
 
-  if (requestedUpdate.exchange(false)) {
-    // Using direct notification to signal the render task to update
-    // Increment counter so multiple rapid calls won't be lost
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
-  }
+  if (requestedUpdate.exchange(false)) scheduler.request();
 }
 
 void ActivityManager::exitActivity(const RenderLock& lock) {
@@ -296,126 +215,6 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     currentActivity->onEnter();
   }
 }
-
-void ActivityManager::goToFileTransfer() {
-  replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput));
-}
-
-void ActivityManager::goToJoinNetwork() {
-  // Post heap-defrag reboot: enter the web-server activity straight in Join
-  // Network mode (skips mode selection, does not reboot again).
-  replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/true));
-}
-
-void ActivityManager::goToUsbDrive() {
-#if FREEINK_CAP_USB_MSC
-  auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput);
-  if (!activity) {
-    LOG_ERR("ACT", "OOM: USB Drive activity");
-    return;
-  }
-  replaceActivity(std::move(activity));
-#else
-  LOG_ERR("ACT", "USB Drive requested in a build without USB Drive capability");
-#endif
-}
-
-void ActivityManager::goToSettings(const SettingsSection openSection) {
-  replaceActivity(std::make_unique<SettingsListActivity>(renderer, mappedInput, openSection));
-}
-
-void ActivityManager::goToFileBrowser(std::string path) {
-  replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
-}
-
-void ActivityManager::goToLibrary() {
-  auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
-  if (!activity) {
-    LOG_ERR("ACT", "OOM: library activity");
-    return;
-  }
-  replaceActivity(std::move(activity));
-}
-
-void ActivityManager::goToBrowser() {
-  const auto& servers = OPDS_STORE.getServers();
-  // Skip the server picker when there's only one server configured
-  if (servers.size() == 1) {
-    replaceActivity(std::make_unique<OpdsBookBrowserActivity>(renderer, mappedInput, servers[0]));
-  } else {
-    replaceActivity(std::make_unique<OpdsServerListActivity>(renderer, mappedInput, true));
-  }
-}
-
-void ActivityManager::goToPlugins() {
-  replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
-}
-
-void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
-  if (path.empty()) {
-    goToFileBrowser("/");
-    return;
-  }
-
-  if (FsHelpers::hasImageExtension(path)) {
-    auto activity = makeUniqueNoThrow<BmpViewerActivity>(renderer, mappedInput, std::move(path));
-    if (!activity) {
-      LOG_ERR("ACT", "OOM: bitmap viewer activity");
-      return;
-    }
-    replaceActivity(std::move(activity));
-    return;
-  }
-
-  auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
-  if (activity) {
-    replaceActivity(std::move(activity));
-  }
-}
-
-void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
-  if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
-  loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
-}
-
-void ActivityManager::goToBoot() { replaceActivity(std::make_unique<BootActivity>(renderer, mappedInput)); }
-
-void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::Style style) {
-  replaceActivity(std::make_unique<FullScreenMessageActivity>(renderer, mappedInput, std::move(message), style));
-}
-
-void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
-  if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
-    const auto& activityName = currentActivity->name;
-    if (activityName == "FileBrowser") {
-      initialMenuItem = HomeMenuItem::FILE_BROWSER;
-    } else if (activityName == "Library") {
-      initialMenuItem = HomeMenuItem::LIBRARY;
-    } else if (activityName == "PluginCatalog") {
-      initialMenuItem = HomeMenuItem::PLUGINS;
-    } else if (activityName == "OpdsBookBrowser") {
-      initialMenuItem = HomeMenuItem::OPDS_BROWSER;
-    } else if (activityName == "CrossPointWebServer") {
-      initialMenuItem = HomeMenuItem::FILE_TRANSFER;
-    } else if (activityName == "Settings" || activityName == "SettingsList") {
-      initialMenuItem = HomeMenuItem::SETTINGS_MENU;
-    }
-  }
-  // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
-  // in Home's dithered areas.
-  if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
-#if defined(CROSSPOINT_AGENTLINK)
-  // Folio's Home, shared by the agents and the book (docs/agentlink/overhaul/HOME.md), unless the
-  // setting asks for the classic one.
-  if (agentlinksvc::homeOn()) {
-    replaceActivity(std::make_unique<AgentHomeActivity>(renderer, mappedInput, cleanInitialRefresh));
-    return;
-  }
-#endif
-  replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
-}
-void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
 
 void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
   mappedInput.resetHomeButtonInput();
@@ -472,31 +271,6 @@ bool ActivityManager::isForegroundHomeShown() const {
          paintedVisit.load(std::memory_order_acquire) == screenVisit;
 }
 
-bool ActivityManager::remoteShortcut(const bool readerMenu) {
-  if (!isForegroundReader()) return false;
-  auto* reader = static_cast<ReaderActivity*>(currentActivity.get());
-  if (!remoteTurnAccepted(reader->pageRendered.load(std::memory_order_acquire), RenderLock::peek(),
-                          reader->inputOverPage())) {
-    return false;
-  }
-  return reader->remoteShortcut(readerMenu);
-}
-
-bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
-  if (!isRemoteReaderContext() || mappedInput.hasRemoteClick()) return false;
-  auto* reader = isForegroundReader() ? static_cast<ReaderActivity*>(currentActivity.get()) : nullptr;
-  if (!reader || reader->inputOverPage()) {
-    return !chapter && remoteClick(forward ? RemoteButton::Next : RemoteButton::Previous);
-  }
-  if (!remoteTurnAccepted(reader->pageRendered.load(std::memory_order_acquire), RenderLock::peek(),
-                          reader->inputOverPage())) {
-    return false;
-  }
-  const bool turned = chapter ? reader->skipPages(forward ? 1 : -1) : reader->pageTurn(forward);
-  if (turned) requestUpdate();
-  return turned;
-}
-
 bool ActivityManager::handleForcedRefresh() { return currentActivity && currentActivity->handleForcedRefresh(); }
 
 bool ActivityManager::skipLoopDelay() const { return currentActivity && currentActivity->skipLoopDelay(); }
@@ -516,44 +290,15 @@ void ActivityManager::prepareForSleep() {
 
 void ActivityManager::requestUpdate(bool immediate) {
   if (immediate) {
-    if (renderTaskHandle) {
-      xTaskNotify(renderTaskHandle, 1, eIncrement);
-    }
+    scheduler.request();
   } else {
     // Deferring the update until current loop is finished
     // This is to avoid multiple updates being requested in the same loop
     requestedUpdate = true;
   }
 }
-void ActivityManager::requestUpdateAndWait() {
-  if (!renderTaskHandle) {
-    return;
-  }
 
-  // Atomic section to perform checks
-  taskENTER_CRITICAL(&activityManagerSpinlock);
-  auto currTaskHandler = xTaskGetCurrentTaskHandle();
-  auto mutexHolder = xSemaphoreGetMutexHolder(renderingMutex);
-  bool isRenderTask = (currTaskHandler == renderTaskHandle);
-  bool alreadyWaiting = (waitingTaskHandle != nullptr);
-  bool holdingRenderLock = (mutexHolder == currTaskHandler);
-  if (!alreadyWaiting && !isRenderTask && !holdingRenderLock) {
-    waitingTaskHandle = currTaskHandler;
-  }
-  taskEXIT_CRITICAL(&activityManagerSpinlock);
-
-  // Render task cannot call requestUpdateAndWait() or it will cause a deadlock
-  assert(!isRenderTask && "Render task cannot call requestUpdateAndWait()");
-
-  // There should never be the case where 2 tasks are waiting for a render at the same time
-  assert(!alreadyWaiting && "Already waiting for a render to complete");
-
-  // Cannot call while holding RenderLock or it will cause a deadlock
-  assert(!holdingRenderLock && "Cannot call requestUpdateAndWait() while holding RenderLock");
-
-  xTaskNotify(renderTaskHandle, 1, eIncrement);
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-}
+void ActivityManager::requestUpdateAndWait() { scheduler.requestAndWait(renderingMutex); }
 
 // RenderLock
 

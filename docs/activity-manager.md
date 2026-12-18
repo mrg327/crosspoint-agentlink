@@ -6,11 +6,11 @@ This document explains the refactoring from the original per-activity render tas
 
 | Aspect | Old Model | New Model |
 |--------|-----------|-----------|
-| Render task | One per activity (8KB stack each) | Single shared task in `ActivityManager` |
+| Render task | One per activity (8KB stack each) | Single shared task in `TaskRenderScheduler` |
 | Render mutex | Per-activity `renderingMutex` | Single global mutex in `ActivityManager` |
 | `RenderLock` | Inner class of `Activity` | Standalone class, acquires global mutex |
 | Subactivities | `ActivityWithSubactivity` base class | Activity stack managed by `ActivityManager` |
-| Navigation | Free functions in `main.cpp` | `activityManager.goHome()`, `goToReader()`, etc. |
+| Navigation | Free functions in `main.cpp` | `activityManager.goHome()`, `goToReader()`, etc. (`ActivityManagerRoutes.cpp`) |
 | Subactivity results | Callback lambdas stored in parent | `startActivityForResult()` / `setResult()` / `finish()` |
 | `requestUpdate()` | Notifies activity's own render task | Delegates to `ActivityManager` (immediate or deferred) |
 
@@ -50,7 +50,7 @@ Problems with this approach:
 
 ### New Model: Centralized ActivityManager
 
-A single `ActivityManager` owns the render task and manages an activity stack:
+A single `ActivityManager` manages an activity stack. One shared render task, owned by a `RenderScheduler` (`src/activities/RenderScheduler.h`; on the device `TaskRenderScheduler`), runs `ActivityManager::renderFrame()` for each render pass:
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
@@ -194,7 +194,7 @@ void MyActivity::onExit() {
 }
 ```
 
-The render task lifecycle is handled entirely by `ActivityManager::begin()`.
+The render task lifecycle is handled entirely by `ActivityManager::begin()`, which starts its `RenderScheduler`.
 
 ### 6. Update `requestUpdate()` Calls
 
@@ -251,7 +251,7 @@ There are two tasks relevant to the activity system:
 ```text
 ┌──────────────────────┐     ┌──────────────────────────┐
 │ Main Task            │     │ Render Task              │
-│ (Arduino loop)       │     │ (ActivityManager-owned)   │
+│ (Arduino loop)       │     │ (TaskRenderScheduler)    │
 │ Priority: 1          │     │ Priority: 1              │
 │                      │     │                          │
 │ Runs:                │     │ Runs:                    │
